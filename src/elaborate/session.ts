@@ -13,15 +13,17 @@ export function scope(parent?: Scope): Scope {
   return {
     parent,
     types: new Map(),
+    anonymous: new Map(),
     instances: new Map(),
     parameters: new Map(),
     defaults: new Map(),
     enums: new Map(),
   };
 }
-export function lookup(s: Scope, name: string): Binding | undefined {
+export function lookup(s: Scope, name: string, explicitOnly = false): Binding | undefined {
   for (let current: Scope | undefined = s; current; current = current.parent) {
-    const found = current.types.get(name);
+    const found =
+      current.types.get(name) ?? (explicitOnly ? undefined : current.anonymous.get(name));
     if (found) return found;
   }
 }

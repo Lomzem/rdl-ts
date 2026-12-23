@@ -246,7 +246,7 @@ function scopeCase(d: (typeof elaboration)[number]["data"]) {
   }
   return a;
 }
-test("Elaborate: declaration order, recursion, lexical resets and analysis status", () => {
+test("Elaborate: declaration order, property precedence, recursion, lexical resets and analysis status", () => {
   const structs = [
     "struct B {longint n;};struct A {B x;};",
     "struct A {A x;};",
@@ -264,6 +264,24 @@ test("Elaborate: declaration order, recursion, lexical resets and analysis statu
         d.kind === "struct" ? structs[d.edge] + top(reg) : components[d.edge] + top("A block;");
       a = analyze(text);
       expect(issues(a).includes(d.kind + ".cycle")).toEqual(d.cycle);
+    } else if (d.kind === "property") {
+      const defaults = d.hasDefault ? "default sw=r;" : "";
+      const assigned = d.assigned ? "sw=w;" : "";
+      const dynamic = d.dynamic ? "ctrl.f->sw=w1;" : "";
+      a = analyze(top(defaults + "reg {field {" + assigned + "} f;} ctrl;" + dynamic));
+      const sw = registerMap(a).find("top.ctrl.f")?.properties.sw;
+      const access = new Map([
+        ["builtin", "rw"],
+        ["default", "r"],
+        ["assignment", "w"],
+        ["dynamic", "w1"],
+      ]);
+      assert(d.origin);
+      expect(sw).toMatchObject({
+        state: "known",
+        origin: d.origin,
+        value: { memberName: access.get(d.origin) },
+      });
     } else if (d.kind === "scope") a = scopeCase(d);
     else {
       assert(d.kind === "analysis" && d.gap !== undefined);
@@ -276,8 +294,15 @@ test("Elaborate: declaration order, recursion, lexical resets and analysis statu
 });
 
 function checkPairs(v: (typeof layouts)[number]) {
-  const third = v.alias ? "alias a Word c" : "Word c";
-  const a = analyze(word + top("Word a @0;Word b @" + v.b + ";" + third + " @" + v.c + ";"));
+  assert(v.sa && v.sb && v.sc);
+  const types = ["r", "w", "rw"]
+    .map((sw) => "reg Word_" + sw + " {field {sw=" + sw + ";} f;};")
+    .join("");
+  const third = (v.alias ? "alias a " : "") + "Word_" + v.sc + " c @" + v.c + ";";
+  const a = analyze(
+    types + top("Word_" + v.sa + " a @0;Word_" + v.sb + " b @" + v.b + ";" + third),
+  );
+  expect(issues(a).filter((code) => code !== "address.overlap")).toEqual([]);
   const pairs = a.diagnostics
     .filter((d) => d.code === "address.overlap")
     .map((d) => {

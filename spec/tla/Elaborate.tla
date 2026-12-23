@@ -25,6 +25,15 @@ Inherit ==
                 data |-> [kind |-> "scope", early |-> s.early, dup |-> s.dup,
                           global |-> s.global, local |-> s.local, reset |-> reset,
                           orderError |-> s.orderError, duplicate |-> s.duplicate]]
+Bind ==
+    /\ s.phase = "start"
+    /\ \E hasDefault,assigned,dynamic \in BOOLEAN:
+        LET inherited == IF hasDefault THEN "default" ELSE "builtin"
+            local == IF assigned THEN "assignment" ELSE inherited
+            origin == IF dynamic /\ Mutant # "PropertyPrecedence" THEN "dynamic" ELSE local
+        IN s' = [phase |-> "report", root |-> TRUE, gap |-> FALSE, errors |-> FALSE,
+                 data |-> [kind |-> "property", hasDefault |-> hasDefault, assigned |-> assigned,
+                           dynamic |-> dynamic, origin |-> origin]]
 Analyze ==
     /\ s.phase = "start"
     /\ \E root,gap \in BOOLEAN:
@@ -54,14 +63,20 @@ D == V.data
 Scope == Finished /\ V.kind = "scope"
 
 Done == Finished /\ UNCHANGED s
-Next == Register \/ Audit \/ Build \/ Inherit \/ Analyze \/ Output \/ Done
+Next == Register \/ Bind \/ Audit \/ Build \/ Inherit \/ Analyze \/ Output \/ Done
 
 Declared == Scope => D.orderError = D.early
 DefaultOnce == Scope => D.duplicate = D.dup
 Lexical == Scope => D.reset = (IF D.global THEN "global_rst" ELSE IF D.local THEN "local_rst" ELSE "")
 Acyclic == Finished /\ V.kind \in {"struct","instance"} => D.cycle = (D.edge # 0)
+PropertyPrecedence == Finished /\ V.kind = "property" =>
+    D.origin = CASE D.dynamic -> "dynamic"
+                 [] ~D.dynamic /\ D.assigned -> "assignment"
+                 [] ~D.dynamic /\ ~D.assigned /\ D.hasDefault -> "default"
+                 [] OTHER -> "builtin"
 Status == Finished =>
     CASE V.kind = "analysis" -> V.status = (IF ~D.root THEN "failed" ELSE IF D.gap THEN "partial" ELSE "valid")
       [] V.kind = "scope" -> (V.status = "partial") = (D.duplicate \/ D.orderError)
+      [] V.kind = "property" -> V.status = "valid"
       [] OTHER -> (V.status = "partial") = D.cycle
 ====

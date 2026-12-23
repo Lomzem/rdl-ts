@@ -9,7 +9,7 @@ const actions = {
   Position: "place a writable field",
   Memory: "check a virtual array",
   CheckAddresses: "sort registers by address",
-  Sweep: "discard ended spans and compare active registers",
+  Sweep: "check active spans for aliases and complementary access",
   Report: "return overlapping pairs",
   Done: "keep the result",
 };

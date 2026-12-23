@@ -334,6 +334,12 @@ describe("independent SystemRDL conformance fixtures", () => {
       "memory.overlap",
     );
   });
+  test("11.2(j) forbids complementary access from sharing virtual addresses", () => {
+    rejects(
+      "addrmap top {external mem {memwidth=32;mementries=4;reg {field {sw=r;} data;} first @0;reg {field {sw=w;} data;} second @0;} ram;};",
+      "memory.overlap",
+    );
+  });
   test("11.2 inherits memory software access for virtual fields without an override", () => {
     const report = analyze(
       "addrmap top{external mem{memwidth=32;mementries=1;sw=r;reg{field{}data[32];}entry;}ram;};",
@@ -395,3 +401,62 @@ test("reference indexing never treats comment text as an identifier use", () => 
     report.references.some((ref) => ref.range.start >= comment && ref.range.end <= comment + 8),
   ).toBe(false);
 });
+
+test("10.1(h) permits only complementary register access at a shared address", () => {
+  const read = "reg {field {sw=r;} data;} rd @0;";
+  const pair = (body: string) => "addrmap top {" + read + body + "};";
+  const report = analyze(pair("reg {field {sw=w;} a;field {sw=w1;} b;} writer @0;"));
+  assert(report.status === "valid", JSON.stringify(report.diagnostics));
+  expect(report.map.at(0n).map((hit) => hit.instance.name)).toEqual(["top", "rd", "writer"]);
+  for (const body of [
+    "reg {field {sw=rw;} data;} ctrl @0;",
+    "reg {field {sw=w;} a;field {sw=r;} b;} mixed @0;",
+    "reg {} empty @0;",
+    "regfile {reg {field {sw=w;} data;} writer;} block @0;",
+  ])
+    rejects(pair(body), "address.overlap");
+});
+
+test("15.2.1(c) binds a bare boolean UDP without a default or a value", () => {
+  const report = analyze(
+    "property flag_p {type=boolean;component=field;};addrmap top {reg {field {flag_p;} data;} ctrl;};",
+  );
+  expect(find(report, "data").properties.flag_p).toEqual({ state: "unset" });
+});
+
+test("an absent top explains why analysis failed", () => {
+  const report = analyze("addrmap top {ispresent=false;reg {field {} data;} ctrl;};");
+  expect(report.status).toBe("failed");
+  expect(errors(report)).toEqual(["top.absent"]);
+});
+
+test.each(["field", "register", "addrmap", "sibling", "signal"])(
+  "5.1.4 resolves enum types and members beside a same-named %s",
+  (collision) => {
+    const top = collision === "addrmap" ? "state" : "top";
+    const reg = collision === "register" ? "state" : "ctrl";
+    const field = collision === "field" ? "state" : "data";
+    const signal = collision === "signal" ? "signal {} state;" : "";
+    const sibling = collision === "sibling" ? "field {} state[2:2];" : "";
+    const enumeration = "enum state {idle=0;busy=1;};";
+    const body = `${signal} reg {${sibling} field {encode=state; reset=2'(state::busy);} ${field}[1:0];} ${reg};`;
+    const text =
+      collision === "addrmap" || collision === "register"
+        ? `addrmap ${top} {${enumeration} ${body}};`
+        : `${enumeration} addrmap top {${body}};`;
+    const report = analyze(text);
+    assert(report.status === "valid", JSON.stringify(report.diagnostics));
+    const data = report.map.find([top, reg, field].join("."));
+    expect(data).toMatchObject({
+      reset: 1n,
+      properties: { encode: { state: "known", value: { kind: "enumType", name: "state" } } },
+    });
+    const uses = report.references.filter(
+      (r) => r.definition.start === text.indexOf("state {idle"),
+    );
+    expect(uses.map((r) => r.range.start)).toEqual([
+      text.indexOf("state; reset"),
+      text.indexOf("state::"),
+    ]);
+  },
+);

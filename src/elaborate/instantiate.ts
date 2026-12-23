@@ -87,8 +87,10 @@ function instantiate(
   const parent = caller.owner,
     kind = decl.componentKind,
     name = syntax.name ?? "top";
-  const definition = lookup(caller, typeName(decl) ?? "")?.scope ?? caller;
-  const local = scope(definition),
+  const nameOfType = typeName(decl) ?? "";
+  const definition =
+    (decl.anonymous && caller.anonymous.get(nameOfType)) || lookup(caller, nameOfType);
+  const local = scope(definition?.scope ?? caller),
     path = parent ? parent.path + "." + name : name;
   const storage = syntax.storage ?? decl.storage;
   const external = storage

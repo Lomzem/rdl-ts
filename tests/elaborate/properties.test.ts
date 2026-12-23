@@ -9,6 +9,7 @@ const spec = fc.record({
   padding: fc.nat(6),
   alignment: fc.constantFrom(1, 2, 4, 8, 16),
   offset: fc.option(fc.nat(48)),
+  sw: fc.constantFrom("rw", "r", "w", "w1"),
   alias: fc.constantFrom("none", "same", "other", "missing"),
 });
 type Spec = typeof spec extends fc.Arbitrary<infer T> ? T : never;
@@ -17,6 +18,7 @@ interface Region {
   start: number;
   end: number;
   primary?: string;
+  sw: string;
 }
 function design(items: Spec[], valid: boolean) {
   const regions: Region[] = [];
@@ -25,11 +27,11 @@ function design(items: Spec[], valid: boolean) {
     body = "",
     end = 0;
   for (const [i, item] of items.entries()) {
-    const { size, count, padding, alignment, alias } = item;
+    const { size, count, padding, alignment, alias, sw } = item;
     const stride = size + padding,
       name = "ctrl" + i,
       type = "Word" + i;
-    declarations += `reg ${type} {regwidth=${size * 8};field {} data;};\n`;
+    declarations += `reg ${type} {regwidth=${size * 8};field {sw=${sw};} data;};\n`;
     const array = count === 1 ? "" : `[${count}]`;
     const aligned = item.offset === null;
     const start = aligned
@@ -39,7 +41,7 @@ function design(items: Spec[], valid: boolean) {
     const placement = aligned ? step + " %= " + alignment : "@ " + start + step;
     body += `${type} ${name}${array} ${placement};\n`;
     const last = start + stride * (count - 1) + size;
-    regions.push({ name, start, end: last });
+    regions.push({ name, sw, start, end: last });
     end = Math.max(end, last);
     for (let j = 0; j < count; j++) {
       const address = start + j * stride;
@@ -55,7 +57,7 @@ function design(items: Spec[], valid: boolean) {
     const address = alias === "other" ? other : start;
     const mirror = "mirror" + i;
     body += `alias ${primary} ${type} ${mirror} @${address};\n`;
-    regions.push({ name: mirror, primary, start: address, end: address + size });
+    regions.push({ name: mirror, sw, primary, start: address, end: address + size });
     elements.push({ path: "top." + mirror, start: address, end: address + size });
     end = Math.max(end, address + size);
   }
@@ -66,13 +68,15 @@ function conflicts(regions: Region[]) {
   for (const [i, a] of regions.entries()) {
     for (const b of regions.slice(i + 1)) {
       if (a.primary === b.name || b.primary === a.name) continue;
+      const access = [a.sw, b.sw];
+      if (access.includes("r") && (access.includes("w") || access.includes("w1"))) continue;
       if (a.start < b.end && b.start < a.end) pairs.push([a.name, b.name].sort().join(","));
     }
   }
   return pairs.sort();
 }
 const items = fc.array(spec, { minLength: 1, maxLength: 7 });
-test("address diagnostics identify every illegal pair, excluding only primary-alias pairs", () => {
+test("address diagnostics identify every illegal pair, excluding aliases and complementary access", () => {
   return fc.assert(
     fc.property(items, fc.boolean(), (inputs, valid) => {
       const { text, regions } = design(inputs, valid);

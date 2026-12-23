@@ -4,6 +4,7 @@ from importlib.metadata import version
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from systemrdl import RDLCompiler
+from systemrdl.rdltypes import NoValue
 from systemrdl.node import AddressableNode, FieldNode, RegNode, RootNode
 
 if version("systemrdl-compiler") != "1.32.2":
@@ -43,6 +44,9 @@ for node in root.descendants(unroll=False):
         record["lsb"] = str(node.lsb)
         record["msb"] = str(node.msb)
     available = node.list_properties(list_all=True)
+    if "flag_p" in node.list_properties():
+        assert node.get_property("flag_p") is NoValue
+        record["flag_p"] = "unset"
     for prop in ("reset", "owner", "count"):
         if prop not in available:
             continue

@@ -40,7 +40,7 @@ class Evaluator {
   constructor(readonly ctx: ExpressionContext) {
     this.budget = new Budget(ctx.limits);
   }
-  evaluate(node: ExpressionNode, width = 0, depth = 0): Evaluation {
+  evaluate(node: ExpressionNode, width = 0, depth = 0, typeOnly = false): Evaluation {
     if (depth > 256 || !this.budget.spend(1)) return resource();
     if (
       node.kind !== "binary" &&
@@ -54,9 +54,10 @@ class Evaluator {
       byWidth = new Map();
       this.cache.set(node, byWidth);
     }
-    const cached = byWidth.get(width);
+    const key = typeOnly ? -1 : width;
+    const cached = byWidth.get(key);
     if (cached) return cached;
-    const computed = this.compute(node, width, depth + 1);
+    const computed = this.compute(node, width, depth + 1, typeOnly);
     const result =
       computed.ok || computed.error.range
         ? computed
@@ -69,7 +70,7 @@ class Evaluator {
           return resource();
       }
     }
-    byWidth.set(width, result);
+    byWidth.set(key, result);
     return result;
   }
   private shape(node: ExpressionNode, depth: number): Inference {
@@ -113,7 +114,12 @@ class Evaluator {
     const value = this.evaluate(node, 0, depth);
     return value.ok ? shapeOf(value.value) : value;
   }
-  private compute(node: ExpressionNode, width: number, depth: number): Evaluation {
+  private compute(
+    node: ExpressionNode,
+    width: number,
+    depth: number,
+    typeOnly: boolean,
+  ): Evaluation {
     switch (node.kind) {
       case "number":
         return literal(node.raw, this.budget);
@@ -128,11 +134,12 @@ class Evaluator {
         });
       case "identifier": {
         const value =
-          this.ctx.resolve?.(node.name) ?? (!node.escaped && reservedEnumValue(node.name));
+          this.ctx.resolve?.(node.name, typeOnly) ??
+          (!node.escaped && reservedEnumValue(node.name));
         return value ? ok(value) : fail("name", `Unknown identifier '${node.name}'.`);
       }
       case "parenthesized":
-        return this.evaluate(node.expression, width, depth);
+        return this.evaluate(node.expression, width, depth, typeOnly);
       case "index":
         return this.index(node, depth);
       case "select":
@@ -273,8 +280,8 @@ class Evaluator {
     return fail("index", "Invalid array target or index.");
   }
   private select(node: NodeOf<"select">, depth: number): Evaluation {
-    const base = this.evaluate(node.base, 0, depth);
     const { name, operator } = node;
+    const base = this.evaluate(node.base, 0, depth, operator === "::");
     if (!base.ok) {
       if (node.base.kind === "identifier") {
         const resolved = this.ctx.resolve?.(node.base.name + operator + name);

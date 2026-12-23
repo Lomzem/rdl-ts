@@ -1,4 +1,12 @@
 [
+  { "data": { "assigned": false, "dynamic": false, "hasDefault": false, "kind": "property", "origin": "builtin" }, "kind": "property", "status": "valid" },
+  { "data": { "assigned": false, "dynamic": false, "hasDefault": true, "kind": "property", "origin": "default" }, "kind": "property", "status": "valid" },
+  { "data": { "assigned": false, "dynamic": true, "hasDefault": false, "kind": "property", "origin": "dynamic" }, "kind": "property", "status": "valid" },
+  { "data": { "assigned": false, "dynamic": true, "hasDefault": true, "kind": "property", "origin": "dynamic" }, "kind": "property", "status": "valid" },
+  { "data": { "assigned": true, "dynamic": false, "hasDefault": false, "kind": "property", "origin": "assignment" }, "kind": "property", "status": "valid" },
+  { "data": { "assigned": true, "dynamic": false, "hasDefault": true, "kind": "property", "origin": "assignment" }, "kind": "property", "status": "valid" },
+  { "data": { "assigned": true, "dynamic": true, "hasDefault": false, "kind": "property", "origin": "dynamic" }, "kind": "property", "status": "valid" },
+  { "data": { "assigned": true, "dynamic": true, "hasDefault": true, "kind": "property", "origin": "dynamic" }, "kind": "property", "status": "valid" },
   { "data": { "cycle": false, "edge": 0, "kind": "instance" }, "kind": "instance", "status": "valid" },
   { "data": { "cycle": false, "edge": 0, "kind": "struct" }, "kind": "struct", "status": "valid" },
   { "data": { "cycle": true, "edge": 1, "kind": "instance" }, "kind": "instance", "status": "partial" },

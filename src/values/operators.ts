@@ -66,6 +66,7 @@ function equal(a: RdlValue, b: RdlValue, budget: Budget, depth = 0): boolean | u
     )
       return false;
     for (const [name, v] of Object.entries(a.fields)) {
+      if (!Object.hasOwn(b.fields, name)) return false;
       const other = b.fields[name];
       if (!other) return false;
       const same = equal(v, other, budget, depth + 1);

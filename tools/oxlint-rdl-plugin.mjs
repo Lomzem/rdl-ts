@@ -20,7 +20,7 @@ function featureBoundary(context) {
   const feature = path.length > 1 && path[0] !== ".." ? path[0] : undefined;
 
   function checkImport({ source }) {
-    if (!source?.value.startsWith(".")) return;
+    if (typeof source?.value !== "string" || !source.value.startsWith(".")) return;
     const target = relative(src, resolve(dirname(filename), source.value)).split(sep);
     const [dependency, file] = target;
     if (dependency === ".." || dependency === feature) return;
@@ -52,6 +52,7 @@ function featureBoundary(context) {
       }
     },
     ImportDeclaration: checkImport,
+    ImportExpression: checkImport,
     ExportNamedDeclaration: checkImport,
     ExportAllDeclaration: checkImport,
   };

@@ -1,3 +1,5 @@
+import assert from "node:assert/strict";
+import { createMap } from "../../src/map/index.js";
 import { expect, test } from "bun:test";
 import { compile } from "../../src/project/index.js";
 import { toJson, toCHeader, toMarkdown } from "../../src/export/index.js";
@@ -96,4 +98,41 @@ test("a top-level enum remains in JSON even without a field encoding", () => {
     name: "E",
     members: [{ name: "item", value: "1" }],
   });
+});
+
+test("long names share one unique stem across each register and field's macros", () => {
+  const map = mapOf(
+    "addrmap top {reg {regwidth=128;field {} lo[7:0];field {} hi[127:8];} ctrl[2];};",
+  );
+  const header = unwrap(toCHeader(map, { prefix: "long".repeat(20) }));
+  const names = Array.from(header.matchAll(/^#define (\w+) 0x/gmu), (m) => m[1] ?? "");
+  for (const name of names) expect(name.length).toBeLessThanOrEqual(63);
+  expect(new Set(names).size).toBe(names.length);
+  for (const group of [
+    ["OFFSET", "COUNT", "STRIDE"],
+    ["SHIFT", "WIDTH", "MASK"],
+    ["SHIFT", "WIDTH", "MASK_WORD_0", "MASK_WORD_1"],
+  ]) {
+    const suffix = "_" + group.at(-1);
+    const name = names.find((n) => n.endsWith(suffix));
+    assert(name);
+    const stem = name.slice(0, -suffix.length);
+    for (const key of group) expect(names).toContain(stem + "_" + key);
+  }
+  expect(header).toContain("_MASK_WORD_0 0xffffffffffffff00ULL");
+  expect(header).toContain("_MASK_WORD_1 0xffffffffffffffffULL");
+});
+
+test("direct maps with invalid field dimensions return export.range", () => {
+  const map = mapOf("addrmap top {reg {field {} data;} ctrl;};");
+  const [reg] = map.registers();
+  const [field] = map.fields();
+  assert(reg && field);
+  for (const key of ["lsb", "width"]) {
+    for (const value of [NaN, Infinity, -1, 1.5]) {
+      const root = { ...reg, children: [{ ...field, [key]: value }] };
+      const result = toCHeader(createMap({ complete: true, roots: [root] }));
+      expect(result).toMatchObject({ ok: false, error: { code: "export.range" } });
+    }
+  }
 });

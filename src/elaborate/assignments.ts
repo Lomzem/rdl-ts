@@ -59,7 +59,7 @@ export function assign(
       node.range,
     );
   let v: RdlValue | undefined;
-  if (node.expression) v = evaluate(run, s, node.expression.ast);
+  if (node.expression) v = evaluate(run, s, node.expression.ast, true, rule.type);
   else if (b) {
     if (b.type.includes("boolean")) v = { kind: "boolean", value: true };
     else run.report("property.value", "Property '" + name + "' requires a value.", node.range);

@@ -57,6 +57,18 @@ function* designs() {
     "virtual",
     `external mem {mementries=32;memwidth=32;sw=rw;Word entry[8];} ram @0x80;`,
   );
+  yield design(
+    "complementary-access",
+    "reg {field {sw=r;hw=w;} data;} rd @0;reg {field {sw=w;hw=r;} data;} writer @0;",
+  );
+  yield {
+    name: "bare-boolean",
+    text: "property flag_p {type=boolean;component=field;};addrmap top {reg {field {flag_p;} data;} ctrl;};",
+  };
+  yield design(
+    "enum-instance",
+    "enum state {idle=0;busy=1;}; reg {field {encode=state;reset=2'(state::busy);} state[1:0];} state;",
+  );
   yield design("alias", "Word primary;alias primary Word mirror @0x20;");
   for (const order of ["msb0", "lsb0"])
     yield design(
@@ -137,6 +149,7 @@ function describe(node: Instance) {
     record.lsb = String(node.lsb);
     record.msb = String(node.msb);
   }
+  if (node.properties.flag_p?.state === "unset") record.flag_p = "unset";
   for (const prop of ["reset", "owner", "count"]) {
     const p = node.properties[prop];
     if (p?.state === "known" && (p.value.kind === "integer" || p.value.kind === "string"))

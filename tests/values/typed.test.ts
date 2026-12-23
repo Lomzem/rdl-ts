@@ -75,3 +75,17 @@ test("nested unary chains reach the evaluation depth limit without exhausting th
   expect(evaluate(text)).toMatchObject({ ok: false, error: { code: "expression.resource" } });
   expect(parseExpression("1+1").ok).toBe(true);
 });
+
+test("struct equality requires own fields on both operands", () => {
+  const member = { kind: "boolean", value: true } as const;
+  const right = { other: member };
+  Object.setPrototypeOf(right, { flag: member });
+  const result = evaluate("a == b", {
+    resolve: (name) => ({
+      kind: "struct",
+      structType: "S",
+      fields: name === "a" ? { flag: member } : right,
+    }),
+  });
+  expect(result).toEqual({ ok: true, value: { kind: "boolean", value: false } });
+});

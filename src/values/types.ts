@@ -64,7 +64,7 @@ export interface ExpressionError {
   readonly range?: SourceRange;
 }
 export interface ExpressionContext {
-  readonly resolve?: (name: string) => RdlValue | undefined;
+  readonly resolve?: (name: string, typeOnly?: boolean) => RdlValue | undefined;
   readonly reference?: (path: string) => void;
   readonly struct?: (
     name: string,

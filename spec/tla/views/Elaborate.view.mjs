@@ -7,6 +7,7 @@ const labels = {
   done: "Analysis returned",
 };
 const actions = {
+  Bind: "apply defaults, assignments and dynamic overrides",
   Register: "register a field and its defaults",
   Audit: "check the next dependency",
   Build: "stop at a leaf or a cycle",

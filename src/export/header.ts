@@ -25,41 +25,53 @@ class Header {
   private readonly used = new Set<string>();
   private readonly counters = new Map<string, number>();
   invalid = false;
-  unique(path: string, suffix = "") {
-    const stem = sanitize(path).slice(0, 63 - suffix.length);
-    let n = this.counters.get(stem + suffix) ?? 0;
+  unique(path: string, reserved = 0) {
+    const limit = 63 - reserved;
+    const stem = sanitize(path).slice(0, limit);
+    let n = this.counters.get(stem) ?? 0;
     let name: string;
     do {
       const extra = n ? "_" + (n + 1) : "";
-      name = stem.slice(0, 63 - suffix.length - extra.length) + extra + suffix;
+      name = stem.slice(0, limit - extra.length) + extra;
       n++;
     } while (this.used.has(name));
     this.used.add(name);
-    this.counters.set(stem + suffix, n);
+    this.counters.set(stem, n);
     return name;
   }
-  define(path: string, suffix: string, v: bigint) {
+  define(stem: string, suffix: string, v: bigint) {
     if (v < 0n || v > 0xffffffffffffffffn) this.invalid = true;
-    this.lines.push("#define " + this.unique(path, "_" + suffix) + " " + hex(v) + "ULL");
+    const name = stem + "_" + suffix;
+    this.used.add(name);
+    this.lines.push("#define " + name + " " + hex(v) + "ULL");
   }
   field(reg: RegInstance, f: FieldInstance, path: string, msb0: boolean) {
-    const width = BigInt(f.width);
-    const shift = msb0 ? reg.regWidth - 1n - BigInt(f.lsb) : BigInt(f.lsb);
-    this.define(path, "SHIFT", shift);
-    this.define(path, "WIDTH", width);
-    if (shift < 0n || width <= 0n || width > 1000000n) {
+    if (
+      !Number.isInteger(f.width) ||
+      !Number.isInteger(f.lsb) ||
+      f.width <= 0 ||
+      f.lsb < 0 ||
+      f.width > 1000000
+    ) {
       this.invalid = true;
       return;
     }
-    if (shift + width <= 64n) {
-      this.define(path, "MASK", ((1n << width) - 1n) << shift);
+    const width = BigInt(f.width);
+    const shift = msb0 ? reg.regWidth - 1n - BigInt(f.lsb) : BigInt(f.lsb);
+    const last = (shift + width - 1n) / 64n;
+    const stem = this.unique(path, last > 0n ? ("_MASK_WORD_" + last).length : "_SHIFT".length);
+    this.define(stem, "SHIFT", shift);
+    this.define(stem, "WIDTH", width);
+    if (shift < 0n) return;
+    if (last === 0n) {
+      this.define(stem, "MASK", ((1n << width) - 1n) << shift);
       return;
     }
-    for (let word = shift / 64n; word <= (shift + width - 1n) / 64n; word++) {
+    for (let word = shift / 64n; word <= last; word++) {
       const start = word * 64n;
       const lo = shift > start ? shift - start : 0n;
       const hi = shift + width - start < 64n ? shift + width - start : 64n;
-      this.define(path, "MASK_WORD_" + word, ((1n << (hi - lo)) - 1n) << lo);
+      this.define(stem, "MASK_WORD_" + word, ((1n << (hi - lo)) - 1n) << lo);
     }
   }
 }
@@ -70,28 +82,23 @@ export function toCHeader(
   if (!map.complete) return incomplete();
   const out = new Header(),
     prefix = options.prefix ?? "RDL";
-  const guard = out.unique(
-    options.guard ?? [prefix, ...map.roots.map((n) => n.name), "H"].join("_"),
-  );
-  out.lines.push(
-    "#ifndef " + guard,
-    "#define " + guard,
-    "",
-    "/* Byte offsets are relative to the root. Overlapping views have distinct names. */",
-  );
   for (const n of sorted(map)) {
     const path = prefix + "_" + n.path;
+    const stem = out.unique(
+      path,
+      Math.max("_OFFSET".length, ("_DIM_" + (n.dimensions.length - 1)).length),
+    );
     out.lines.push("");
-    out.define(path, n.kind === "reg" ? "OFFSET" : "BASE", n.address);
+    out.define(stem, n.kind === "reg" ? "OFFSET" : "BASE", n.address);
     if (n.dimensions.length) {
       out.define(
-        path,
+        stem,
         "COUNT",
         n.dimensions.reduce((a, b) => a * b, 1n),
       );
-      out.define(path, "STRIDE", n.stride ?? n.size);
+      out.define(stem, "STRIDE", n.stride ?? n.size);
       if (n.dimensions.length > 1)
-        n.dimensions.forEach((count, i) => out.define(path, "DIM_" + i, count));
+        n.dimensions.forEach((count, i) => out.define(stem, "DIM_" + i, count));
     }
     if (n.kind !== "reg") continue;
     const msb0 = msbFirst(map, n);
@@ -102,6 +109,15 @@ export function toCHeader(
       code: "export.range",
       message: "A macro value is outside the portable C integer range.",
     });
+  const guard = out.unique(
+    options.guard ?? [prefix, ...map.roots.map((n) => n.name), "H"].join("_"),
+  );
+  out.lines.unshift(
+    "#ifndef " + guard,
+    "#define " + guard,
+    "",
+    "/* Byte offsets are relative to the root. Overlapping views have distinct names. */",
+  );
   out.lines.push("", "#endif /* " + guard + " */", "");
   return ok(out.lines.join("\n"));
 }

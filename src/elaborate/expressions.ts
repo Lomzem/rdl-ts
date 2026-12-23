@@ -70,25 +70,34 @@ export function enumeration(run: Session, s: Scope, node: EnumNode) {
   run.evaluating.delete(node);
   return result;
 }
-function resolve(run: Session, s: Scope, name: string): RdlValue | undefined {
-  const parameter = s.parameters.get(name);
-  if (parameter) return parameter;
-  const path = instancePath(s, name);
-  if (path) return { kind: "reference", path: path.split(".").map((key) => ({ name: key })) };
-  const found = lookup(s, name);
+function resolve(run: Session, s: Scope, name: string, typeOnly: boolean): RdlValue | undefined {
+  if (!typeOnly) {
+    const parameter = s.parameters.get(name);
+    if (parameter) return parameter;
+    const path = instancePath(s, name);
+    if (path) return { kind: "reference", path: path.split(".").map((key) => ({ name: key })) };
+  }
+  const found = lookup(s, name, typeOnly);
   if (found?.node.kind === "enum") {
     const def = enumeration(run, found.scope, found.node);
     if (def) return { kind: "enumType", name, members: def.members };
   }
 }
-export function evaluate(run: Session, s: Scope, ast?: ExpressionNode, physical = true) {
+export function evaluate(
+  run: Session,
+  s: Scope,
+  ast?: ExpressionNode,
+  physical = true,
+  expected?: string,
+) {
   if (!ast) return;
-  if (physical) indexExpression(run, s, ast);
+  const typeOnly = expected === "enumtype" && ast.kind === "identifier";
+  if (physical) indexExpression(run, s, ast, 0, typeOnly);
   let runtime = false;
   const result = evaluateExpression(ast, {
     limits: run.input.limits,
-    resolve: (name) => {
-      const v = resolve(run, s, name);
+    resolve: (name, qualifier = false) => {
+      const v = resolve(run, s, name, qualifier || typeOnly);
       runtime ||= v?.kind === "reference";
       return v;
     },
@@ -101,15 +110,12 @@ export function evaluate(run: Session, s: Scope, ast?: ExpressionNode, physical 
     runtime && result.error.code === "expression.type"
       ? "expression.nonconstant"
       : result.error.code;
-  const gaps = new Map([
-    ["expression.nonconstant", "unsupported.runtime-reference"],
-    ["expression.reserved-enum-concat", "unsupported.reserved-enum-concat"],
-  ]);
+  const runtimeReference = code === "expression.nonconstant";
   run.report(
-    gaps.get(code) ?? code,
+    runtimeReference ? "unsupported.runtime-reference" : code,
     message,
     physical ? range : undefined,
-    gaps.has(code) || code === "expression.resource",
+    runtimeReference || code === "expression.resource",
   );
 }
 export function numberOf(run: Session, s: Scope, e?: ExpressionSyntax) {
@@ -141,20 +147,26 @@ function indexName(
       return { path };
     }
   }
-  const found = lookup(s, name);
+  const found = lookup(s, name, typeOnly);
   if (found) run.use(name, identifier(found.node), range);
   return { type: name };
 }
-export function indexExpression(run: Session, s: Scope, ast: ExpressionNode, depth = 0): Selection {
+export function indexExpression(
+  run: Session,
+  s: Scope,
+  ast: ExpressionNode,
+  depth = 0,
+  typeOnly = false,
+): Selection {
   if (depth > 256) return {};
   const visit = (child: ExpressionNode) => indexExpression(run, s, child, depth + 1);
   switch (ast.kind) {
     case "identifier":
-      return indexName(run, s, ast.name, ast.range);
+      return indexName(run, s, ast.name, ast.range, typeOnly);
     case "parenthesized":
-      return visit(ast.expression);
+      return indexExpression(run, s, ast.expression, depth + 1, typeOnly);
     case "select": {
-      const base = visit(ast.base);
+      const base = indexExpression(run, s, ast.base, depth + 1, ast.operator === "::");
       if (ast.operator === "->") {
         const udp = run.udps.get(ast.name);
         if (udp?.range) run.use(ast.name, udp.range, ast.nameRange);
@@ -167,7 +179,7 @@ export function indexExpression(run: Session, s: Scope, ast: ExpressionNode, dep
         return { path };
       }
       const type = base.type ?? "",
-        node = lookup(s, type)?.node;
+        node = lookup(s, type, ast.operator === "::")?.node;
       const m =
         node?.kind === "enum"
           ? node.members.find((item) => item.name === ast.name)

@@ -126,6 +126,12 @@ export function elaborate(input: ElaborateInput): Analysis {
   for (const root of roots) layout(run, root);
   validate(run);
   const result = roots.filter((d) => flag(d, "ispresent")).map((d) => output(run, d));
+  if (!result.length && roots.length)
+    run.report(
+      "top.absent",
+      "All root components have ispresent=false.",
+      selected && identifier(selected),
+    );
   const diagnostics = unique(run.diagnostics),
     gaps = run.gaps;
   const topSelection =

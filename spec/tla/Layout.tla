@@ -27,22 +27,30 @@ Memory ==
         IN s' = Result([kind |-> "memory", base |-> base, stride |-> stride,
                         occupied |-> occupied, error |-> base+occupied > 12])
 \* Stable order for ties. Register 3 may alias register 1.
+Access == {"r","w","rw"}
+Modes(b,c,alias) ==
+    IF b # 0 \/ c # 0 THEN {<<"rw","rw","rw">>}
+    ELSE IF alias THEN {<<"rw","rw","rw">>, <<"r","w","r">>, <<"w","r","w">>}
+    ELSE {<<a,x,y>>: a,x,y \in Access}
 CheckAddresses ==
     /\ s.phase = "start"
     /\ \E b,c \in {0,2,4,6,8}, alias \in BOOLEAN:
-        s' = [phase |-> "sweep", starts |-> <<0,b,c>>, alias |-> alias,
+      \E sw \in Modes(b,c,alias):
+        s' = [phase |-> "sweep", sw |-> sw, starts |-> <<0,b,c>>, alias |-> alias,
               queue |-> IF b<=c THEN <<1,2,3>> ELSE <<1,3,2>>, active |-> {}, pairs |-> {}]
 Pair(i,j) == {i,j}
 Sweep ==
     /\ s.phase = "sweep" /\ Len(s.queue)>0
     /\ LET i == Head(s.queue)
            keep == {j \in s.active: s.starts[j]+4 > s.starts[i]}
-           conflicts == {j \in keep: ~(s.alias /\ Pair(i,j) = {1,3})}
-           added == IF Mutant = "SweepExact" THEN {} ELSE {Pair(i,j): j \in conflicts}
+           conflicts == {j \in keep: ~(s.alias /\ Pair(i,j) = {1,3}) /\
+                          (Mutant = "SweepExact" \/ {s.sw[i],s.sw[j]} # {"r","w"})}
+           added == {Pair(i,j): j \in conflicts}
        IN s' = [s EXCEPT !.queue = Tail(@), !.active = keep \cup {i}, !.pairs = @ \cup added]
 Report ==
     /\ s.phase = "sweep" /\ Len(s.queue) = 0
     /\ s' = Result([kind |-> "pairs", b |-> s.starts[2], c |-> s.starts[3], alias |-> s.alias,
+                    sa |-> s.sw[1], sb |-> s.sw[2], sc |-> s.sw[3],
                     ab |-> {1,2} \in s.pairs, ac |-> {1,3} \in s.pairs, bc |-> {2,3} \in s.pairs])
 V == s.vector
 Overlap(a,b) == a < b+4 /\ b < a+4
@@ -55,8 +63,9 @@ Alignment == Finished /\ V.kind = "align" =>
     IN V.address % unit = 0 /\ V.address >= V.cursor /\ V.address < V.cursor+unit
 Subword == Finished /\ V.kind = "field" => V.error = (V.lo < 8 /\ V.high >= 8)
 MemoryBounds == Finished /\ V.kind = "memory" => V.error = (V.base+V.stride+4 > 12)
+Clash(x,y) == x = y \/ x = "rw" \/ y = "rw"
 SweepExact == Finished /\ V.kind = "pairs" =>
-    /\ V.ab = Overlap(0,V.b)
-    /\ V.ac = (Overlap(0,V.c) /\ ~V.alias)
-    /\ V.bc = Overlap(V.b,V.c)
+    /\ V.ab = (Overlap(0,V.b) /\ Clash(V.sa,V.sb))
+    /\ V.ac = (Overlap(0,V.c) /\ ~V.alias /\ Clash(V.sa,V.sc))
+    /\ V.bc = (Overlap(V.b,V.c) /\ Clash(V.sb,V.sc))
 ====

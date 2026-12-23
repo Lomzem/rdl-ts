@@ -308,7 +308,6 @@ class Frame {
     } else if (name === "endif") {
       if (!this.conditions.pop())
         this.run.report("conditional-order", "Unexpected `endif.", location);
-      if (argument) this.run.report("directive-argument", "`endif takes no argument.", location);
     } else if (this.active()) {
       if (name === "define")
         defineMacro(raw, location, this.run.macros, this.run.diagnostics, this.run.report);

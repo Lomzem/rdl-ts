@@ -32,9 +32,6 @@ export function integerValue(value: bigint, width = 64): IntegerValue {
     return { kind: "integer", value };
   return { kind: "integer", value: BigInt.asUintN(width, value), width };
 }
-export function isIntegerValue(v?: RdlValue): v is IntegerValue {
-  return v?.kind === "integer";
-}
 export const bool = (value: boolean): BooleanValue => ({ kind: "boolean", value });
 const enums = new Map<string, string[]>([
   ["accesstype", ["rw", "wr", "r", "w", "rw1", "w1", "na"]],

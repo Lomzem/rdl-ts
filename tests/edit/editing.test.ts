@@ -683,3 +683,21 @@ test("inserting another statement cannot split an instance list", () => {
     ]),
   ).toMatchObject({ error: { code: "invalid-anchor" } });
 });
+
+test("renaming an enum keeps a field with the same name", () => {
+  const p = project(
+    "enum state {busy=1;};addrmap top {reg {field {encode=state;reset=2'(state::busy);} state[1:0];} ctrl;};",
+  );
+  const next = save(p, [{ kind: "rename", target: target(p, "state", "enum"), name: "Mode" }]);
+  expect(text(next)).toBe(
+    "enum Mode {busy=1;};addrmap top {reg {field {encode=Mode;reset=2'(Mode::busy);} state[1:0];} ctrl;};",
+  );
+});
+
+test("setting an already bare property emits no edits", () => {
+  const p = project("addrmap top {msb0;reg {field {} data;} ctrl;};");
+  const candidate = unwrap(
+    prepare(p, [{ kind: "setProperty", target: target(p, "top"), property: "msb0" }]),
+  );
+  expect(candidate.edits).toEqual([]);
+});

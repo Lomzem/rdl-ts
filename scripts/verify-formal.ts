@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
+const root = resolve(import.meta.dirname, "..");
 const dir = "spec/tla";
 const specs = [
   "Source",
@@ -137,7 +138,7 @@ function vectors(spec: string, states: number) {
   assert(rows.length > 0);
   assert.equal(new Set(rows).size, rows.length);
   const file = join(dir, "vectors", spec + ".json");
-  const formatted = spawnSync("oxfmt", ["--stdin-filepath", file], {
+  const formatted = spawnSync(join(root, "node_modules/.bin/oxfmt"), ["--stdin-filepath", file], {
     input: "[" + rows.sort().join(",") + "]",
     encoding: "utf8",
   });

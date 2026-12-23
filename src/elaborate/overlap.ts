@@ -40,16 +40,30 @@ function primary(item: Draft) {
   const target = item.primary;
   if (item.kind === "reg" && target?.kind === "reg" && !target.alias) return target;
 }
+function registerAccess(item: Draft) {
+  if (item.kind !== "reg") return;
+  let access: "r" | "w" | undefined;
+  for (const field of item.children) {
+    if (field.kind !== "field") continue;
+    const sw = member(field, "sw");
+    const direction = sw === "w1" ? "w" : sw;
+    if (direction !== "r" && direction !== "w") return;
+    if (access && access !== direction) return;
+    access = direction;
+  }
+  return access;
+}
 export function checkAddresses(run: Session, parent: Draft, items: Draft[]) {
   const memory = parent.kind === "mem";
   const limit = run.input.limits?.instances ?? DEFAULT_LIMITS.instances;
   if (run.addressOverlaps > limit) return;
-  const active = new Set<Interval>();
   const intervals = items.map((item) => ({
     item,
+    access: memory ? undefined : registerAccess(item),
     start: item.address,
     end: item.address + item.occupiedSize,
   }));
+  const active = new Set<(typeof intervals)[number]>();
   for (const current of intervals.sort(compare)) {
     if (current.start >= current.end) continue;
     for (const prior of active) {
@@ -59,6 +73,7 @@ export function checkAddresses(run: Session, parent: Draft, items: Draft[]) {
       }
       if (!memory && (primary(current.item) === prior.item || primary(prior.item) === current.item))
         continue;
+      if (current.access && prior.access && current.access !== prior.access) continue;
       if (++run.addressOverlaps > limit) {
         run.report(
           "resource.overlaps",

@@ -86,6 +86,7 @@ const bad: Fixture[] = [
   ["scripts/disable.ts", "export const x = 1; // eslint-disable-line", "rdl(no-disable-comment)"],
   ["src/flat.ts", "export const x = 1;", boundary],
   ["src/syntax/deep.ts", 'import "../source/internal.js";', boundary],
+  ["src/syntax/dynamic.ts", 'export const load = () => import("../source/internal.js");', boundary],
   ["src/source/forbidden.ts", 'export * from "../syntax/index.js";', boundary],
   ["src/export/forbidden.ts", 'export { value } from "../syntax/index.js";', boundary],
   ["tests/deep.ts", 'import "../src/source/internal.js";', boundary],

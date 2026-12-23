@@ -52,6 +52,7 @@ export interface Scope {
   parent?: Scope;
   owner?: Draft;
   types: Map<string, Binding>;
+  anonymous: Map<string, Binding>;
   instances: Map<string, InstanceNode>;
   parameters: Map<string, RdlValue>;
   defaults: Map<string, { node: AssignmentNode; scope: Scope }>;

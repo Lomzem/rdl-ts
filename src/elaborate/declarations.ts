@@ -90,9 +90,10 @@ export function register(run: Session, s: Scope, nodes: readonly SyntaxNode[]) {
   for (const node of nodes) {
     if (node.kind === "component" || node.kind === "struct" || node.kind === "enum") {
       const name = node.kind === "component" ? typeName(node) : node.name;
-      if (name && s.types.has(name))
+      const types = node.kind === "component" && node.anonymous ? s.anonymous : s.types;
+      if (name && types.has(name))
         run.report("name.duplicate", "Duplicate declaration '" + name + "'.", identifier(node));
-      else if (name) s.types.set(name, { node, scope: { ...s, defaults: new Map(s.defaults) } });
+      else if (name) types.set(name, { node, scope: { ...s, defaults: new Map(s.defaults) } });
     }
     if (node.kind === "component") for (const inst of node.instances) addInstance(run, s, inst);
     if (node.kind === "instance") addInstance(run, s, node);
@@ -172,7 +173,7 @@ function auditUninstantiated(
     collectExpressionReferences(ast).some((r) => r.kind === "identifier" && parameters.has(r.name))
   )
     return;
-  const v = evaluate(run, s, ast);
+  const v = evaluate(run, s, ast, true, rule.type);
   if (v) convert(run, udp?.scope ?? s, rule.type, v, node.range, s);
 }
 export function audit(
