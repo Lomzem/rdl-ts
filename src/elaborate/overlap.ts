@@ -1,5 +1,5 @@
 import { DEFAULT_LIMITS } from "../source/index.js";
-import { member, type Session } from "./session.js";
+import { flag, member, type Session } from "./session.js";
 import type { Draft } from "./types.js";
 interface Interval {
   start: bigint;
@@ -44,7 +44,7 @@ function registerAccess(item: Draft) {
   if (item.kind !== "reg") return;
   let access: "r" | "w" | undefined;
   for (const field of item.children) {
-    if (field.kind !== "field") continue;
+    if (field.kind !== "field" || !flag(field, "ispresent")) continue;
     const sw = member(field, "sw");
     const direction = sw === "w1" ? "w" : sw;
     if (direction !== "r" && direction !== "w") return;

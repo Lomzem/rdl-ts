@@ -417,6 +417,17 @@ test("10.1(h) permits only complementary register access at a shared address", (
     rejects(pair(body), "address.overlap");
 });
 
+test("10.1(h) ignores an absent writable field when checking read-only register access", () => {
+  const design = (present: boolean) => `addrmap top {
+    reg { field {sw=r;} data; field {sw=w; ispresent=${present};} extra; } rd @0;
+    reg { field {sw=w;} data; } writer @0;
+  };`;
+  const report = analyze(design(false));
+  assert(report.status === "valid", JSON.stringify(report.diagnostics));
+  expect(report.map.at(0n).map((hit) => hit.instance.name)).toEqual(["top", "rd", "writer"]);
+  rejects(design(true), "address.overlap");
+});
+
 test("15.2.1(c) binds a bare boolean UDP without a default or a value", () => {
   const report = analyze(
     "property flag_p {type=boolean;component=field;};addrmap top {reg {field {flag_p;} data;} ctrl;};",
@@ -460,3 +471,45 @@ test.each(["field", "register", "addrmap", "sibling", "signal"])(
     ]);
   },
 );
+
+test.each([
+  ["top.state.data", "reg { field { p = state::busy; } data; } state;"],
+  ["top.ctrl.state", "reg { field { p = state::busy; } state; } ctrl;"],
+  ["top.ctrl.data", "reg { field {} state; field { p = state::busy; } data; } ctrl;"],
+])("5.1.4 resolves an enum UDP on %s beside a same-named instance", (path, body) => {
+  const report = analyze(`enum state {idle=0;busy=1;};
+    property p {type=state;component=field;};
+    addrmap top { ${body} };`);
+  assert(report.status === "valid", JSON.stringify(report.diagnostics));
+  expect(known(report.map.find(path)?.properties.p)).toMatchObject({
+    kind: "enum",
+    enumName: "state",
+    memberName: "busy",
+    value: 1n,
+  });
+});
+
+test("5.1.4 resolves a struct UDP beside a same-named register", () => {
+  const report = analyze(`struct info {string label;};
+    property p {type=info;component=field;};
+    addrmap top { reg { field { p = info'{ label: "x" }; } data; } info; };`);
+  expect(errors(report)).toEqual([]);
+  expect(known(find(report, "data").properties.p)).toMatchObject({
+    kind: "struct",
+    structType: "info",
+    fields: { label: { kind: "string", value: "x" } },
+  });
+});
+
+test("5.1.4 resolves an enum parameter override inside a same-named regfile", () => {
+  const report = analyze(`enum state {idle=0;busy=1;};
+    reg Word #(state MODE=state::idle) {field {} data;};
+    addrmap top { regfile { Word #(.MODE(state::busy)) ctrl; } state; };`);
+  expect(errors(report)).toEqual([]);
+  expect(find(report, "ctrl").parameters.MODE).toMatchObject({
+    kind: "enum",
+    enumName: "state",
+    memberName: "busy",
+    value: 1n,
+  });
+});

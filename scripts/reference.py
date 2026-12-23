@@ -47,6 +47,8 @@ for node in root.descendants(unroll=False):
     if "flag_p" in node.list_properties():
         assert node.get_property("flag_p") is NoValue
         record["flag_p"] = "unset"
+    if "p" in node.list_properties():
+        record["p"] = node.get_property("p").name
     for prop in ("reset", "owner", "count"):
         if prop not in available:
             continue

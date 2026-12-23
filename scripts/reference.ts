@@ -69,6 +69,12 @@ function* designs() {
     "enum-instance",
     "enum state {idle=0;busy=1;}; reg {field {encode=state;reset=2'(state::busy);} state[1:0];} state;",
   );
+  yield {
+    name: "enum-udp-shadowing",
+    text: `enum state {idle=0;busy=1;};
+      property p {type=state;component=field;};
+      addrmap top { reg { field { p = state::busy; } data; } state; };`,
+  };
   yield design("alias", "Word primary;alias primary Word mirror @0x20;");
   for (const order of ["msb0", "lsb0"])
     yield design(
@@ -150,6 +156,8 @@ function describe(node: Instance) {
     record.msb = String(node.msb);
   }
   if (node.properties.flag_p?.state === "unset") record.flag_p = "unset";
+  const udp = node.properties.p;
+  if (udp?.state === "known" && udp.value.kind === "enum") record.p = udp.value.memberName;
   for (const prop of ["reset", "owner", "count"]) {
     const p = node.properties[prop];
     if (p?.state === "known" && (p.value.kind === "integer" || p.value.kind === "string"))

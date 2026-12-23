@@ -35,7 +35,7 @@ export function checkType(
   const name = type.replace(/\[\]$/u, "");
   if (scalarTypes.has(name)) return;
   if (componentKinds.has(name) && !parameter) return;
-  const found = lookup(s, name);
+  const found = lookup(s, name, true);
   if (found && found.node.kind !== "component") {
     run.use(name, identifier(found.node), range);
     return found;
@@ -52,13 +52,13 @@ export function checkType(
 }
 export function members(s: Scope, type: string) {
   const fields = new Map<string, StructMemberNode>();
-  let found = lookup(s, type);
+  let found = lookup(s, type, true);
   const seen = new Set<StructNode>();
   while (found?.node.kind === "struct" && !seen.has(found.node)) {
     const { node } = found;
     seen.add(node);
     for (const m of node.members) fields.set(m.name, m);
-    found = node.base ? lookup(found.scope, node.base) : undefined;
+    found = node.base ? lookup(found.scope, node.base, true) : undefined;
   }
   return fields;
 }
@@ -77,7 +77,7 @@ export function checkStruct(
   chain.add(node);
   const names = new Set<string>();
   if (node.base) {
-    const base = lookup(s, node.base);
+    const base = lookup(s, node.base, true);
     if (base?.node.kind !== "struct")
       run.report("struct.base", "Unknown base struct '" + node.base + "'.", node.range);
     else {
@@ -97,13 +97,13 @@ export function checkStruct(
   chain.delete(node);
 }
 function subtype(s: Scope, current: string, expected: string) {
-  const base = lookup(s, expected)?.node;
-  let found = lookup(s, current);
+  const base = lookup(s, expected, true)?.node;
+  let found = lookup(s, current, true);
   const seen = new Set<StructNode>();
   while (found?.node.kind === "struct" && !seen.has(found.node)) {
     if (found.node === base) return true;
     seen.add(found.node);
-    found = found.node.base ? lookup(found.scope, found.node.base) : undefined;
+    found = found.node.base ? lookup(found.scope, found.node.base, true) : undefined;
   }
   return false;
 }
@@ -122,7 +122,7 @@ export function convert(
   let name: string | undefined;
   if (v.kind === "enum") name = v.enumName;
   if (v.kind === "struct") name = v.declaredType ?? v.structType;
-  if (result.ok && (!name || lookup(s, type)?.node === lookup(origin, type)?.node))
+  if (result.ok && (!name || lookup(s, type, true)?.node === lookup(origin, type, true)?.node))
     return result.value;
   run.report("property.type", "Value is incompatible with '" + type + "'.", range);
 }
@@ -140,7 +140,7 @@ export function literal(
   provided: Readonly<Record<string, RdlValue>>,
   range?: SourceRange,
 ): StructValue | undefined {
-  const found = lookup(s, name);
+  const found = lookup(s, name, true);
   if (found?.node.kind !== "struct") return;
   if (found.node.abstract) {
     run.report("struct.abstract", "Cannot instantiate an abstract struct.", range);
