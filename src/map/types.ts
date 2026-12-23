@@ -1,0 +1,109 @@
+import type { SourceProvenance, SourceRange, Diagnostic, CoverageGap } from "../source/index.js";
+import type { RdlValue, EnumMemberValue } from "../values/index.js";
+export type PropertyOrigin = "builtin" | "default" | "assignment" | "dynamic" | "derived";
+export type PropertyValue =
+  | {
+      readonly state: "known";
+      readonly value: RdlValue;
+      readonly origin: PropertyOrigin;
+      readonly provenance?: SourceProvenance;
+    }
+  | { readonly state: "unset" }
+  | { readonly state: "unavailable"; readonly reason: string };
+export interface EnumDefinition {
+  readonly name: string;
+  readonly members: readonly EnumMemberValue[];
+  readonly source?: SourceProvenance;
+}
+interface Base {
+  readonly name: string;
+  readonly path: string;
+  readonly typeName?: string;
+  readonly external: boolean;
+  readonly dimensions: readonly bigint[];
+  readonly properties: Readonly<Record<string, PropertyValue>>;
+  readonly parameters: Readonly<Record<string, RdlValue>>;
+  readonly enums: Readonly<Record<string, EnumDefinition>>;
+  readonly children: readonly Instance[];
+  readonly source?: SourceProvenance;
+  readonly definition?: SourceProvenance;
+}
+interface Addressable extends Base {
+  readonly address: bigint;
+  readonly size: bigint;
+  readonly occupiedSize: bigint;
+  readonly stride?: bigint;
+}
+export interface AddrmapInstance extends Addressable {
+  readonly kind: "addrmap";
+}
+export interface RegfileInstance extends Addressable {
+  readonly kind: "regfile";
+}
+export interface RegInstance extends Addressable {
+  readonly kind: "reg";
+  readonly regWidth: bigint;
+  readonly accessWidth: bigint;
+  readonly virtual: boolean;
+  readonly aliasTarget?: string;
+}
+export interface MemInstance extends Addressable {
+  readonly kind: "mem";
+  readonly memEntries: bigint;
+  readonly memWidth: bigint;
+}
+export interface SignalInstance extends Base {
+  readonly kind: "signal";
+  readonly signalWidth: number;
+}
+export interface FieldInstance extends Base {
+  readonly kind: "field";
+  readonly lsb: number;
+  readonly msb: number;
+  readonly width: number;
+  readonly reset?: bigint;
+  readonly interruptType?: "posedge" | "negedge" | "bothedge" | "level";
+}
+export type AddressableInstance = AddrmapInstance | RegfileInstance | RegInstance | MemInstance;
+export type Instance = AddressableInstance | FieldInstance | SignalInstance;
+export interface AddressHit {
+  readonly instance: AddressableInstance;
+  readonly indices: readonly bigint[];
+  readonly offset: bigint;
+}
+export interface MapInput {
+  readonly complete: boolean;
+  readonly roots: readonly Instance[];
+}
+export interface RegisterMap extends MapInput {
+  find(path: string): Instance | undefined;
+  at(address: bigint): readonly AddressHit[];
+  walk(): Iterable<Instance>;
+  registers(): Iterable<RegInstance>;
+  fields(): Iterable<FieldInstance>;
+  parentOf(instance: Instance): Instance | undefined;
+  effectiveProperty(instance: Instance, name: string): PropertyValue | undefined;
+}
+export interface SymbolReference {
+  readonly provenance?: SourceProvenance;
+  readonly name: string;
+  readonly definition: SourceRange;
+  readonly range: SourceRange;
+  readonly generated?: boolean;
+}
+export interface TopSelection {
+  readonly name: string;
+  readonly definition: SourceProvenance;
+}
+interface Report {
+  readonly diagnostics: readonly Diagnostic[];
+  readonly topSelection?: TopSelection;
+}
+interface WithMap extends Report {
+  readonly map: RegisterMap;
+  readonly references: readonly SymbolReference[];
+}
+export type Analysis =
+  | (WithMap & { readonly status: "valid" })
+  | (WithMap & { readonly status: "partial"; readonly gaps: readonly CoverageGap[] })
+  | (Report & { readonly status: "failed"; readonly gaps: readonly CoverageGap[] });

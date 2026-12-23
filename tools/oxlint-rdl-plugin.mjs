@@ -9,9 +9,9 @@ const ALLOWED_DEPS = {
   values: ["source", "syntax"],
   map: ["source", "values"],
   elaborate: ["source", "preprocess", "syntax", "values", "map"],
-  project: ["source", "syntax", "values", "map", "elaborate"],
-  edit: ["source", "syntax", "values", "map", "elaborate", "project"],
-  export: ["source", "values", "map"],
+  project: ["source", "preprocess", "syntax", "values", "map", "elaborate"],
+  edit: ["source", "syntax", "map", "elaborate", "project"],
+  export: ["source", "map"],
 };
 
 function featureBoundary(context) {
@@ -83,7 +83,6 @@ export default {
           Program() {
             for (const comment of context.sourceCode.getAllComments()) {
               if (/(?:oxlint|eslint)-disable/u.test(comment.value)) {
-                // A disable directive can suppress a diagnostic at its own location.
                 context.report({
                   loc: { line: 1, column: 0 },
                   message: `Remove the disable comment on line ${comment.loc.start.line} and fix the lint violation.`,

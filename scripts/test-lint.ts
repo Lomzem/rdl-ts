@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -12,11 +11,25 @@ const clean: Fixture[] = [
   ["src/source/internal.ts", "export const value = 1;"],
   ["src/source/index.ts", 'export { value } from "./internal.js";'],
   ["src/syntax/index.ts", 'export { value } from "../source/index.js";'],
+  ["tests/callbacks.ts", "[1].map(a => [2].map(b => [3].map(c => a+b+c)));"],
+  ["tests/strings.ts", 'export const sample = "// @ts-ignore";'],
   ["tests/clean.ts", 'import "../src/index.js";'],
   ["scripts/clean.mjs", 'import "../src/source/index.js";'],
 ];
 
 const bad: Fixture[] = [
+  [
+    "src/source/unsafe.ts",
+    "export const f = (x: unknown) => x as string;",
+    "typescript(no-unsafe-type-assertion)",
+  ],
+  [
+    "tests/nesting.ts",
+    "[1].map(a => [2].map(b => [3].map(c => [4].map(d => a+b+c+d))));",
+    "eslint(max-nested-callbacks)",
+  ],
+  ["src/export/value.ts", 'import "../values/index.js";', boundary],
+  ["src/edit/value.ts", 'import "../values/index.js";', boundary],
   [
     "src/source/depth.ts",
     "export function f(x: number) { if(x) { if(x>1) { if(x>2) { if(x>3) return x; } } } }",
@@ -131,11 +144,35 @@ mkdirSync(join(workspace, "tools"));
 for (const file of ["tsconfig.json", ".oxlintrc.json", "tools/oxlint-rdl-plugin.mjs"]) {
   copyFileSync(join(root, file), join(workspace, file));
 }
+function scan() {
+  return spawnSync(process.execPath, [join(root, "scripts/check-suppressions.ts")], {
+    cwd: workspace,
+    encoding: "utf8",
+  });
+}
 const passing = runLint(workspace, clean);
+const cleanScan = scan();
 const failing = runLint(workspace, bad);
+writeFileSync(
+  join(workspace, "tools/disabled.mjs"),
+  "/* oxlint-disable rdl/no-disable-comment */\n// @ts-nocheck\n// @ts-expect-error",
+);
+const badScan = scan();
 rmSync(workspace, { recursive: true, force: true });
 check(passing, clean, 0);
 check(failing, [...clean, ...bad], 1);
 console.log(
   `Oxlint passed ${clean.length} clean fixtures and reported the expected rules for ${bad.length} bad fixtures.`,
 );
+assert.equal(cleanScan.status, 0, cleanScan.stderr);
+assert.equal(badScan.status, 1);
+for (const directive of [
+  "oxlint-disable",
+  "eslint-disable",
+  "@ts-ignore",
+  "@ts-nocheck",
+  "@ts-expect-error",
+])
+  assert(badScan.stderr.includes(directive), badScan.stderr);
+assert.match(badScan.stderr, /tools[\\/]disabled.mjs/);
+console.log("Suppression scanner rejected all five directives and accepted string literals.");
