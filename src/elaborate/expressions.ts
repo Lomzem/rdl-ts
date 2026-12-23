@@ -1,0 +1,223 @@
+import type { SourceRange } from "../source/index.js";
+import {
+  parseExpression,
+  type ExpressionNode,
+  type EnumNode,
+  type ExpressionSyntax,
+} from "../syntax/index.js";
+import {
+  evaluateExpression,
+  integerValue,
+  type RdlValue,
+  type EnumMemberValue,
+} from "../values/index.js";
+import { lookup, identifier, instancePath, type Session } from "./session.js";
+import { convert, literal, members } from "./structs.js";
+import type { Scope } from "./types.js";
+
+export function parseOption(run: Session, text: string) {
+  const parsed = parseExpression(text, run.input.limits);
+  if (parsed.ok) return parsed.value;
+  run.report(parsed.error.code, parsed.error.message);
+}
+function enumProperties(run: Session, s: Scope, node: EnumNode) {
+  for (const m of node.members) {
+    const seen = new Set<string>();
+    for (const p of m.properties) {
+      if (p.kind !== "assignment" || !["desc", "name"].includes(p.property)) {
+        run.report("property.component", "Invalid enumerator property.", p.range);
+        continue;
+      }
+      if (seen.has(p.property))
+        run.report("property.duplicate", "Duplicate enumerator property.", p.range);
+      seen.add(p.property);
+      const v = evaluate(run, s, p.expression?.ast);
+      if (v) convert(run, s, "string", v, p.range);
+      else if (!p.expression) run.report("property.value", "Expected a string.", p.range);
+    }
+  }
+}
+export function enumeration(run: Session, s: Scope, node: EnumNode) {
+  const cached = s.enums.get(node.name);
+  if (cached) return cached;
+  if (run.evaluating.has(node) || run.evaluating.size >= 128) {
+    run.report("expression.cycle", "Circular or deeply nested enumeration.", node.range);
+    return;
+  }
+  run.evaluating.add(node);
+  let next = 0n;
+  const items: EnumMemberValue[] = [],
+    names = new Set<string>(),
+    seen = new Set<bigint>();
+  for (const m of node.members) {
+    if (names.has(m.name))
+      run.report("enum.duplicate-name", "Duplicate enumerator '" + m.name + "'.", m.range);
+    names.add(m.name);
+    const v = m.value ? evaluate(run, s, m.value.ast) : integerValue(next);
+    if (v?.kind !== "integer") {
+      if (v) run.report("enum.type", "Expected an integer.", m.range);
+      continue;
+    }
+    if (seen.has(v.value))
+      run.report("enum.duplicate-value", "Enumeration values must be unique.", m.range);
+    seen.add(v.value);
+    next = v.value + 1n;
+    items.push({ name: m.name, value: v.value, width: v.width });
+  }
+  const result = { name: node.name, members: items, source: run.provenance(node.range) };
+  s.enums.set(node.name, result);
+  enumProperties(run, s, node);
+  run.evaluating.delete(node);
+  return result;
+}
+function resolve(run: Session, s: Scope, name: string): RdlValue | undefined {
+  const parameter = s.parameters.get(name);
+  if (parameter) return parameter;
+  const path = instancePath(s, name);
+  if (path) return { kind: "reference", path: path.split(".").map((key) => ({ name: key })) };
+  const found = lookup(s, name);
+  if (found?.node.kind === "enum") {
+    const def = enumeration(run, found.scope, found.node);
+    if (def) return { kind: "enumType", name, members: def.members };
+  }
+}
+export function evaluate(run: Session, s: Scope, ast?: ExpressionNode, physical = true) {
+  if (!ast) return;
+  if (physical) indexExpression(run, s, ast);
+  let runtime = false;
+  const result = evaluateExpression(ast, {
+    limits: run.input.limits,
+    resolve: (name) => {
+      const v = resolve(run, s, name);
+      runtime ||= v?.kind === "reference";
+      return v;
+    },
+    struct: (name, fields) => literal(run, s, name, fields, physical ? ast.range : undefined),
+    hasMember: (name, key) => members(s, name).has(key),
+  });
+  if (result.ok) return result.value;
+  const { message, range } = result.error;
+  const code =
+    runtime && result.error.code === "expression.type"
+      ? "expression.nonconstant"
+      : result.error.code;
+  const gaps = new Map([
+    ["expression.nonconstant", "unsupported.runtime-reference"],
+    ["expression.reserved-enum-concat", "unsupported.reserved-enum-concat"],
+  ]);
+  run.report(
+    gaps.get(code) ?? code,
+    message,
+    physical ? range : undefined,
+    gaps.has(code) || code === "expression.resource",
+  );
+}
+export function numberOf(run: Session, s: Scope, e?: ExpressionSyntax) {
+  const v = evaluate(run, s, e?.ast);
+  if (v?.kind === "integer") return v.value;
+  if (v) run.report("layout.integer", "Expected an integer.", e?.range);
+}
+interface Selection {
+  path?: string;
+  type?: string;
+}
+function indexName(
+  run: Session,
+  s: Scope,
+  name: string,
+  range: SourceRange,
+  typeOnly = false,
+): Selection {
+  if (!typeOnly) {
+    const p = s.owner?.declaration.parameters.find((item) => item.name === name);
+    if (p) {
+      run.use(name, p.nameRange ?? p.range, range);
+      return { type: p.type.replace(/\[\]$/u, "") };
+    }
+    const path = instancePath(s, name);
+    if (path) {
+      const actual = run.paths.get(path);
+      if (actual) run.use(name, identifier(actual.syntax), range);
+      return { path };
+    }
+  }
+  const found = lookup(s, name);
+  if (found) run.use(name, identifier(found.node), range);
+  return { type: name };
+}
+function indexExpression(run: Session, s: Scope, ast: ExpressionNode, depth = 0): Selection {
+  if (depth > 256) return {};
+  const visit = (child: ExpressionNode) => indexExpression(run, s, child, depth + 1);
+  switch (ast.kind) {
+    case "identifier":
+      return indexName(run, s, ast.name, ast.range);
+    case "parenthesized":
+      return visit(ast.expression);
+    case "select": {
+      const base = visit(ast.base);
+      if (ast.operator === "->") {
+        const udp = run.udps.get(ast.name);
+        if (udp?.range) run.use(ast.name, udp.range, ast.nameRange);
+        break;
+      }
+      if (base.path) {
+        const path = base.path + "." + ast.name,
+          target = run.paths.get(path);
+        if (target) run.reference(ast.name, identifier(target.syntax), ast.nameRange);
+        return { path };
+      }
+      const type = base.type ?? "",
+        node = lookup(s, type)?.node;
+      const m =
+        node?.kind === "enum"
+          ? node.members.find((item) => item.name === ast.name)
+          : members(s, type).get(ast.name);
+      if (m) run.reference(ast.name, identifier(m), ast.nameRange);
+      if (m?.kind === "structMember") return { type: m.memberType };
+      break;
+    }
+    case "struct": {
+      indexName(run, s, ast.typeName, ast.typeRange, true);
+      const fields = members(s, ast.typeName);
+      for (const entry of ast.entries) {
+        const m = fields.get(entry.name);
+        if (m) run.reference(m.name, identifier(m), entry.range);
+        visit(entry.value);
+      }
+      return { type: ast.typeName };
+    }
+    case "index":
+      visit(ast.index);
+      if (ast.endIndex) visit(ast.endIndex);
+      return visit(ast.base);
+    case "array":
+    case "concat":
+      ast.elements.forEach(visit);
+      break;
+    case "binary":
+      visit(ast.left);
+      visit(ast.right);
+      break;
+    case "cast":
+      visit(ast.target);
+      visit(ast.operand);
+      break;
+    case "conditional":
+      visit(ast.condition);
+      visit(ast.consequent);
+      visit(ast.alternate);
+      break;
+    case "unary":
+      visit(ast.operand);
+      break;
+    case "replication":
+      visit(ast.count);
+      visit(ast.value);
+      break;
+    case "boolean":
+    case "string":
+    case "number":
+      break;
+  }
+  return {};
+}
