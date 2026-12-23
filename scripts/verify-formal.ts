@@ -103,9 +103,7 @@ function coverage(spec: string, log: string) {
   return states;
 }
 
-// TLC's plain state dump represents records as [field |-> value]. Only terminal
-// vectors cross this boundary. They contain records, strings, booleans and integers.
-function record(input: string) {
+function canonicalJsonFromTlcRecord(input: string) {
   const json = input.replace(
     /"(?:[^"\\]|\\.)*"|(\w+)\s*\|->|\[|\]|\bTRUE\b|\bFALSE\b/gu,
     (token: string, key?: string) => {
@@ -134,7 +132,7 @@ function vectors(spec: string, states: number) {
     if (!/phase\s*\|->\s*"done"/u.test(state)) continue;
     const vector = /vector\s*\|->\s*(\[[\s\S]*\])\s*\]\s*$/u.exec(state)?.[1];
     assert(vector, state);
-    rows.push(record(vector));
+    rows.push(canonicalJsonFromTlcRecord(vector));
   }
   assert(rows.length > 0);
   assert.equal(new Set(rows).size, rows.length);

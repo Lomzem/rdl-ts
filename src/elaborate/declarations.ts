@@ -35,9 +35,8 @@ function registerUdp(run: Session, s: Scope, node: PropertyDeclarationNode) {
   for (const c of node.components)
     if (!componentKinds.has(c) && c !== "all" && c !== "constraint")
       run.report("udp.component", "Invalid component '" + c + "'.", node.range);
-  const attr = node.attributes.find((a) => a.property === "type");
   addUdp(run, {
-    typeRange: attr && run.propertyTypeRange(attr.range, node.propertyType.replace(/\[\]$/u, "")),
+    typeRange: node.typeRange,
     name: node.name,
     type: node.propertyType,
     components: node.components,

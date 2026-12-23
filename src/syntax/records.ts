@@ -301,15 +301,18 @@ export class Records {
   }
   private property(node: CstNode, range: SourceRange): PropertyDeclarationNode {
     let propertyType = "",
+      typeRange: SourceRange | undefined,
       constraint: string | undefined,
       defaultExpression: ExpressionSyntax | undefined,
       components: string[] = [];
     const attributes = nodes(node, "propertyAttribute").map((attr): AssignmentNode => {
       const property = name(attr),
         expression = this.expression(child(attr, "expression"));
-      if (property === "type")
-        propertyType =
-          clean(this.raw(child(attr, "dataType"))) + (token(attr, "LBracket") ? "[]" : "");
+      if (property === "type") {
+        const type = child(attr, "dataType");
+        propertyType = clean(this.raw(type)) + (token(attr, "LBracket") ? "[]" : "");
+        typeRange = type && this.span(type);
+      }
       if (property === "component")
         components = clean(expression?.text ?? "")
           .split("|")
@@ -330,6 +333,7 @@ export class Records {
       kind: "property",
       name: name(node),
       propertyType,
+      typeRange,
       components,
       defaultExpression,
       constraint,

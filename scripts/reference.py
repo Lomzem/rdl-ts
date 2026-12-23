@@ -1,4 +1,3 @@
-"""Small compiler interoperability comparison, independent of source preservation."""
 import json
 import sys
 from importlib.metadata import version

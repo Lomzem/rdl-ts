@@ -73,6 +73,7 @@ export interface PropertyDeclarationNode extends Base {
   readonly kind: "property";
   readonly name: string;
   readonly propertyType: string;
+  readonly typeRange?: SourceRange;
   readonly components: readonly string[];
   readonly defaultExpression?: ExpressionSyntax;
   readonly constraint?: string;

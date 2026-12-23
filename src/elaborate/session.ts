@@ -70,19 +70,6 @@ export class Session {
       ? provenanceForRange(unit.provenance, unit.root, range)
       : { range, generated: false };
   }
-  propertyTypeRange(attribute: SourceRange, name: string) {
-    const unit = this.units.get(attribute.documentId);
-    if (!unit) return;
-    const source = unit.text.slice(attribute.start, attribute.end);
-    // Unlike a struct member, a UDP type attribute has no typeRange in SyntaxNode.
-    const visible = source.replace(/\/\*[\s\S]*?\*\/|\/\/[^\r\n]*/gu, (match) =>
-      " ".repeat(match.length),
-    );
-    const offset = visible.indexOf(name, visible.indexOf("=") + 1);
-    if (offset < 0) return;
-    const start = attribute.start + offset;
-    return { documentId: attribute.documentId, start, end: start + name.length };
-  }
   before(def: SourceRange, use: SourceRange) {
     const a = this.order.get(def.documentId),
       b = this.order.get(use.documentId);
