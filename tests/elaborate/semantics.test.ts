@@ -1,46 +1,55 @@
 import { expect, test } from "bun:test";
-import { analyzeInput } from "../src/semantics.js";
-import { isDynamicallyAssignable } from "../src/properties.js";
-import { integer } from "../src/expressions.js";
-import type { ProjectInput } from "../src/types.js";
+import assert from "node:assert/strict";
+import { open, type ProjectInput, type PropertyValue } from "../../src/index.js";
 function analyze(text: string, extra: Partial<ProjectInput> = {}) {
-  return analyzeInput(
-    {
-      files: [{ id: "main.rdl", text }],
-      configurations: [{ id: "test", roots: ["main.rdl"] }],
-      ...extra,
-    },
-    "revision",
-    "test",
-  );
+  const p = open({
+    files: [{ id: "main.rdl", text }],
+    configurations: [{ id: "test", roots: ["main.rdl"] }],
+    ...extra,
+  });
+  assert(p.ok);
+  const r = p.value.analyze("test");
+  assert(r.ok);
+  return r.value;
+}
+function known(p: PropertyValue | undefined) {
+  assert(p?.state === "known");
+  return p.value;
+}
+import { isDynamicallyAssignable } from "../../src/elaborate/index.js";
+function valid(text: string, extra?: Partial<ProjectInput>) {
+  const r = analyze(text, extra);
+  assert(r.status === "valid", JSON.stringify(r.diagnostics));
+  return r;
 }
 function errors(text: string) {
   return analyze(text).diagnostics.filter((d) => d.severity === "error");
 }
 test("parameters specialize shared declarations and exact addresses", () => {
-  const report = analyze(
+  const report = valid(
     "reg word #(longint unsigned WIDTH=32) { regwidth=WIDTH; field {} bits[8]; }; addrmap top { word #(.WIDTH(64)) first @0x1000000000000000; word second; };",
   );
   expect(report.diagnostics).toEqual([]);
-  const [first, second] = report.roots[0]!.children;
-  expect(first!.size).toBe(8n);
-  expect(second!.size).toBe(4n);
-  expect(first!.address).toBe(0x1000000000000000n);
-  expect(second!.address).toBe(0x1000000000000008n);
+  const [first, second] = report.map.roots[0]?.children ?? [];
+  assert(first?.kind === "reg" && second?.kind === "reg");
+  expect(first.size).toBe(8n);
+  expect(second.size).toBe(4n);
+  expect(first.address).toBe(0x1000000000000000n);
+  expect(second.address).toBe(0x1000000000000008n);
 });
 test("UDP defaults require binding and assignments enforce type", () => {
-  const report = analyze(
+  const report = valid(
     'property label {type=string;component=field;default="initial";}; addrmap top {reg {field {label;} bound; field {} plain;} ctrl;};',
   );
   expect(report.diagnostics).toEqual([]);
-  const [bound, plain] = report.roots[0]!.children[0]!.children;
-  expect(bound!.properties.label).toMatchObject({
-    binding: "bound",
+  const [bound, plain] = report.map.find("top.ctrl")?.children ?? [];
+  assert(bound && plain);
+  expect(bound.properties.label).toMatchObject({
     state: "known",
-    value: "initial",
+    value: { kind: "string", value: "initial" },
     origin: "default",
   });
-  expect(plain!.properties.label).toMatchObject({ binding: "unbound", state: "undefined" });
+  expect(plain.properties.label).toBeUndefined();
   expect(
     errors(
       "property label {type=string;component=field;}; addrmap top {reg {field {label=12;} f;} ctrl;};",
@@ -60,93 +69,116 @@ test("UDP applicability width constraints and external duplicates", () => {
   ).toBe(true);
   const report = analyze(
     "property p {type=boolean;component=field;}; addrmap top {reg {field {} f;} ctrl;};",
-    { properties: [{ name: "p", type: "boolean", components: ["field"], origin: "caller" }] },
+    {
+      externalProperties: [{ name: "p", type: "boolean", components: ["field"], origin: "caller" }],
+    },
   );
   expect(report.diagnostics.some((d) => d.code === "udp.duplicate")).toBe(true);
 });
 test("dynamic assignments override lexical defaults and source assignments", () => {
-  const report = analyze(
+  const report = valid(
     "default reset=1; reg word { field {reset=2;} f[8]; }; addrmap top { word first; first.f->reset=3; word second; };",
   );
   expect(report.diagnostics).toEqual([]);
-  expect(report.roots[0]!.children[0]!.children[0]!.properties.reset!.value).toEqual(integer(3n));
-  expect(report.roots[0]!.children[1]!.children[0]!.properties.reset!.value).toEqual(integer(2n));
+  expect(known(report.map.find("top.first.f")?.properties.reset)).toEqual({
+    kind: "integer",
+    value: 3n,
+    width: 64,
+  });
+  expect(known(report.map.find("top.second.f")?.properties.reset)).toEqual({
+    kind: "integer",
+    value: 2n,
+    width: 64,
+  });
   expect(isDynamicallyAssignable("regwidth", "reg")).toBe(false);
   expect(isDynamicallyAssignable("reset", "field")).toBe(true);
 });
 test("arrays remain compact and contribute stride to allocation", () => {
-  const report = analyze(
+  const report = valid(
     "addrmap top { reg {field {} f;} words[1000000] += 8; reg {field {} f;} tail; };",
   );
   expect(report.diagnostics).toEqual([]);
-  expect(report.roots[0]!.children).toHaveLength(2);
-  expect(report.roots[0]!.children[0]!.dimensions).toEqual([1000000n]);
-  expect(report.roots[0]!.children[1]!.address).toBe(7999996n);
+  expect(report.map.roots[0]?.children).toHaveLength(2);
+  expect(report.map.find("top.words")?.dimensions).toEqual([1000000n]);
+  expect(report.map.find("top.tail")).toMatchObject({ address: 7999996n });
 });
 test("invalid resets layout and static dynamic assignments are errors", () => {
-  expect(
-    errors(
-      "addrmap top { reg {regwidth=24; field {reset=8'hff;} f[4];} ctrl;ctrl->regwidth=64;};",
-    ).map((d) => d.code),
-  ).toEqual(expect.arrayContaining(["register.width", "field.reset", "property.dynamic"]));
+  const codes = errors(
+    "addrmap top { reg {regwidth=24; field {reset=8'hff;} f[4];} ctrl;ctrl->regwidth=64;};",
+  ).map((d) => d.code);
+  for (const code of ["register.width", "field.reset", "property.dynamic"])
+    expect(codes).toContain(code);
 });
 test("enums structs and array UDP values retain their types", () => {
-  const report = analyze(
+  const report = valid(
     "enum mode {idle=0;active=3;}; struct metadata {string label; boolean enabled;}; property m {type=mode;component=field;}; property info {type=metadata;component=field;}; property numbers {type=longint unsigned[];component=field;}; addrmap top {reg {field {m=mode::active;info=metadata'{label:\"ready\",enabled:true};numbers='{1,2};} f;} ctrl;};",
   );
   expect(report.diagnostics).toEqual([]);
-  const props = report.roots[0]!.children[0]!.children[0]!.properties;
-  expect(props.m!.value).toMatchObject({
-    kind: "enum",
-    type: "mode",
-    member: "active",
-    value: 3n,
-    typeDefinition: { documentId: "main.rdl", start: 5, end: 9 },
+  const props = report.map.find("top.ctrl.f")?.properties;
+  assert(props);
+  expect(known(props.info)).toMatchObject({
+    structType: "metadata",
+    fields: { label: { value: "ready" }, enabled: { value: true } },
   });
-  expect(props.numbers!.value).toEqual([integer(1n), integer(2n)]);
+  expect(known(props.m)).toMatchObject({
+    kind: "enum",
+    enumName: "mode",
+    memberName: "active",
+    value: 3n,
+  });
+  expect(known(props.numbers)).toMatchObject({
+    kind: "array",
+    elements: [
+      { kind: "integer", value: 1n, width: 64 },
+      { kind: "integer", value: 2n, width: 64 },
+    ],
+  });
 });
 test("absent fields leave position holes", () => {
-  const report = analyze(
+  const report = valid(
     "addrmap top { reg {field {} first[4];field {ispresent=false;} removed[4];field {} last[4];} ctrl;};",
   );
   expect(report.diagnostics).toEqual([]);
-  expect(report.roots[0]!.children[0]!.children.map((c) => [c.name, c.lsb])).toEqual([
-    ["first", 0n],
-    ["last", 8n],
+  expect([...report.map.fields()].map((c) => [c.name, c.lsb])).toEqual([
+    ["first", 0],
+    ["last", 8],
   ]);
 });
 
 test("property type and element namespaces remain independent", () => {
-  const report = analyze(
+  const report = valid(
     'property foo {component=field;type=string;};reg foo {field {foo="abc";} foo;};addrmap top {foo foo;foo.foo->foo="xyz";};',
   );
   expect(report.diagnostics).toEqual([]);
-  expect(report.roots[0]!.children[0]!.children[0]!.properties.foo!.value).toBe("xyz");
+  expect(known(report.map.find("top.foo.foo")?.properties.foo)).toEqual({
+    kind: "string",
+    value: "xyz",
+  });
 });
 test("signal references resolve through lexical scopes", () => {
-  const report = analyze(
+  const report = valid(
     "addrmap top {signal {} rst;reg {field {resetsignal=rst;reset=0;} f;} ctrl;};",
   );
   expect(report.diagnostics).toEqual([]);
 });
 test("msb0 field order allocates from the upper register bit", () => {
-  const report = analyze("addrmap top {msb0;reg {field {} first[8];field {} second[4];} ctrl;};");
+  const report = valid("addrmap top {msb0;reg {field {} first[8];field {} second[4];} ctrl;};");
   expect(report.diagnostics).toEqual([]);
-  expect(report.roots[0]!.children[0]!.children.map((c) => [c.lsb, c.msb])).toEqual([
-    [31n, 24n],
-    [23n, 20n],
+  expect([...report.map.fields()].map((c) => [c.lsb, c.msb])).toEqual([
+    [31, 24],
+    [23, 20],
   ]);
 });
 
 test("explicit first field infers address-map bit order", () => {
-  const report = analyze("addrmap top {reg {field {} first[12:19];field {} second[4];} ctrl;};");
+  const report = valid("addrmap top {reg {field {} first[12:19];field {} second[4];} ctrl;};");
   expect(report.diagnostics).toEqual([]);
-  expect(report.roots[0]!.properties.msb0!.value).toBe(true);
-  expect(report.roots[0]!.children[0]!.children[1]).toMatchObject({ msb: 8n, lsb: 11n });
+  expect(known(report.map.find("top")?.properties.msb0)).toEqual({ kind: "boolean", value: true });
+  expect(report.map.find("top.ctrl")?.children[1]).toMatchObject({ msb: 8, lsb: 11 });
 });
 test("reference index records every hierarchy segment through trivia", () => {
   const text = "addrmap top {reg {field {} data;} ctrl;ctrl /* comment */ . data -> reset = 0;};";
-  const report = analyze(text);
+  const report = valid(text);
   expect(report.diagnostics).toEqual([]);
   const ctrl = report.references.filter((ref) => ref.name === "ctrl");
   expect(ctrl.some((ref) => text.slice(ref.range.start, ref.range.end) === "ctrl")).toBe(true);
@@ -159,7 +191,7 @@ test("reference index records every hierarchy segment through trivia", () => {
 
 test("repeated elaboration emits each physical reference once", () => {
   const text = "field F {}; reg W {F data;}; addrmap top {W first;W second;};";
-  const report = analyze(text);
+  const report = valid(text);
   expect(report.diagnostics).toEqual([]);
   const occurrence = text.indexOf("F data");
   expect(
@@ -172,7 +204,7 @@ test("repeated elaboration emits each physical reference once", () => {
 test("deduplicating references preserves different include provenance", () => {
   const text =
     'field F {}; addrmap top {reg {\n`include "fields"\n} first;reg {\n`include "fields"\n} second;};';
-  const report = analyze(text, {
+  const report = valid(text, {
     files: [
       { id: "main.rdl", text },
       { id: "fields", text: "F data;" },
@@ -190,14 +222,15 @@ test("deduplicating references preserves different include provenance", () => {
     (reference) => reference.range.documentId === "fields" && reference.name === "F",
   );
   expect(references).toHaveLength(2);
-  expect(references[0]!.provenance?.chain).not.toEqual(references[1]!.provenance?.chain);
+  expect(references[0]?.provenance?.chain).not.toEqual(references[1]?.provenance?.chain);
 });
 test("configuration overrides have no invented source references or diagnostic positions", () => {
   const text = "enum E { A=0; }; addrmap top #(E MODE=E::A) {reg {field {} data;} ctrl;};";
-  const report = analyze(text, {
+  const report = valid(text, {
     configurations: [{ id: "test", roots: ["main.rdl"], parameters: { MODE: "E::A" } }],
   });
   expect(report.diagnostics).toEqual([]);
+  expect(report.references.map((ref) => ref.range.start)).toContain(text.indexOf("E::A"));
   for (const reference of report.references)
     expect(text.slice(reference.range.start, reference.range.end)).toBe(reference.name);
   const numeric = "addrmap top #(longint COUNT=1) {reg {field {} data;} ctrl;};";
@@ -205,7 +238,9 @@ test("configuration overrides have no invented source references or diagnostic p
     const invalid = analyze(numeric, {
       configurations: [{ id: "test", roots: ["main.rdl"], parameters: { COUNT: override } }],
     });
-    expect(invalid.diagnostics.length).toBeGreaterThan(0);
+    expect(invalid.diagnostics.map((d) => d.code)).toContain(
+      override === "UNKNOWN" ? "expression.name" : "property.type",
+    );
     for (const diagnostic of invalid.diagnostics) {
       expect(diagnostic.range).toBeUndefined();
       expect(diagnostic.provenance).toBeUndefined();

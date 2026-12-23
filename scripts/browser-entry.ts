@@ -1,36 +1,27 @@
-import { Effect, Result } from "effect";
-import { analyze, apply, handle, open, prepare, serialize, source } from "../src/index.js";
-
-export async function run() {
+import { openSource, apply, prepare, walkSyntax } from "../src/index.js";
+export function run() {
   const original =
     "// browser\r\naddrmap top { reg { field { reset = 8'h00; sw = rw; hw = r; } enabled[7:0]; } control; };\n";
-  const opened = open({
-    files: [{ id: "main", text: original }],
-    configurations: [{ id: "main", roots: ["main"] }],
-  });
-  if (Result.isFailure(opened)) throw new Error(opened.failure.message);
-  const snapshot = opened.success;
-  const report = await Effect.runPromise(analyze(snapshot, "main"));
-  if (report.model !== "complete") throw new Error(JSON.stringify(report.diagnostics));
-  const root = source(snapshot).documents[0]!.nodes[0]!;
-  const field = root.children?.[0]?.children?.[0];
-  const reset = field?.children?.find((n) => n.name === "reset");
-  if (!reset) throw new Error("Missing browser reset source target.");
-  const target = handle(snapshot, reset);
-  if (Result.isFailure(target)) throw new Error(target.failure.message);
-  const candidate = await Effect.runPromise(
-    prepare(
-      snapshot,
-      [{ kind: "replaceExpression", target: target.success, expression: "8'h01" }],
-      { mode: "configured", configurations: ["main"] },
-    ),
+  const opened = openSource(original);
+  if (!opened.ok) throw Error(opened.error.message);
+  const p = opened.value;
+  const reset = [...walkSyntax(p.documents[0]?.nodes ?? [])].find(
+    (n) => n.kind === "assignment" && n.property === "reset",
   );
-  const applied = apply(snapshot, candidate);
-  if (Result.isFailure(applied)) throw new Error(applied.failure.message);
+  if (!reset) throw Error("Missing browser reset target.");
+  const candidate = prepare(p, [{ kind: "replaceExpression", target: reset, expression: "8'h01" }]);
+  if (!candidate.ok) throw Error(candidate.error.message);
+  const applied = apply(p, candidate.value);
+  if (!applied.ok) throw Error(applied.error.message);
+  const report = applied.value.analyze("default");
+  if (!report.ok || report.value.status !== "valid") throw Error("Browser analysis failed.");
+  const field = report.value.map.find("top.control.enabled");
   if (
-    serialize(snapshot)[0]!.text !== original ||
-    serialize(applied.success)[0]!.text !== original.replace("8'h00", "8'h01")
+    field?.kind !== "field" ||
+    field.reset !== 1n ||
+    p.serialize()[0]?.text !== original ||
+    applied.value.serialize()[0]?.text !== original.replace("8'h00", "8'h01")
   )
-    throw new Error("Browser source preservation failed.");
-  return { roots: report.roots.length, passed: true };
+    throw Error("Browser source preservation failed.");
+  return { roots: report.value.map.roots.length, passed: true };
 }

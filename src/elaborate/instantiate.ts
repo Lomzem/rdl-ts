@@ -4,7 +4,7 @@ import type { RdlValue } from "../values/index.js";
 import { lookup, scope, typeName, type Session } from "./session.js";
 import { audit, register, instancesOf } from "./declarations.js";
 import { defaults, bind, dynamic } from "./assignments.js";
-import { evaluate, parseOption } from "./expressions.js";
+import { evaluate, parseOption, indexExpression } from "./expressions.js";
 import { convert } from "./structs.js";
 import type { Draft, Scope } from "./types.js";
 
@@ -34,6 +34,7 @@ function parameters(run: Session, d: Draft, caller: Scope) {
     const override = overrides && Object.hasOwn(overrides, p.name) ? overrides[p.name] : undefined;
     const range = override === undefined ? (arg ?? p).range : undefined;
     const origin = arg || override !== undefined ? caller : d.scope;
+    if ((arg || override !== undefined) && p.value?.ast) indexExpression(run, d.scope, p.value.ast);
     const ast = override === undefined ? (arg ?? p.value)?.ast : parseOption(run, override);
     const v = evaluate(run, origin, ast, override === undefined);
     if (!v) {

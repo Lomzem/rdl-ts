@@ -24,11 +24,11 @@ for node in root.descendants(unroll=False):
     if isinstance(node, FieldNode):
         record["lsb"] = str(node.lsb)
         record["msb"] = str(node.msb)
+    available = node.list_properties(list_all=True)
     for prop in ("reset", "owner", "count"):
-        try:
-            value = node.get_property(prop)
-        except LookupError:
+        if prop not in available:
             continue
+        value = node.get_property(prop)
         if value is not None:
             record[prop] = str(value)
     records.append(record)

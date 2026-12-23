@@ -1,13 +1,20 @@
 import { describe, expect, test } from "bun:test";
-import { parseDocument, tokenizeExpression, validateExpression } from "../src/syntax.js";
-import type { SyntaxNode } from "../src/types.js";
-
-function flatten(nodes: readonly SyntaxNode[]): SyntaxNode[] {
-  return nodes.flatMap((node) => [
-    node,
-    ...flatten(node.children ?? []),
-    ...flatten(node.instances ?? []),
-  ]);
+import assert from "node:assert/strict";
+import {
+  parseDocument,
+  tokenizeExpression,
+  parseExpression,
+  walkSyntax,
+  type SyntaxNode,
+} from "../../src/index.js";
+function flatten(nodes: readonly SyntaxNode[]) {
+  return [...walkSyntax(nodes)];
+}
+function named(nodes: readonly SyntaxNode[], name: string) {
+  return nodes.find((n) => ("name" in n ? n.name : n.kind === "assignment" && n.property) === name);
+}
+function validateExpression(text: string) {
+  return parseExpression(text).ok;
 }
 function parse(text: string) {
   return parseDocument(text, "input.rdl");
@@ -25,25 +32,29 @@ describe("source syntax", () => {
     const parsed = valid(text);
     const nodes = flatten(parsed.nodes);
     expect(parsed.comments[0]?.text).toBe("// 😀 leading");
-    const reset = nodes.find((node) => node.name === "reset")!;
-    expect(text.slice(reset.expression!.range.start, reset.expression!.range.end)).toBe("8'h00");
-    const ctrl = nodes.find((node) => node.name === "ctrl")!;
+    const reset = named(nodes, "reset");
+    assert(reset?.kind === "assignment" && reset.expression);
+    expect(text.slice(reset.expression.range.start, reset.expression.range.end)).toBe("8'h00");
+    const ctrl = named(nodes, "ctrl");
+    assert(ctrl?.kind === "instance" && ctrl.nameRange);
     expect(ctrl.address?.text).toBe("0x20");
-    expect(text.slice(ctrl.nameRange!.start, ctrl.nameRange!.end)).toBe("ctrl");
+    expect(text.slice(ctrl.nameRange.start, ctrl.nameRange.end)).toBe("ctrl");
     expect(nodes.every((node) => node.range.start >= 0 && node.range.end <= text.length)).toBe(
       true,
     );
-    expect(nodes.some((node) => node.uncertain)).toBe(false);
+    expect(nodes.some((node) => node.recovered)).toBe(false);
   });
   test("recognizes parameters, instance overrides, dimensions, stride and alignment", () => {
     const parsed = valid(
       'reg reg_type #(longint unsigned WIDTH = 32, string LABELS[]) { field {} data[WIDTH]; }; addrmap chip { reg_type #(.WIDTH(64), .LABELS(\'{"a", "b"})) bank[2][3] @ 0x100 += 8 %= 16; };',
     );
+    assert(parsed.nodes[0]?.kind === "component");
     expect(parsed.nodes[0]?.parameters?.map((parameter) => parameter.type)).toEqual([
       "longint unsigned",
       "string[]",
     ]);
-    const bank = flatten(parsed.nodes).find((node) => node.name === "bank")!;
+    const bank = named(flatten(parsed.nodes), "bank");
+    assert(bank?.kind === "instance" && bank.nameRange);
     expect(bank.typeName).toBe("reg_type");
     expect(bank.arguments?.map((argument) => argument.value.text)).toEqual(["64", '\'{"a", "b"}']);
     expect(bank.dimensions?.map((dimension) => dimension.text)).toEqual(["2", "3"]);
@@ -69,15 +80,15 @@ describe("source syntax", () => {
       "my_struct[]",
     ]) {
       const parsed = valid(`property custom { component = field | reg; type = ${type}; };`);
-      expect(
-        parsed.nodes[0]?.children?.find((node) => node.name === "type")?.expression?.text,
-      ).toBe(type);
+      assert(parsed.nodes[0]?.kind === "property");
+      expect(parsed.nodes[0].propertyType).toBe(type);
     }
     const parsed = valid(
       "property custom { type = bit; component = field; default = 8'h00; constraint = componentwidth; };",
     );
     expect(parsed.nodes[0]?.kind).toBe("property");
-    expect(parsed.nodes[0]?.children?.map((node) => node.name)).toEqual([
+    assert(parsed.nodes[0]?.kind === "property");
+    expect(parsed.nodes[0].attributes.map((node) => node.property)).toEqual([
       "type",
       "component",
       "default",
@@ -89,48 +100,59 @@ describe("source syntax", () => {
       'enum encoding { RED = 0 { name = "Red"; desc = "description"; }; BLUE; }; abstract struct base { string label; }; struct info : base { longint unsigned values[]; field target; };',
     );
     expect(parsed.nodes.map((node) => node.kind)).toEqual(["enum", "struct", "struct"]);
-    expect(parsed.nodes[0]?.children?.[0]?.children?.[1]?.expression?.text).toBe('"description"');
+    const desc = parsed.nodes[0]?.children[0]?.children[1];
+    assert(
+      desc?.kind === "assignment" &&
+        parsed.nodes[1]?.kind === "struct" &&
+        parsed.nodes[2]?.kind === "struct",
+    );
+    expect(desc.expression?.text).toBe('"description"');
     expect(parsed.nodes[1]?.abstract).toBe(true);
-    expect(parsed.nodes[2]?.extends).toBe("base");
-    expect(parsed.nodes[2]?.children?.[0]?.typeName).toBe("longint unsigned[]");
+    expect(parsed.nodes[2]?.base).toBe("base");
+    expect(parsed.nodes[2]?.members[0]).toMatchObject({
+      memberType: "longint unsigned",
+      isArray: true,
+    });
   });
   test("recognizes aliases, storage modes, dynamic and default assignments", () => {
     const parsed = valid(
       "signal { activelow; } rst; reg control { field {} data; }; addrmap chip { external control ctrl; internal alias ctrl control alternate_ctrl; default sw = rw; ctrl.data->reset = 1; };",
     );
     const entries = flatten(parsed.nodes);
-    expect(entries.find((node) => node.name === "ctrl")?.external).toBe(true);
-    expect(entries.find((node) => node.name === "alternate_ctrl")?.alias).toBe("ctrl");
-    expect(entries.find((node) => node.name === "alternate_ctrl")?.internal).toBe(true);
-    expect(entries.find((node) => node.name === "sw")?.default).toBe(true);
-    expect(entries.find((node) => node.name === "reset")?.target).toBe("ctrl.data");
+    expect(named(entries, "alternate_ctrl")).toMatchObject({ storage: "internal", alias: "ctrl" });
+    expect(named(entries, "sw")).toMatchObject({ default: true });
+    expect(named(entries, "reset")).toMatchObject({ target: "ctrl.data" });
+    expect(named(entries, "ctrl")).toMatchObject({ storage: "external" });
   });
   test("retains field interrupt modifiers separately from assigned expressions", () => {
     const parsed = valid("field flags { posedge intr; nonsticky intr = true; };");
-    expect(parsed.nodes[0]?.children?.map((node) => node.modifier)).toEqual([
-      "posedge",
-      "nonsticky",
-    ]);
-    expect(parsed.nodes[0]?.children?.[0]?.expression).toBeUndefined();
-    expect(parsed.nodes[0]?.children?.[1]?.expression?.text).toBe("true");
+    expect(
+      parsed.nodes[0]?.children?.map((node) => node.kind === "assignment" && node.modifier),
+    ).toEqual(["posedge", "nonsticky"]);
+    const intr = parsed.nodes[0]?.children[0];
+    assert(intr?.kind === "assignment");
+    expect(intr.expression).toBeUndefined();
+    expect(parsed.nodes[0]?.children[1]).toMatchObject({ expression: { text: "true" } });
   });
   test("retains array-range targets for deferred semantic analysis", () => {
     const parsed = valid('addrmap chip { bank[0:3]->desc = "selected"; };');
-    expect(parsed.nodes[0]?.children?.[0]?.target).toBe("bank[0:3]");
+    expect(parsed.nodes[0]?.children[0]).toMatchObject({ target: "bank[0:3]" });
   });
   test("does not expose missing-semicolon recovery as a reliable edit target", () => {
     const parsed = parse("addrmap chip { reg { field {} data; } ctrl };");
     expect(
-      flatten(parsed.nodes).find((node) => node.component === "reg" && node.kind === "component")
-        ?.uncertain,
+      flatten(parsed.nodes).find(
+        (node) => node.kind === "component" && node.componentKind === "reg",
+      )?.recovered,
     ).toBe(true);
   });
   test("canonicalizes dynamic targets while preserving exact physical segment boundaries", () => {
     const text = "addrmap chip { ctrl /* path */ . data  -> reset = 1; };";
     const parsed = valid(text);
-    const assignment = parsed.nodes[0]!.children![0]!;
+    const assignment = parsed.nodes[0]?.children[0];
+    assert(assignment?.kind === "assignment" && assignment.targetRange);
     expect(assignment.target).toBe("ctrl.data");
-    expect(text.slice(assignment.targetRange!.start, assignment.targetRange!.end)).toBe(
+    expect(text.slice(assignment.targetRange.start, assignment.targetRange.end)).toBe(
       "ctrl /* path */ . data",
     );
   });
@@ -148,25 +170,25 @@ describe("source syntax", () => {
     expect(parsed.nodes.map((node) => node.kind)).toEqual(["constraint", "unknown", "component"]);
     expect(parsed.diagnostics.map((entry) => entry.code)).toContain("unsupported.constraints");
     expect(parsed.diagnostics.map((entry) => entry.code)).toContain("unsupported.perl");
-    expect(parsed.nodes.at(-1)?.name).toBe("chip");
+    expect(parsed.nodes.at(-1)).toMatchObject({ name: "chip" });
   });
-  test("marks recovered syntax uncertain and keeps unrelated valid declarations", () => {
+  test("marks recovered syntax and keeps unrelated valid declarations", () => {
     const text =
       "property bad { type = bit component = field; }; addrmap chip { reg { field {} data; } ctrl; };";
     const parsed = parse(text);
     expect(parsed.diagnostics.some((entry) => entry.severity === "error")).toBe(true);
-    expect(parsed.nodes.some((node) => node.uncertain)).toBe(true);
-    expect(parsed.nodes.at(-1)?.name).toBe("chip");
-    expect(parsed.nodes.at(-1)?.uncertain).toBe(false);
+    expect(parsed.nodes.some((node) => node.recovered)).toBe(true);
+    expect(parsed.nodes.at(-1)).toMatchObject({ name: "chip" });
+    expect(parsed.nodes.at(-1)?.recovered).toBe(false);
   });
   test("retains opaque unterminated strings and comments as diagnostics", () => {
-    for (const text of [
-      'addrmap chip { desc = "unterminated',
-      "/* unfinished comment",
-      "<% unfinished Perl",
-    ]) {
+    for (const [text, code] of [
+      ['addrmap chip { desc = "unterminated', "syntax.invalid-token"],
+      ["/* unfinished comment", "syntax.invalid-token"],
+      ["<% unfinished Perl", "unsupported.perl"],
+    ] as const) {
       const parsed = parse(text);
-      expect(parsed.diagnostics.length).toBeGreaterThan(0);
+      expect(parsed.diagnostics.map((d) => d.code)).toContain(code);
       for (const node of flatten(parsed.nodes)) expect(node.range.start).toBeGreaterThanOrEqual(0);
     }
   });
@@ -192,7 +214,7 @@ describe("source syntax", () => {
     expect(parsed.diagnostics.map((entry) => entry.code)).toContain(
       "syntax.preprocessing-required",
     );
-    expect(parsed.nodes.at(-1)?.uncertain).toBe(true);
+    expect(parsed.nodes.at(-1)?.recovered).toBe(true);
   });
 });
 

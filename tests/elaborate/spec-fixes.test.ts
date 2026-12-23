@@ -100,7 +100,7 @@ test("struct defaults and declared member visibility", () => {
       "};",
   );
   expect(map.find("top")?.parameters.P).toMatchObject({
-    fields: { access: { memberName: "rw" }, mode: { memberName: "compact" } },
+    fields: { access: { memberName: "rw" }, mode: { memberName: "regalign" } },
   });
 });
 test("composite regalign rounds up to the next power of two", () => {

@@ -1,0 +1,128 @@
+import type { ComponentKind, Diagnostic, SourceRange } from "../source/index.js";
+import type { SyntaxNode } from "../syntax/index.js";
+import type { Instance, Analysis } from "../map/index.js";
+import type { ExternalProperty } from "../elaborate/index.js";
+import type { Project } from "../project/index.js";
+export interface EditError {
+  readonly code: string;
+  readonly message: string;
+}
+export interface TextEdit extends SourceRange {
+  readonly text: string;
+}
+export interface ComponentSpec {
+  readonly kind: ComponentKind;
+  readonly name?: string;
+  readonly instance?: string;
+  readonly properties?: Readonly<Record<string, string>>;
+  readonly children?: readonly (ComponentSpec | InstanceSpec)[];
+  readonly dimensions?: readonly string[];
+  readonly address?: string;
+  readonly range?: { readonly msb: string; readonly lsb: string };
+}
+export interface InstanceSpec {
+  readonly kind: "instance";
+  readonly type: string;
+  readonly name: string;
+  readonly arguments?: Readonly<Record<string, string>>;
+  readonly dimensions?: readonly string[];
+  readonly address?: string;
+  readonly stride?: string;
+  readonly alignment?: string;
+  readonly external?: boolean;
+  readonly range?: { readonly msb: string; readonly lsb: string };
+}
+export type EditCommand =
+  | {
+      readonly kind: "replaceExpression";
+      readonly target: SyntaxNode;
+      readonly expression: string;
+      readonly slot?:
+        | "expression"
+        | "address"
+        | "stride"
+        | "alignment"
+        | { readonly dimension: number }
+        | "msb"
+        | "lsb"
+        | { readonly parameter: string }
+        | { readonly argument: string };
+    }
+  | {
+      readonly kind: "setProperty";
+      readonly target: SyntaxNode;
+      readonly property: string;
+      readonly expression?: string;
+    }
+  | { readonly kind: "removeProperty"; readonly target: SyntaxNode; readonly property: string }
+  | {
+      readonly kind: "setInstanceProperty";
+      readonly target: Instance;
+      readonly property: string;
+      readonly expression: string;
+    }
+  | { readonly kind: "delete"; readonly target: SyntaxNode }
+  | { readonly kind: "duplicate"; readonly target: SyntaxNode; readonly name: string }
+  | {
+      readonly kind: "rename";
+      readonly target: SyntaxNode;
+      readonly name: string;
+      readonly partial?: boolean;
+    }
+  | {
+      readonly kind: "insertComponent";
+      readonly documentId: string;
+      readonly parent?: SyntaxNode;
+      readonly component: ComponentSpec;
+      readonly before?: SyntaxNode;
+    }
+  | {
+      readonly kind: "insertInstance";
+      readonly documentId: string;
+      readonly parent?: SyntaxNode;
+      readonly before?: SyntaxNode;
+      readonly instance: InstanceSpec;
+    }
+  | {
+      readonly kind: "createDocument";
+      readonly documentId: string;
+      readonly components?: readonly (ComponentSpec | InstanceSpec)[];
+      readonly roots?: readonly string[];
+    }
+  | {
+      readonly kind: "declareProperty";
+      readonly documentId: string;
+      readonly property: ExternalProperty;
+    }
+  | {
+      readonly kind: "editPropertyDeclaration";
+      readonly target: SyntaxNode;
+      readonly property: ExternalProperty;
+    };
+export type PrepareOptions =
+  | { readonly mode: "sourceOnly" }
+  | { readonly mode: "configured"; readonly configurations: readonly string[] };
+export type AcceptancePolicy = "checked" | "draft";
+export interface Layout {
+  readonly address?: bigint;
+  readonly lsb?: number;
+  readonly msb?: number;
+  readonly dimensions: readonly bigint[];
+  readonly size?: bigint;
+  readonly stride?: bigint;
+  readonly occupiedSize?: bigint;
+}
+export interface LayoutChange {
+  readonly configurationId: string;
+  readonly path: string;
+  readonly previousPath?: string;
+  readonly before?: Layout;
+  readonly after?: Layout;
+}
+export interface EditCandidate {
+  readonly base: Project;
+  readonly edits: readonly TextEdit[];
+  readonly diagnostics: readonly Diagnostic[];
+  readonly layoutChanges: readonly LayoutChange[];
+  readonly analyses: Readonly<Record<string, Analysis>>;
+}

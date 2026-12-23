@@ -7,6 +7,7 @@
     "THIRD_PARTY_NOTICES.md"
   ],
   "type": "module",
+  "sideEffects": false,
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -26,8 +27,7 @@
     "test:node": "node scripts/node.mjs"
   },
   "dependencies": {
-    "chevrotain": "13.2.0",
-    "effect": "4.0.0-rc.117"
+    "chevrotain": "13.2.0"
   },
   "devDependencies": {
     "@types/bun": "1.4.2",

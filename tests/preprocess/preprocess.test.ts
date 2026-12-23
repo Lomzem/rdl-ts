@@ -1,20 +1,18 @@
 import { describe, expect, test } from "bun:test";
-import { preprocess } from "../src/preprocess.js";
-import type { Configuration, ProjectInput } from "../src/types.js";
+import assert from "node:assert/strict";
+import { preprocess } from "../../src/preprocess/index.js";
+import type { Configuration, ProjectInput } from "../../src/index.js";
 const config: Configuration = { id: "default", roots: ["main"] };
 function run(text: string, extra: Partial<ProjectInput> = {}, configuration = config) {
-  return preprocess(
-    { files: [{ id: "main", text }], configurations: [configuration], ...extra },
-    configuration,
-  );
+  return preprocess({ files: [{ id: "main", text }], ...configuration, ...extra });
 }
 describe("captured source preprocessing", () => {
   test("preserves untouched text and ignores macros in comments and strings", () => {
     const text = 'reg foo { desc="`UNKNOWN"; // `OTHER\n /* `OTHER */ };';
     const result = run(text);
     expect(result.complete).toBe(true);
-    expect(result.units[0]!.text).toBe(text);
-    for (const span of result.units[0]!.origins) {
+    expect(unit(result).text).toBe(text);
+    for (const span of unit(result).origins) {
       expect(span.generated).toBe(false);
       expect(text.slice(span.source.start, span.source.end)).toBe(text.slice(span.start, span.end));
     }
@@ -24,9 +22,9 @@ describe("captured source preprocessing", () => {
       "`define WIDTH 8\n`define FIELD(n,w) field { fieldwidth=w; } n;\nreg R { `FIELD(data, (`WIDTH + 1)) };",
     );
     expect(result.complete).toBe(true);
-    expect(result.units[0]!.text).toContain("field { fieldwidth=(8 + 1); } data;");
+    expect(unit(result).text).toContain("field { fieldwidth=(8 + 1); } data;");
     expect(
-      result.units[0]!.origins.some((span) => span.generated && (span.chain?.length ?? 0) >= 2),
+      unit(result).origins.some((span) => span.generated && (span.chain?.length ?? 0) >= 2),
     ).toBe(true);
   });
   test("supports defaults, concatenation and stringification", () => {
@@ -34,7 +32,7 @@ describe("captured source preprocessing", () => {
       '`define MAKE(n,w=8) field { fieldwidth=w; desc=`"n`"; name="n"; } n``_f;\nreg R { `MAKE(data,) };',
     );
     expect(result.complete).toBe(true);
-    expect(result.units[0]!.text).toContain('fieldwidth=8; desc="data"; name="n"; } data_f;');
+    expect(unit(result).text).toContain('fieldwidth=8; desc="data"; name="n"; } data_f;');
   });
   test("guards permit repeated and recursive inclusion", () => {
     const configuration: Configuration = {
@@ -55,9 +53,9 @@ describe("captured source preprocessing", () => {
       configuration,
     );
     expect(result.complete).toBe(true);
-    expect(result.units[0]!.text.match(/reg R/g)).toHaveLength(1);
+    expect(unit(result).text.match(/reg R/g)).toHaveLength(1);
     expect(
-      result.units[0]!.origins.some(
+      unit(result).origins.some(
         (span) => span.source.documentId === "a" && span.chain?.[0]?.documentId === "main",
       ),
     ).toBe(true);
@@ -74,7 +72,7 @@ describe("captured source preprocessing", () => {
       },
       configuration,
     );
-    expect(result.units[0]!.text.trim()).toBe("1");
+    expect(unit(result).text.trim()).toBe("1");
     expect(result.diagnostics.map((d) => d.code)).toContain("undefined-macro");
   });
   test("selects elsif without expanding inactive macros", () => {
@@ -82,16 +80,17 @@ describe("captured source preprocessing", () => {
       "`define A\n`ifdef MISSING\n`UNKNOWN\n`elsif A\nreg R {};\n`else\nBAD\n`endif\n",
     );
     expect(result.complete).toBe(true);
-    expect(result.units[0]!.text).toContain("reg R");
-    expect(result.units[0]!.text).not.toContain("BAD");
+    expect(unit(result).text).toContain("reg R");
+    expect(unit(result).text).not.toContain("BAD");
   });
   test("logical line directives do not replace physical origins", () => {
     const text = '`line 100 "logical.rdl" 0\nreg R {};';
     const result = run(text);
     expect(result.complete).toBe(true);
-    const range = result.units[0]!.origins.find(
+    const range = unit(result).origins.find(
       (span) => !span.generated && text.slice(span.source.start, span.source.end).includes("reg R"),
-    )!;
+    );
+    assert(range);
     expect(range.source.documentId).toBe("main");
     expect(range.source.start).toBeGreaterThan(0);
     expect(range.logical).toEqual({ file: "logical.rdl", line: 100 });
@@ -128,18 +127,18 @@ describe("captured source preprocessing", () => {
 test("nested calls to the same function macro expand arguments before substitution", () => {
   const result = run("`define ID(x) x\nreg R { field {} `ID(`ID(data)); };");
   expect(result.complete).toBe(true);
-  expect(result.units[0]!.text).toContain("field {} data;");
+  expect(unit(result).text).toContain("field {} data;");
 });
 test("ordinary code can follow a conditional directive on its line", () => {
   const result = run("`define A\n`ifdef A reg R {}; `else BAD `endif\n");
   expect(result.complete).toBe(true);
-  expect(result.units[0]!.text).toContain("reg R {};");
-  expect(result.units[0]!.text).not.toContain("BAD");
+  expect(unit(result).text).toContain("reg R {};");
+  expect(unit(result).text).not.toContain("BAD");
 });
 test("macro strings retain URL slash sequences", () => {
   const result = run('`define URL "https://example.test/register"\nreg R { desc=`URL; };');
   expect(result.complete).toBe(true);
-  expect(result.units[0]!.text).toContain('"https://example.test/register"');
+  expect(unit(result).text).toContain('"https://example.test/register"');
 });
 test("embedded Perl in comments still prevents complete preprocessing", () => {
   const result = run('// <% print "generated"; %>\naddrmap top {};');
@@ -159,16 +158,33 @@ test("function macros may generate include names", () => {
     configuration,
   );
   expect(result.complete).toBe(true);
-  expect(result.units[0]!.text).toContain("addrmap top {};");
+  expect(unit(result).text).toContain("addrmap top {};");
 });
 test("macro redefinition uses the later definition with a warning", () => {
   const result = run("`define A 1\n`define A 2\n`A");
   expect(result.complete).toBe(true);
-  expect(result.units[0]!.text.trim()).toBe("2");
-  expect(result.diagnostics[0]!.severity).toBe("warning");
+  expect(unit(result).text.trim()).toBe("2");
+  expect(result.diagnostics[0]?.severity).toBe("warning");
 });
 test("excessive nested argument calls return diagnostics rather than exhausting the call stack", () => {
   const result = run("`define ID(x) x\n" + "`ID(".repeat(200) + "a" + ")".repeat(200));
   expect(result.complete).toBe(false);
   expect(result.diagnostics.map((d) => d.code)).toContain("expansion-limit");
+});
+
+function unit(result: ReturnType<typeof preprocess>) {
+  const u = result.units[0];
+  assert(u);
+  return u;
+}
+test("Perl delimiters precede SystemRDL strings and inactive conditional branches", () => {
+  for (const text of [
+    'addrmap top { desc="<% Perl code %>"; };',
+    "`ifdef NEVER\n<% Perl code %>\n`endif\naddrmap top {};",
+  ]) {
+    const configuration = { id: "main", roots: ["main"] };
+    const result = preprocess({ files: [{ id: "main", text }], ...configuration });
+    expect(result.complete).toBe(false);
+    expect(result.diagnostics.some((d) => d.code === "unsupported-perl")).toBe(true);
+  }
 });

@@ -28,4 +28,4 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-Chevrotain and Effect are distributed under their respective package licenses. The SystemRDL specification itself is not redistributed with this package.
+Chevrotain is distributed under its package license. The SystemRDL specification itself is not redistributed with this package.

@@ -145,7 +145,7 @@ function indexName(
   if (found) run.use(name, identifier(found.node), range);
   return { type: name };
 }
-function indexExpression(run: Session, s: Scope, ast: ExpressionNode, depth = 0): Selection {
+export function indexExpression(run: Session, s: Scope, ast: ExpressionNode, depth = 0): Selection {
   if (depth > 256) return {};
   const visit = (child: ExpressionNode) => indexExpression(run, s, child, depth + 1);
   switch (ast.kind) {

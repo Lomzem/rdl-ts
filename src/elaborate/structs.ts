@@ -131,7 +131,7 @@ function fallback(m: StructMemberNode): RdlValue | undefined {
   if (m.memberType === "boolean") return { kind: "boolean", value: false };
   if (m.memberType === "string") return { kind: "string", value: "" };
   if (m.memberType === "accesstype") return reservedEnumValue("rw");
-  if (m.memberType === "addressingtype") return reservedEnumValue("compact");
+  if (m.memberType === "addressingtype") return reservedEnumValue("regalign");
 }
 export function literal(
   run: Session,
