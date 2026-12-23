@@ -1,0 +1,108 @@
+import { err, ok, type SourceRange, type Result, type Diagnostic } from "../source/index.js";
+import { documentOfNode, type SyntaxNode } from "../syntax/index.js";
+import type { Project, SourceDocument } from "../project/index.js";
+import type { Analysis } from "../map/index.js";
+import type { TextEdit, EditError } from "./types.js";
+
+export type Outcome<T = void> = Result<T, EditError>;
+export const failure = (code: string, message: string) => err({ code, message });
+export const sameRange = (a: SourceRange, b: SourceRange) =>
+  a.documentId === b.documentId && a.start === b.start && a.end === b.end;
+export function translated(range: SourceRange, edits: readonly TextEdit[]) {
+  let delta = 0;
+  for (const edit of edits) {
+    if (edit.documentId !== range.documentId) continue;
+    if (edit.end <= range.start) delta += edit.text.length - (edit.end - edit.start);
+    else if (edit.start >= range.end) break;
+    else if (sameRange(edit, range))
+      return { ...range, start: range.start + delta, end: range.start + delta + edit.text.length };
+    else return;
+  }
+  return { ...range, start: range.start + delta, end: range.end + delta };
+}
+function indentation(text: string, pos: number) {
+  const line = text.slice(text.lastIndexOf("\n", pos - 1) + 1, pos);
+  return /^[ \t]*/.exec(line)?.[0] ?? "";
+}
+function newline(text: string, pos: number) {
+  const after = text.indexOf("\n", pos);
+  const near = after < 0 ? text.lastIndexOf("\n", pos - 1) : after;
+  return text[near - 1] === "\r" ? "\r\n" : "\n";
+}
+export class Changes {
+  readonly edits: TextEdit[] = [];
+  readonly diagnostics: Diagnostic[] = [];
+  readonly documents: Map<string, SourceDocument>;
+  readonly updatedText = new Map<string, string>();
+  readonly configurations;
+  constructor(
+    readonly project: Project,
+    readonly analyses: readonly Analysis[],
+  ) {
+    this.documents = new Map(project.documents.map((d) => [d.id, d]));
+    this.configurations = project.configurations.map((c) => ({ ...c, roots: [...c.roots] }));
+  }
+  lookup(node: SyntaxNode): Outcome<SourceDocument> {
+    const parsed = documentOfNode(node);
+    const doc = parsed && this.documents.get(parsed.id);
+    if (!doc || doc.parsed !== parsed)
+      return failure("stale-target", "Select a node from the current project.");
+    if (!doc.writable) return failure("read-only", "Read-only document: " + doc.id);
+    if (node.recovered)
+      return failure("uncertain-target", "Recovered syntax has unreliable edit boundaries.");
+    return ok(doc);
+  }
+  add(range: SourceRange, text: string, retain = false): Outcome {
+    const doc = this.documents.get(range.documentId);
+    if (!doc) return failure("missing-document", "Missing document: " + range.documentId);
+    if (!doc.writable) return failure("read-only", "Read-only document: " + doc.id);
+    if (range.start < 0 || range.end < range.start || range.end > doc.text.length)
+      return failure("invalid-range", "Invalid source range.");
+    const comments = doc.comments.filter(
+      (c) => c.range.start < range.end && c.range.end > range.start,
+    );
+    if (comments.length && !retain)
+      return failure("comment-intersection", "Replacement would remove a comment.");
+    const saved = comments.map((c) => c.text + newline(doc.text, c.range.end)).join("");
+    this.edits.push({ ...range, text: saved + text });
+    return ok(undefined);
+  }
+  insert(doc: SourceDocument, text: string, parent?: SyntaxNode, before?: SyntaxNode): Outcome {
+    const pos = before?.range.start ?? parent?.bodyRange?.end ?? doc.text.length;
+    const endline = newline(doc.text, pos);
+    const pad = parent ? indentation(doc.text, parent.range.start) : "";
+    const sibling = parent?.children[0];
+    const adjacent = sibling ? indentation(doc.text, sibling.range.start) : "";
+    let indent = adjacent.length > pad.length ? adjacent : pad + "    ";
+    if (!parent) indent = "";
+    if (before) indent = indentation(doc.text, pos);
+    const lines = text.split(/\r?\n/).join(endline + indent);
+    const prefix = pos && doc.text[pos - 1] !== "\n" ? endline : "";
+    const formatted = before ? lines + endline + indent : prefix + indent + lines + endline + pad;
+    return this.add({ documentId: doc.id, start: pos, end: pos }, formatted);
+  }
+  finish(): Outcome<TextEdit[]> {
+    const result: TextEdit[] = [];
+    for (const doc of this.documents.values()) {
+      const local = this.edits
+        .filter((e) => e.documentId === doc.id)
+        .sort((a, b) => a.start - b.start || a.end - b.end);
+      let offset = 0,
+        text = "";
+      for (const e of local) {
+        const prev = result.at(-1);
+        if (prev?.documentId === doc.id && prev.start === e.start && e.start === e.end) {
+          result[result.length - 1] = { ...prev, text: prev.text + e.text };
+        } else if (e.start < offset || (prev?.documentId === doc.id && prev.start === e.start)) {
+          return failure("conflicting-edits", "Commands edit overlapping source ranges.");
+        } else result.push(e);
+        text += doc.text.slice(offset, e.start) + e.text;
+        offset = e.end;
+      }
+      if (local.length) this.updatedText.set(doc.id, text + doc.text.slice(offset));
+    }
+    for (const [documentId, text] of this.updatedText)
+      if (!this.documents.has(documentId)) result.push({ documentId, start: 0, end: 0, text });
+    return ok(result);
+  }
+}

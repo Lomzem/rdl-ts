@@ -1,49 +1,126 @@
 import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
-import { Effect, Result } from "effect";
-import { analyze, open } from "../src/index.js";
-import type { Instance } from "../src/index.js";
-
-const python = process.env.RDL_REFERENCE_PYTHON ?? "python3";
-for (const name of ["basic", "udp", "parameters", "arrays"]) {
-  const file = `tests/fixtures/${name}.rdl`;
-  const reference = spawnSync(python, ["scripts/reference.py", file], { encoding: "utf8" });
-  if (reference.error) throw new Error(`Reference compiler failed: ${reference.error.message}`);
-  if (reference.status !== 0) throw new Error(`Reference compiler failed: ${reference.stderr}`);
-  const p = open({
-    files: [{ id: "main", text: readFileSync(file, "utf8") }],
-    configurations: [{ id: "main", roots: ["main"], top: "top" }],
-  });
-  if (Result.isFailure(p)) throw new Error(p.failure.message);
-  const report = await Effect.runPromise(analyze(p.success, "main"));
-  assert.equal(report.model, "complete", JSON.stringify(report.diagnostics));
-  const records: Record<string, string>[] = [];
-  const visit = (nodes: readonly Instance[]) => {
-    for (const node of nodes) {
-      const record: Record<string, string> = { path: node.path };
-      if (node.address !== undefined) record.address = String(node.address);
-      if (node.size !== undefined) record.size = String(node.size);
-      if (node.lsb !== undefined) record.lsb = String(node.lsb);
-      if (node.msb !== undefined) record.msb = String(node.msb);
-      for (const prop of ["reset", "owner", "count"]) {
-        const value = node.properties[prop]?.value;
-        if (typeof value === "string") record[prop] = value;
-        else if (value && typeof value === "object" && "kind" in value && value.kind === "integer")
-          record[prop] = String(value.value);
-      }
-      records.push(record);
-      visit(node.children);
+import { compile, type Instance } from "../src/index.js";
+function recordsFrom(text: string) {
+  const parsed: unknown = JSON.parse(text);
+  assert(Array.isArray(parsed));
+  const rows: unknown[] = parsed;
+  return rows.map((row) => {
+    assert(row && typeof row === "object" && "path" in row && typeof row.path === "string");
+    const record: Record<string, string> = { path: row.path };
+    const entries: [string, unknown][] = Object.entries(row);
+    for (const [key, value] of entries) {
+      assert(typeof value === "string");
+      record[key] = value;
     }
+    return record;
+  });
+}
+function* designs() {
+  for (const name of ["basic", "udp", "parameters", "arrays"])
+    yield { name, text: readFileSync(`tests/fixtures/${name}.rdl`, "utf8") };
+
+  const word = "reg Word {field {sw=rw;hw=r;} data[31:0];};";
+  function design(name: string, body: string) {
+    return { name, text: `${word}\naddrmap top {\n${body}\n};` };
+  }
+  yield design(
+    "nested",
+    "regfile { regfile { Word ctrl @4; Word flags; } block @0x10; } bank @0x100;",
+  );
+  for (const mode of ["compact", "regalign", "fullalign"])
+    yield design(
+      mode,
+      `addressing=${mode}; Word prefix;
+      reg {regwidth=64; accesswidth=32;field {sw=rw;hw=r;} data[31:0];} wide;
+      Word channels[5];`,
+    );
+  for (const stride of [4, 16])
+    yield design(`matrix-${stride}`, `Word matrix[2][3] @0x20 += ${stride}; Word tail @0x100;`);
+  for (const width of [8, 16])
+    yield design(
+      `parameters-${width}`,
+      `
+      reg Param #(longint unsigned W=4, longint unsigned V=0) {
+        field {sw=rw;hw=r;} data[W-1:0]=V;
+      };
+      Param #(.W(${width}),.V(${2 ** width - 1})) ctrl;`,
+    );
+  yield design("nested-scope", `reg Param #(longint V=1) {field {reset=V;} data;}; Param ctrl;`);
+  yield design(
+    "enum",
+    `enum State {idle=0;active=3;};
+    reg {field {sw=rw;hw=r;encode=State;reset=3;} state[1:0];} status;`,
+  );
+  yield design(
+    "virtual",
+    `external mem {mementries=32;memwidth=32;sw=rw;Word entry[8];} ram @0x80;`,
+  );
+  yield design(
+    "complementary-access",
+    "reg {field {sw=r;hw=w;} data;} rd @0;reg {field {sw=w;hw=r;} data;} writer @0;",
+  );
+  yield {
+    name: "bare-boolean",
+    text: "property flag_p {type=boolean;component=field;};addrmap top {reg {field {flag_p;} data;} ctrl;};",
   };
-  visit(report.roots);
-  const expected = JSON.parse(reference.stdout) as Record<string, string>[];
+  yield design(
+    "enum-instance",
+    "enum state {idle=0;busy=1;}; reg {field {encode=state;reset=2'(state::busy);} state[1:0];} state;",
+  );
+  yield {
+    name: "enum-udp-shadowing",
+    text: `enum state {idle=0;busy=1;};
+      property p {type=state;component=field;};
+      addrmap top { reg { field { p = state::busy; } data; } state; };`,
+  };
+  yield design("alias", "Word primary;alias primary Word mirror @0x20;");
+  for (const order of ["msb0", "lsb0"])
+    yield design(
+      order,
+      `${order};
+      reg {regwidth=64;field {sw=rw;hw=r;} flag; field {sw=rw;hw=r;} payload[37];} packed;`,
+    );
+}
+const python = process.env.RDL_REFERENCE_PYTHON ?? "python3";
+for (const { name, text } of designs()) {
+  const reference = spawnSync(python, ["scripts/reference.py"], { encoding: "utf8", input: text });
+  if (reference.error) throw new Error(`Reference compiler failed: ${reference.error.message}`);
+  if (reference.status !== 0)
+    throw new Error(`Reference compiler failed for ${name}: ${reference.stderr}`);
+
+  const report = compile(text, { top: "top" });
+  const expected = recordsFrom(reference.stdout);
+  if (name === "nested-scope") {
+    assert.equal(expected.find((row) => row.path === "top.ctrl.data")?.reset, "1");
+    assert.equal(report.status, "partial");
+    assert.deepEqual(
+      report.diagnostics.map((d) => d.code),
+      ["expression.name"],
+    );
+    console.log(
+      "Confirmed difference: nested definitions cannot inherit parameters (SystemRDL 2.0 §5.1.1.2 d)",
+    );
+    continue;
+  }
+  assert(report.status === "valid", JSON.stringify(report.diagnostics));
+  const records: Record<string, string>[] = [];
+  for (const node of report.map.walk()) {
+    records.push(describe(node));
+  }
+  const byPath = (a: Record<string, string>, b: Record<string, string>) =>
+    (a.path ?? "").localeCompare(b.path ?? "");
+  records.sort(byPath);
+  expected.sort(byPath);
   if (name === "arrays") {
-    // SystemRDL 2.0 section 5.1.2.5 excludes trailing stride padding.
-    // Keep both expectations explicit so a change on either side is investigated.
     const ours = records.find((record) => record.path === "top");
     const theirs = expected.find((record) => record.path === "top");
-    assert.equal(ours?.size, "84", "Specification array span");
+    assert.equal(
+      ours?.size,
+      "84",
+      "SystemRDL 2.0 section 5.1.2.5 excludes trailing stride padding",
+    );
     assert.equal(theirs?.size, "96", "Pinned compiler trailing stride padding");
     assert.deepEqual(ours, { ...theirs, size: "84" });
     assert.deepEqual(
@@ -55,4 +132,36 @@ for (const name of ["basic", "udp", "parameters", "arrays"]) {
     assert.deepEqual(records, expected, name);
   }
   console.log(`Compiler comparison passed: ${name}`);
+}
+
+function describe(node: Instance) {
+  const record: Record<string, string> = { path: node.path };
+  if ("address" in node) {
+    record.address = String(node.address);
+    record.size = String(node.size);
+    if (node.dimensions.length) {
+      record.dimensions = node.dimensions.join(",");
+      record.stride = String(node.stride);
+    }
+  }
+  if (node.kind === "reg") {
+    record.virtual = String(node.virtual);
+    if (node.aliasTarget) record.aliasTarget = node.aliasTarget;
+  }
+  if (node.kind === "field") {
+    const encoding = node.properties.encode;
+    if (encoding?.state === "known" && encoding.value.kind === "enumType")
+      record.encode = encoding.value.members.map((m) => m.name + "=" + m.value).join(",");
+    record.lsb = String(node.lsb);
+    record.msb = String(node.msb);
+  }
+  if (node.properties.flag_p?.state === "unset") record.flag_p = "unset";
+  const udp = node.properties.p;
+  if (udp?.state === "known" && udp.value.kind === "enum") record.p = udp.value.memberName;
+  for (const prop of ["reset", "owner", "count"]) {
+    const p = node.properties[prop];
+    if (p?.state === "known" && (p.value.kind === "integer" || p.value.kind === "string"))
+      record[prop] = String(p.value.value);
+  }
+  return record;
 }

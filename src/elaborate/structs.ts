@@ -1,0 +1,163 @@
+import { nullRecord, type SourceRange } from "../source/index.js";
+import type { StructNode, StructMemberNode } from "../syntax/index.js";
+import {
+  coerceValue,
+  reservedEnumValue,
+  type RdlValue,
+  type StructValue,
+} from "../values/index.js";
+import { componentKinds, identifier, lookup, type Session } from "./session.js";
+import type { Scope } from "./types.js";
+
+export function memberType(m: StructMemberNode) {
+  return m.memberType + (m.isArray ? "[]" : "");
+}
+const scalarTypes = new Set([
+  "boolean",
+  "string",
+  "longint",
+  "longint unsigned",
+  "bit",
+  "bit unsigned",
+  "accesstype",
+  "addressingtype",
+  "onreadtype",
+  "onwritetype",
+  "ref",
+]);
+export function checkType(
+  run: Session,
+  s: Scope,
+  type: string,
+  range: SourceRange,
+  parameter = false,
+) {
+  const name = type.replace(/\[\]$/u, "");
+  if (scalarTypes.has(name)) return;
+  if (componentKinds.has(name) && !parameter) return;
+  const found = lookup(s, name, true);
+  if (found && found.node.kind !== "component") {
+    run.use(name, identifier(found.node), range);
+    return found;
+  }
+  const unsupported =
+    parameter ||
+    componentKinds.has(name) ||
+    ["precedencetype", "number", "enumtype"].includes(name);
+  run.report(
+    unsupported ? "type.unsupported" : "struct.member-type",
+    "Invalid declared type '" + name + "'.",
+    range,
+  );
+}
+export function members(s: Scope, type: string) {
+  const fields = new Map<string, StructMemberNode>();
+  let found = lookup(s, type, true);
+  const seen = new Set<StructNode>();
+  while (found?.node.kind === "struct" && !seen.has(found.node)) {
+    const { node } = found;
+    seen.add(node);
+    for (const m of node.members) fields.set(m.name, m);
+    found = node.base ? lookup(found.scope, node.base, true) : undefined;
+  }
+  return fields;
+}
+export function checkStruct(
+  run: Session,
+  s: Scope,
+  node: StructNode,
+  done: Set<StructNode>,
+  chain = new Set<StructNode>(),
+) {
+  if (done.has(node)) return;
+  if (chain.has(node))
+    return run.report("struct.cycle", "Circular struct composition or inheritance.", node.range);
+  if (chain.size >= 256)
+    return run.report("resource.struct-depth", "Struct nesting limit exceeded.", node.range, true);
+  chain.add(node);
+  const names = new Set<string>();
+  if (node.base) {
+    const base = lookup(s, node.base, true);
+    if (base?.node.kind !== "struct")
+      run.report("struct.base", "Unknown base struct '" + node.base + "'.", node.range);
+    else {
+      run.use(node.base, identifier(base.node), node.baseRange);
+      checkStruct(run, base.scope, base.node, done, chain);
+      for (const name of members(s, node.base).keys()) names.add(name);
+    }
+  }
+  for (const m of node.members) {
+    if (names.has(m.name))
+      run.report("struct.duplicate", "Duplicate struct member '" + m.name + "'.", m.range);
+    names.add(m.name);
+    const field = checkType(run, s, m.memberType, m.typeRange ?? m.range);
+    if (field?.node.kind === "struct") checkStruct(run, field.scope, field.node, done, chain);
+  }
+  done.add(node);
+  chain.delete(node);
+}
+function subtype(s: Scope, current: string, expected: string) {
+  const base = lookup(s, expected, true)?.node;
+  let found = lookup(s, current, true);
+  const seen = new Set<StructNode>();
+  while (found?.node.kind === "struct" && !seen.has(found.node)) {
+    if (found.node === base) return true;
+    seen.add(found.node);
+    found = found.node.base ? lookup(found.scope, found.node.base, true) : undefined;
+  }
+  return false;
+}
+export function convert(
+  run: Session,
+  s: Scope,
+  type: string,
+  v: RdlValue,
+  range?: SourceRange,
+  origin = s,
+) {
+  if (v.kind === "integer" && type.includes("|bit")) type = "bit";
+  const result = coerceValue(type, v, {
+    isSubtype: (current, base) => subtype(origin, current, base),
+  });
+  let name: string | undefined;
+  if (v.kind === "enum") name = v.enumName;
+  if (v.kind === "struct") name = v.declaredType ?? v.structType;
+  if (result.ok && (!name || lookup(s, type, true)?.node === lookup(origin, type, true)?.node))
+    return result.value;
+  run.report("property.type", "Value is incompatible with '" + type + "'.", range);
+}
+function fallback(m: StructMemberNode): RdlValue | undefined {
+  if (m.isArray) return { kind: "array", elements: [] };
+  if (m.memberType === "boolean") return { kind: "boolean", value: false };
+  if (m.memberType === "string") return { kind: "string", value: "" };
+  if (m.memberType === "accesstype") return reservedEnumValue("rw");
+  if (m.memberType === "addressingtype") return reservedEnumValue("regalign");
+}
+export function literal(
+  run: Session,
+  s: Scope,
+  name: string,
+  provided: Readonly<Record<string, RdlValue>>,
+  range?: SourceRange,
+): StructValue | undefined {
+  const found = lookup(s, name, true);
+  if (found?.node.kind !== "struct") return;
+  if (found.node.abstract) {
+    run.report("struct.abstract", "Cannot instantiate an abstract struct.", range);
+    return;
+  }
+  const fields = nullRecord<RdlValue>();
+  const definitions = members(s, name);
+  for (const key of Object.keys(provided))
+    if (!definitions.has(key)) run.report("struct.member", "Unknown member '" + key + "'.", range);
+  for (const m of definitions.values()) {
+    const v = provided[m.name] ?? fallback(m);
+    if (!v) {
+      run.report("struct.member", "Member '" + m.name + "' requires a value.", range);
+      continue;
+    }
+    const converted = convert(run, found.scope, memberType(m), v, range, s);
+    if (converted) fields[m.name] = converted;
+  }
+  return { kind: "struct", structType: name, fields };
+}

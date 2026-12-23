@@ -7,6 +7,7 @@
     "THIRD_PARTY_NOTICES.md"
   ],
   "type": "module",
+  "sideEffects": false,
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -15,9 +16,12 @@
   },
   "scripts": {
     "build": "tsc",
+    "verify:formal": "bun scripts/verify-formal.ts",
+    "bench": "bun scripts/benchmark.ts",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.tests.json",
     "test": "bun test",
-    "lint": "oxlint src tests scripts",
+    "lint": "bun scripts/check-suppressions.ts && oxlint --type-aware src tests scripts",
+    "test:lint": "bun scripts/test-lint.ts",
     "format": "oxfmt --check .",
     "check": "bun run typecheck && bun run lint && bun test && bun run build",
     "test:browser": "bun scripts/browser.ts",
@@ -25,15 +29,17 @@
     "test:node": "node scripts/node.mjs"
   },
   "dependencies": {
-    "chevrotain": "13.2.0",
-    "effect": "4.0.0-rc.117"
+    "chevrotain": "13.2.0"
   },
   "devDependencies": {
     "@types/bun": "1.4.2",
     "@types/node": "26.6.2",
     "esbuild": "0.28.2",
-    "oxfmt": "^0.70.0",
-    "oxlint": "^1.85.0",
+    "fast-check": "5.0.1",
+    "oxc-parser": "0.163.0",
+    "oxfmt": "0.70.0",
+    "oxlint": "1.85.0",
+    "oxlint-tsgolint": "7.1.2000",
     "playwright": "1.63.0",
     "typescript": "7.0.2"
   },

@@ -1,0 +1,23 @@
+[
+  { "a": false, "b": false, "kind": "branch", "output": "", "p": false },
+  { "a": false, "b": false, "kind": "branch", "output": "Z", "p": true },
+  { "a": false, "b": true, "kind": "branch", "output": "", "p": false },
+  { "a": false, "b": true, "kind": "branch", "output": "Y", "p": true },
+  { "a": true, "b": false, "kind": "branch", "output": "", "p": false },
+  { "a": true, "b": false, "kind": "branch", "output": "X", "p": true },
+  { "a": true, "b": true, "kind": "branch", "output": "", "p": false },
+  { "a": true, "b": true, "kind": "branch", "output": "X", "p": true },
+  { "complete": false, "count": 1, "kind": "perl", "length": 1, "limit": 1 },
+  { "complete": false, "count": 2, "kind": "perl", "length": 2, "limit": 2 },
+  { "complete": false, "count": 2, "kind": "perl", "length": 2, "limit": 3 },
+  { "complete": false, "count": 3, "kind": "perl", "length": 4, "limit": 4 },
+  { "complete": false, "count": 3, "kind": "perl", "length": 4, "limit": 5 },
+  { "cycle": false, "kind": "include", "limit": 0, "rejected": true, "separators": 1 },
+  { "cycle": false, "kind": "include", "limit": 1, "rejected": false, "separators": 1 },
+  { "cycle": false, "kind": "include", "limit": 2, "rejected": false, "separators": 1 },
+  { "cycle": false, "kind": "include", "limit": 3, "rejected": false, "separators": 1 },
+  { "cycle": true, "kind": "include", "limit": 0, "rejected": true, "separators": 1 },
+  { "cycle": true, "kind": "include", "limit": 1, "rejected": true, "separators": 2 },
+  { "cycle": true, "kind": "include", "limit": 2, "rejected": true, "separators": 3 },
+  { "cycle": true, "kind": "include", "limit": 3, "rejected": true, "separators": 4 }
+]

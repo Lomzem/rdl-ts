@@ -1,0 +1,52 @@
+import type { SourceRange } from "./text.js";
+import type { SourceProvenance } from "./provenance.js";
+export type ComponentKind = "addrmap" | "regfile" | "reg" | "field" | "mem" | "signal";
+export interface Diagnostic {
+  readonly provenance?: SourceProvenance;
+  readonly code: string;
+  readonly severity: DiagnosticSeverity;
+  readonly phase: "syntax" | "preprocess" | "semantic" | "custom" | "resource";
+  readonly message: string;
+  readonly range?: SourceRange;
+  readonly related?: readonly SourceRange[];
+  readonly origin?: string;
+}
+export type DiagnosticSeverity = "error" | "warning" | "info";
+export interface CoverageGap {
+  readonly code: string;
+  readonly message: string;
+  readonly range?: SourceRange;
+}
+export interface Limits {
+  readonly includeDepth: number;
+  readonly expandedCharacters: number;
+  readonly instances: number;
+  readonly syntaxDepth: number;
+  readonly expressionWork: number;
+  readonly bitWidth: number;
+}
+export const DEFAULT_LIMITS: Limits = Object.freeze({
+  includeDepth: 64,
+  expandedCharacters: 2_000_000,
+  instances: 100_000,
+  syntaxDepth: 64,
+  expressionWork: 8_000_000,
+  bitWidth: 1_000_000,
+});
+export function nullRecord<V>(): Record<string, V> {
+  const empty: (prototype: null) => Record<string, V> = Object.create;
+  return empty(null);
+}
+export function deepFreeze<T>(value: T): T {
+  const pending: unknown[] = [value];
+  const seen = new WeakSet<object>();
+  while (pending.length) {
+    const current = pending.pop();
+    if (!current || typeof current !== "object" || seen.has(current)) continue;
+    seen.add(current);
+    Object.freeze(current);
+    const children: unknown[] = Object.values(current);
+    for (const child of children) pending.push(child);
+  }
+  return value;
+}

@@ -1,0 +1,515 @@
+import { describe, expect, test } from "bun:test";
+import assert from "node:assert/strict";
+import { open, type Analysis, type ProjectInput, type PropertyValue } from "../../src/index.js";
+function analyze(text: string, extra: Partial<ProjectInput> = {}) {
+  const p = open({
+    files: [{ id: "main", text }],
+    configurations: [{ id: "test", roots: ["main"] }],
+    ...extra,
+  });
+  assert(p.ok);
+  const r = p.value.analyze("test");
+  assert(r.ok);
+  return r.value;
+}
+function known(p: PropertyValue | undefined) {
+  assert(p?.state === "known");
+  return p.value;
+}
+function errors(report: Analysis) {
+  return report.diagnostics.filter((d) => d.severity === "error").map((d) => d.code);
+}
+function rejects(text: string, code: string) {
+  const codes = errors(analyze(text));
+  expect(codes).not.toContain("syntax.parse");
+  expect(codes).toContain(code);
+}
+function find(report: Analysis, name: string) {
+  assert(report.status === "valid");
+  const item = [...report.map.walk()].find((n) => n.name === name);
+  assert(item);
+  return item;
+}
+const basic = "addrmap top { reg { field {} data; } ctrl; };";
+
+describe("independent SystemRDL conformance fixtures", () => {
+  test("5.1.4 permits identical names in type, element, and property namespaces", () => {
+    const report = analyze(
+      'property item {type=string;component=reg;}; reg item { item="metadata"; field {} data; }; addrmap top { item item; };',
+    );
+    expect(errors(report)).toEqual([]);
+    expect(known(find(report, "item").properties.item)).toEqual({
+      kind: "string",
+      value: "metadata",
+    });
+  });
+  test("5.1.4 rejects use of a component type before its declaration", () => {
+    rejects(
+      "addrmap top { later ctrl; reg later { field {} data; }; };",
+      "name.before-declaration",
+    );
+  });
+  test("5.1.4 rejects a UDP assignment before its declaration", () => {
+    rejects(
+      "reg word { field { custom=1; } data; }; property custom {type=bit;component=field;}; addrmap top {word ctrl;};",
+      "name.before-declaration",
+    );
+  });
+  test("5.1.4 resolves shadowed types at their lexical declaration scope", () => {
+    const report = analyze(
+      "reg word {regwidth=32;field {} data;}; regfile block {reg word {regwidth=64;field {} data;}; word inner;}; addrmap top {word outer;block nested;};",
+    );
+    expect(errors(report)).toEqual([]);
+    expect(find(report, "outer")).toMatchObject({ size: 4n });
+    expect(find(report, "inner")).toMatchObject({ size: 8n });
+  });
+  test("accepted compilation-unit policy isolates root defaults between inputs", () => {
+    const report = analyze("", {
+      files: [
+        { id: "first", text: "default regwidth=64; reg wide {field {} data;};" },
+        {
+          id: "second",
+          text: "reg plain {field {} data;}; addrmap top {wide first;plain second;};",
+        },
+      ],
+      configurations: [{ id: "test", roots: ["first", "second"] }],
+    });
+    expect(errors(report)).toEqual([]);
+    expect(find(report, "first")).toMatchObject({ size: 8n });
+    expect(find(report, "second")).toMatchObject({ size: 4n });
+  });
+  test("5.2.1 uses the instance identifier as the implied name", () => {
+    const report = analyze(basic);
+    expect(errors(report)).toEqual([]);
+    expect(known(find(report, "ctrl").properties.name)).toEqual({ kind: "string", value: "ctrl" });
+  });
+  test("5.2.2.1 allows disjoint donttest and dontcompare masks", () => {
+    const report = analyze(
+      "addrmap top { reg {field {donttest=8'h0f;dontcompare=8'hf0;} data[8];} ctrl;};",
+    );
+    expect(errors(report)).toEqual([]);
+  });
+  test("5.2.2.1 rejects a mask whose width differs from the field", () => {
+    rejects("addrmap top {reg {field {donttest=4'h1;} data[8];} ctrl;};", "field.maskwidth");
+  });
+  test("5.1.2.4 rejects stride on scalar instances", () => {
+    rejects("addrmap top {reg {field {} data;} ctrl += 8;};", "array.stride");
+  });
+  test("5.1.2.4 rejects simultaneous fixed-address and alignment operators", () => {
+    rejects("addrmap top {reg {field {} data;} ctrl @ 0 %= 8;};", "address.conflict");
+  });
+  test("6.3.1 allows empty default arrays in struct values", () => {
+    const report = analyze(
+      "struct metadata {longint unsigned values[];}; property info {type=metadata;component=field;}; addrmap top {reg {field {info=metadata'{};} data;} ctrl;};",
+    );
+    expect(errors(report)).toEqual([]);
+    expect(known(find(report, "data").properties.info)).toMatchObject({
+      kind: "struct",
+      structType: "metadata",
+      fields: { values: { kind: "array", elements: [] } },
+    });
+  });
+  test("6.3.2 rejects duplicate struct members", () => {
+    rejects(
+      'struct metadata {string label; string label;}; property info {type=metadata;component=field;}; addrmap top {reg {field {info=metadata\'{label:"x"};} data;} ctrl;};',
+      "struct.duplicate",
+    );
+  });
+  test("8 and 17.1 resolve global reset signal references", () => {
+    const report = analyze(
+      "signal {activelow;} rst; addrmap top {reg {field {reset=0;resetsignal=rst;} data;} ctrl;};",
+    );
+    expect(errors(report)).toEqual([]);
+    expect(known(find(report, "data").properties.resetsignal)).toEqual({
+      kind: "reference",
+      path: [{ name: "rst" }],
+    });
+  });
+  test("9 property targets preserve hardware-reference identity", () => {
+    const report = analyze(
+      "addrmap top {reg {field {anded;} source[8];field {} sink;sink->next=source->anded;} ctrl;};",
+    );
+    expect(errors(report)).toEqual([]);
+    expect(known(find(report, "sink").properties.next)).toEqual({
+      kind: "reference",
+      path: [{ name: "top" }, { name: "ctrl" }, { name: "source" }],
+      property: "anded",
+    });
+  });
+  test("10.5 allows alias types with matching named fields and positions", () => {
+    const report = analyze(
+      "reg primary_type {field {} data[8];}; reg alias_type {field {sw=r;} data[8];}; addrmap top {primary_type primary;alias primary alias_type alternate_ctrl;};",
+    );
+    expect(errors(report)).toEqual([]);
+    expect(find(report, "alternate_ctrl")).toMatchObject({ aliasTarget: "top.primary" });
+  });
+  test("10.5 rejects aliases whose fields have different names", () => {
+    rejects(
+      "reg primary_type {field {} data[8];}; reg alias_type {field {} other[8];}; addrmap top {primary_type primary;alias primary alias_type alternate_ctrl;};",
+      "alias.fields",
+    );
+  });
+  test("10.5 rejects aliases whose matching fields have different positions", () => {
+    rejects(
+      "reg primary_type {field {} data[7:0];}; reg alias_type {field {} data[15:8];}; addrmap top {primary_type primary;alias primary alias_type alternate_ctrl;};",
+      "alias.fields",
+    );
+  });
+  test("11.2 rejects memory instances without external storage", () => {
+    rejects("addrmap top {mem {memwidth=32;mementries=4;} ram;};", "memory.external");
+  });
+  test("11.2 places virtual registers inside an external memory", () => {
+    const report = analyze(
+      "addrmap top {external mem {memwidth=32;mementries=4;reg {field {} data[32];} entry @ 8;} ram @ 0x100;};",
+    );
+    expect(errors(report)).toEqual([]);
+    expect(find(report, "ram")).toMatchObject({ size: 16n });
+    expect(find(report, "entry")).toMatchObject({ address: 0x108n });
+  });
+  test("11.2 rejects virtual fields extending beyond memory width", () => {
+    rejects(
+      "addrmap top {external mem {memwidth=24;mementries=4;reg {field {} data[32];} entry;} ram;};",
+      "memory.fieldwidth",
+    );
+  });
+  test("15.1 rejects signal as a UDP value type while allowing signal applicability", () => {
+    rejects("property link {type=signal;component=field;};" + basic, "udp.type");
+    const valid = analyze(
+      'property label {type=string;component=signal;}; addrmap top {signal {label="reset";} rst;reg {field {} data;} ctrl;};',
+    );
+    expect(errors(valid)).toEqual([]);
+  });
+  test("15.1 rejects reserved enums as UDP declaration types", () => {
+    rejects("property access {type=accesstype;component=field;};" + basic, "udp.type");
+  });
+  test("15.2 requires a named enumerator of the UDP's exact enum type", () => {
+    rejects(
+      "enum mode {idle=0;}; property p {type=mode;component=field;};addrmap top {reg {field {p=0;} data;} ctrl;};",
+      "property.type",
+    );
+    rejects(
+      "enum mode {idle=0;};enum other {idle=0;};property p {type=mode;component=field;};addrmap top {reg {field {p=other::idle;} data;} ctrl;};",
+      "property.type",
+    );
+  });
+  test("15.2 type-checks every element of UDP arrays", () => {
+    rejects(
+      'property labels {type=string[];component=field;};addrmap top {reg {field {labels=\'{"valid",7};} data;} ctrl;};',
+      "property.type",
+    );
+  });
+  test("6.3.2 allows assignment of a derived struct to a concrete base type", () => {
+    const report = analyze(
+      'struct base {string label;}; struct derived : base {boolean active;}; property info {type=base;component=field;}; addrmap top {reg {field {info=derived\'{label:"x",active:true};} data;} ctrl;};',
+    );
+    expect(errors(report)).toEqual([]);
+    expect(known(find(report, "data").properties.info)).toMatchObject({
+      kind: "struct",
+      structType: "derived",
+      declaredType: "base",
+      fields: { label: { kind: "string", value: "x" }, active: { kind: "boolean", value: true } },
+    });
+  });
+  test("6.2.5 rejects duplicate enumerator values even when implicit", () => {
+    rejects(
+      "enum mode {first=1;second=0;third;}; property p {type=mode;component=field;};addrmap top {reg {field {p=mode::third;} data;} ctrl;};",
+      "enum.duplicate-value",
+    );
+  });
+  test("8.2 treats signals with neither sync nor async set as synchronous", () => {
+    const report = analyze("addrmap top {signal {} ready;reg {field {} data;} ctrl;};");
+    expect(errors(report)).toEqual([]);
+    expect(known(find(report, "ready").properties.sync)).toEqual({ kind: "boolean", value: true });
+  });
+  test("8.3 rejects an instance width differing from its predefined signalwidth", () => {
+    rejects(
+      "addrmap top {signal sig {signalwidth=8;};sig ready[4];reg {field {} data;} ctrl;};",
+      "component.width",
+    );
+  });
+  test("5.1.4 rejects duplicate dynamic assignments in one scope", () => {
+    rejects(
+      "addrmap top {reg {field {} data[8];} ctrl;ctrl.data->reset=1;ctrl.data->reset=2;};",
+      "property.duplicate",
+    );
+  });
+  test("15.1 validates reference element kinds in struct-valued UDPs", () => {
+    rejects(
+      "struct metadata {field target;};property info {type=metadata;component=field;};addrmap top {reg {field {} data;} ctrl;ctrl.data->info=metadata'{target:ctrl};};",
+      "reference.type",
+    );
+  });
+  test("15.1 supports arrays of typed component references", () => {
+    const report = analyze(
+      "property peers {type=field[];component=reg;};addrmap top {reg {field {} first;field {} second;} ctrl;ctrl->peers='{ctrl.first,ctrl.second};};",
+    );
+    expect(errors(report)).toEqual([]);
+    expect(known(find(report, "ctrl").properties.peers)).toMatchObject({
+      kind: "array",
+      elements: [
+        { kind: "reference", path: [{ name: "top" }, { name: "ctrl" }, { name: "first" }] },
+        { kind: "reference", path: [{ name: "top" }, { name: "ctrl" }, { name: "second" }] },
+      ],
+    });
+  });
+  test("8.3.2 supports reset values supplied by matching-width signals", () => {
+    const report = analyze(
+      "addrmap top {reg {field {} data[8]=0;} ctrl;signal {signalwidth=8;} reset_value[8];ctrl.data->reset=reset_value;};",
+    );
+    expect(errors(report)).toEqual([]);
+    expect(known(find(report, "data").properties.reset)).toEqual({
+      kind: "reference",
+      path: [{ name: "top" }, { name: "reset_value" }],
+    });
+  });
+  test("deferred runtime-dependent references make coverage incomplete", () => {
+    const report = analyze(
+      "addrmap top {signal {} select;reg {field {} left;field {} right;field {} target;} ctrl;ctrl.target->next=select ? ctrl.left : ctrl.right;};",
+    );
+    expect(report.status).toBe("partial");
+    expect(report.diagnostics.some((entry) => entry.code === "unsupported.runtime-reference")).toBe(
+      true,
+    );
+  });
+  test("6.2.6 rejects references to out-of-bounds instance-array elements", () => {
+    rejects(
+      "property target {type=field;component=addrmap;};addrmap top {reg {field {} data;} bank[2];target=bank[9].data;};",
+      "reference.index",
+    );
+  });
+  test("6.2.5 keeps shadowed enum types distinct even when member names and values match", () => {
+    rejects(
+      "enum mode {idle=0;};property value {type=mode;component=field;};addrmap top {enum mode {idle=0;};reg {field {value=mode::idle;} data;} ctrl;};",
+      "property.type",
+    );
+  });
+  test("Annex B.14 accepts implicit unsigned longint parameter types", () => {
+    const report = analyze(
+      "reg word #(longint WIDTH=32) {regwidth=WIDTH;field {} data;};addrmap top{word ctrl;};",
+    );
+    expect(errors(report)).toEqual([]);
+    expect(find(report, "ctrl")).toMatchObject({ size: 4n });
+  });
+  test("5.1.4 rejects dynamic references to elements declared later", () => {
+    rejects(
+      "addrmap top{reg{field{}first;first->next=later;field{}later;}ctrl;};",
+      "name.before-declaration",
+    );
+  });
+  test("unused component definitions still validate literal property types", () => {
+    rejects(
+      'reg unused {field {reset="bad";} data;};addrmap top {reg {field {} data;} ctrl;};',
+      "property.type",
+    );
+  });
+  test("7.1 follows SystemVerilog left associativity for exponentiation", () => {
+    const report = analyze("addrmap top {reg {field {reset=2 ** 3 ** 2;} data[16];} ctrl;};");
+    expect(errors(report)).toEqual([]);
+    expect(known(find(report, "data").properties.reset)).toMatchObject({
+      kind: "integer",
+      value: 64n,
+    });
+  });
+  test("10.5.1 rejects differing reset properties on corresponding alias fields", () => {
+    rejects(
+      "reg primary_type{field{reset=0;}data;};reg alias_type{field{reset=1;}data;};addrmap top{primary_type primary;alias primary alias_type mirror;};",
+      "alias.property",
+    );
+  });
+  test("10.5.1 requires explicitly chosen alias storage to match its primary", () => {
+    rejects(
+      "reg word{field{}data;};addrmap top{external word primary;internal alias primary word mirror;};",
+      "alias.storage",
+    );
+  });
+  test("11.2 rejects virtual-field software access inconsistent with the memory", () => {
+    rejects(
+      "addrmap top{external mem{memwidth=32;mementries=1;sw=r;reg{field{sw=rw;}data[32];}entry;}ram;};",
+      "memory.access",
+    );
+  });
+  test("11.2 rejects overlapping virtual registers", () => {
+    rejects(
+      "addrmap top{external mem{memwidth=32;mementries=4;reg{field{}data[32];}first@0;reg{field{}data[32];}second@0;}ram;};",
+      "memory.overlap",
+    );
+  });
+  test("11.2(j) forbids complementary access from sharing virtual addresses", () => {
+    rejects(
+      "addrmap top {external mem {memwidth=32;mementries=4;reg {field {sw=r;} data;} first @0;reg {field {sw=w;} data;} second @0;} ram;};",
+      "memory.overlap",
+    );
+  });
+  test("11.2 inherits memory software access for virtual fields without an override", () => {
+    const report = analyze(
+      "addrmap top{external mem{memwidth=32;mementries=1;sw=r;reg{field{}data[32];}entry;}ram;};",
+    );
+    expect(errors(report)).toEqual([]);
+    expect(known(find(report, "data").properties.sw)).toMatchObject({
+      kind: "enum",
+      enumName: "accesstype",
+      memberName: "r",
+    });
+  });
+});
+
+test("reference index distinguishes enum types from identically named members", () => {
+  const text =
+    "enum mode {mode=0;}; property p {type=mode;component=field;}; addrmap top {reg {field {p=mode::mode;} data;} ctrl;};";
+  const report = analyze(text);
+  expect(errors(report)).toEqual([]);
+  assert(report.status === "valid");
+  const typeStart = text.indexOf("mode");
+  const memberStart = text.indexOf("mode=0");
+  const useStart = text.indexOf("mode::mode");
+  const typeReferences = report.references.filter((ref) => ref.definition.start === typeStart);
+  expect(typeReferences.some((ref) => ref.range.start === useStart)).toBe(true);
+  expect(typeReferences.some((ref) => ref.range.start === useStart + 6)).toBe(false);
+  expect(
+    report.references.some(
+      (ref) => ref.definition.start === memberStart && ref.range.start === useStart + 6,
+    ),
+  ).toBe(true);
+});
+
+test("reference index includes members selected through an instance array", () => {
+  const text =
+    "property refs {type=ref;component=reg;}; addrmap top {reg {field {} data;} ctrl[2]; reg {refs=ctrl[0].data;field {} value;} output;};";
+  const report = analyze(text);
+  expect(errors(report)).toEqual([]);
+  assert(report.status === "valid");
+  const declaration = text.indexOf("data;");
+  const use = text.indexOf(".data") + 1;
+  expect(
+    report.references.some(
+      (ref) =>
+        ref.definition.start === declaration &&
+        ref.range.start === use &&
+        ref.range.end === use + 4,
+    ),
+  ).toBe(true);
+});
+
+test("reference indexing never treats comment text as an identifier use", () => {
+  const text =
+    "enum mode {idle=0;}; property p {type=mode;component=field;}; addrmap top {reg {field {p=/*mode*/ mode::idle;} data;} ctrl;};";
+  const report = analyze(text);
+  expect(errors(report)).toEqual([]);
+  assert(report.status === "valid");
+  const comment = text.indexOf("/*mode*/");
+  expect(
+    report.references.some((ref) => ref.range.start >= comment && ref.range.end <= comment + 8),
+  ).toBe(false);
+});
+
+test("10.1(h) permits only complementary register access at a shared address", () => {
+  const read = "reg {field {sw=r;} data;} rd @0;";
+  const pair = (body: string) => "addrmap top {" + read + body + "};";
+  const report = analyze(pair("reg {field {sw=w;} a;field {sw=w1;} b;} writer @0;"));
+  assert(report.status === "valid", JSON.stringify(report.diagnostics));
+  expect(report.map.at(0n).map((hit) => hit.instance.name)).toEqual(["top", "rd", "writer"]);
+  for (const body of [
+    "reg {field {sw=rw;} data;} ctrl @0;",
+    "reg {field {sw=w;} a;field {sw=r;} b;} mixed @0;",
+    "reg {} empty @0;",
+    "regfile {reg {field {sw=w;} data;} writer;} block @0;",
+  ])
+    rejects(pair(body), "address.overlap");
+});
+
+test("10.1(h) ignores an absent writable field when checking read-only register access", () => {
+  const design = (present: boolean) => `addrmap top {
+    reg { field {sw=r;} data; field {sw=w; ispresent=${present};} extra; } rd @0;
+    reg { field {sw=w;} data; } writer @0;
+  };`;
+  const report = analyze(design(false));
+  assert(report.status === "valid", JSON.stringify(report.diagnostics));
+  expect(report.map.at(0n).map((hit) => hit.instance.name)).toEqual(["top", "rd", "writer"]);
+  rejects(design(true), "address.overlap");
+});
+
+test("15.2.1(c) binds a bare boolean UDP without a default or a value", () => {
+  const report = analyze(
+    "property flag_p {type=boolean;component=field;};addrmap top {reg {field {flag_p;} data;} ctrl;};",
+  );
+  expect(find(report, "data").properties.flag_p).toEqual({ state: "unset" });
+});
+
+test("an absent top explains why analysis failed", () => {
+  const report = analyze("addrmap top {ispresent=false;reg {field {} data;} ctrl;};");
+  expect(report.status).toBe("failed");
+  expect(errors(report)).toEqual(["top.absent"]);
+});
+
+test.each(["field", "register", "addrmap", "sibling", "signal"])(
+  "5.1.4 resolves enum types and members beside a same-named %s",
+  (collision) => {
+    const top = collision === "addrmap" ? "state" : "top";
+    const reg = collision === "register" ? "state" : "ctrl";
+    const field = collision === "field" ? "state" : "data";
+    const signal = collision === "signal" ? "signal {} state;" : "";
+    const sibling = collision === "sibling" ? "field {} state[2:2];" : "";
+    const enumeration = "enum state {idle=0;busy=1;};";
+    const body = `${signal} reg {${sibling} field {encode=state; reset=2'(state::busy);} ${field}[1:0];} ${reg};`;
+    const text =
+      collision === "addrmap" || collision === "register"
+        ? `addrmap ${top} {${enumeration} ${body}};`
+        : `${enumeration} addrmap top {${body}};`;
+    const report = analyze(text);
+    assert(report.status === "valid", JSON.stringify(report.diagnostics));
+    const data = report.map.find([top, reg, field].join("."));
+    expect(data).toMatchObject({
+      reset: 1n,
+      properties: { encode: { state: "known", value: { kind: "enumType", name: "state" } } },
+    });
+    const uses = report.references.filter(
+      (r) => r.definition.start === text.indexOf("state {idle"),
+    );
+    expect(uses.map((r) => r.range.start)).toEqual([
+      text.indexOf("state; reset"),
+      text.indexOf("state::"),
+    ]);
+  },
+);
+
+test.each([
+  ["top.state.data", "reg { field { p = state::busy; } data; } state;"],
+  ["top.ctrl.state", "reg { field { p = state::busy; } state; } ctrl;"],
+  ["top.ctrl.data", "reg { field {} state; field { p = state::busy; } data; } ctrl;"],
+])("5.1.4 resolves an enum UDP on %s beside a same-named instance", (path, body) => {
+  const report = analyze(`enum state {idle=0;busy=1;};
+    property p {type=state;component=field;};
+    addrmap top { ${body} };`);
+  assert(report.status === "valid", JSON.stringify(report.diagnostics));
+  expect(known(report.map.find(path)?.properties.p)).toMatchObject({
+    kind: "enum",
+    enumName: "state",
+    memberName: "busy",
+    value: 1n,
+  });
+});
+
+test("5.1.4 resolves a struct UDP beside a same-named register", () => {
+  const report = analyze(`struct info {string label;};
+    property p {type=info;component=field;};
+    addrmap top { reg { field { p = info'{ label: "x" }; } data; } info; };`);
+  expect(errors(report)).toEqual([]);
+  expect(known(find(report, "data").properties.p)).toMatchObject({
+    kind: "struct",
+    structType: "info",
+    fields: { label: { kind: "string", value: "x" } },
+  });
+});
+
+test("5.1.4 resolves an enum parameter override inside a same-named regfile", () => {
+  const report = analyze(`enum state {idle=0;busy=1;};
+    reg Word #(state MODE=state::idle) {field {} data;};
+    addrmap top { regfile { Word #(.MODE(state::busy)) ctrl; } state; };`);
+  expect(errors(report)).toEqual([]);
+  expect(find(report, "ctrl").parameters.MODE).toMatchObject({
+    kind: "enum",
+    enumName: "state",
+    memberName: "busy",
+    value: 1n,
+  });
+});

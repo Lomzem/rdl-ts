@@ -1,0 +1,92 @@
+import type { RdlValue, ReferenceValue } from "../values/index.js";
+import { componentKinds, flag, int, value, type Session } from "./session.js";
+import { members, memberType } from "./structs.js";
+import type { Draft } from "./types.js";
+const hardware = new Set(
+  "anded ored xored swacc swmod intr halt overflow underflow incrthreshold decrthreshold threshold incrsaturate decrsaturate saturate hwset hwclr we wel incr decr hwenable hwmask next reset resetsignal enable mask haltenable haltmask swwe swwel incrvalue decrvalue".split(
+    " ",
+  ),
+);
+const matching = new Set(
+  "reset next hwenable hwmask enable mask haltenable haltmask incrvalue decrvalue incrthreshold decrthreshold incrsaturate decrsaturate saturate threshold".split(
+    " ",
+  ),
+);
+const single = new Set("we wel hwset hwclr swwe swwel incr decr resetsignal".split(" "));
+function exists(run: Session, t: Draft, key: string) {
+  if (run.udps.has(key)) return Object.hasOwn(t.properties, key);
+  if (!hardware.has(key)) return false;
+  if (t.kind === "reg" && (key === "intr" || key === "halt"))
+    return t.children.some(
+      (f) => flag(f, "intr") && (key === "intr" || value(f, "haltenable") || value(f, "haltmask")),
+    );
+  const prop = value(t, key);
+  return prop !== undefined && (prop.kind !== "boolean" || prop.value);
+}
+function hardwareReference(run: Session, d: Draft, t: Draft, name: string, v: ReferenceValue) {
+  const range = d.syntax.range;
+  const width = v.property ? 1n : int(t, t.kind === "signal" ? "signalwidth" : "fieldwidth", 1n);
+  if (matching.has(name) && width !== int(d, "fieldwidth", 1n))
+    run.report("reference.width", "Reference must match the field width.", range);
+  if (single.has(name) && width !== 1n)
+    run.report("reference.width", "Expected a one-bit reference.", range);
+  if (name === "resetsignal" && (t.kind !== "signal" || v.property))
+    run.report("reference.type", "resetsignal must reference a signal.", range);
+  if (name === "reset" && (!["field", "signal"].includes(t.kind) || v.property))
+    run.report("reference.type", "Reset must reference a field or signal.", range);
+  if ((name === "next" || name === "reset") && t === d)
+    run.report("reference.self", "A field cannot reference itself here.", range);
+}
+export function checkReference(
+  run: Session,
+  d: Draft,
+  name: string,
+  v: RdlValue,
+  expected: string,
+) {
+  if (v.kind === "array") {
+    for (const item of v.elements)
+      checkReference(run, d, name, item, expected.replace(/\[\]$/u, ""));
+    return;
+  }
+  if (v.kind === "struct") {
+    const defs = members(d.scope, v.structType);
+    for (const [key, item] of Object.entries(v.fields)) {
+      const m = defs.get(key);
+      checkReference(run, d, name, item, m ? memberType(m) : "");
+    }
+    return;
+  }
+  if (v.kind !== "reference") return;
+  let path = "";
+  for (const segment of v.path) {
+    path += (path ? "." : "") + segment.name;
+    const a = run.paths.get(path),
+      indices = segment.indices;
+    if (
+      a &&
+      indices &&
+      (indices.length !== a.dimensions.length ||
+        indices.some((x, i) => x >= (a.dimensions[i] ?? 0n)))
+    )
+      run.report("reference.index", "Array index is outside its dimensions.", d.syntax.range);
+  }
+  const target = run.paths.get(path);
+  if (!target)
+    return run.report("reference.missing", "Unknown target '" + path + "'.", d.syntax.range);
+  if (v.property && !exists(run, target, v.property))
+    run.report(
+      "reference.property",
+      "No referenceable property '" + v.property + "' on '" + path + "'.",
+      d.syntax.range,
+    );
+  if (!run.udps.has(name)) hardwareReference(run, d, target, name, v);
+  if (componentKinds.has(expected) && target.kind !== expected)
+    run.report("reference.type", "Expected a " + expected + " reference.", d.syntax.range);
+  if (flag(d, "ispresent") && !flag(target, "ispresent"))
+    run.report(
+      "reference.absent",
+      "Reference targets absent instance '" + path + "'.",
+      d.syntax.range,
+    );
+}
