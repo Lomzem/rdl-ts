@@ -1,0 +1,11 @@
+[
+  { "checked": false, "error": "stale-candidate", "first": 1, "initial": "ok", "left": 1, "locked": false, "otherChecked": false, "preserved": true, "right": 1 },
+  { "checked": false, "error": "stale-candidate", "first": 1, "initial": "ok", "left": 1, "locked": false, "otherChecked": true, "preserved": true, "right": 1 },
+  { "checked": false, "error": "stale-candidate", "first": 2, "initial": "ok", "left": 2, "locked": false, "otherChecked": false, "preserved": true, "right": 2 },
+  { "checked": false, "error": "stale-candidate", "first": 2, "initial": "ok", "left": 2, "locked": false, "otherChecked": true, "preserved": true, "right": 2 },
+  { "checked": true, "error": "ok", "first": 2, "initial": "validation-required", "left": 1, "locked": false, "otherChecked": false, "preserved": true, "right": 1 },
+  { "checked": true, "error": "ok", "first": 2, "initial": "validation-required", "left": 1, "locked": false, "otherChecked": true, "preserved": true, "right": 1 },
+  { "checked": true, "error": "stale-candidate", "first": 1, "initial": "ok", "left": 1, "locked": false, "otherChecked": false, "preserved": true, "right": 1 },
+  { "checked": true, "error": "stale-candidate", "first": 1, "initial": "ok", "left": 1, "locked": false, "otherChecked": true, "preserved": true, "right": 1 },
+  { "error": "read-only", "left": 0, "locked": true, "right": 0 }
+]

@@ -1,0 +1,62 @@
+---- MODULE Layout ----
+EXTENDS Integers, Sequences, FiniteSets
+CONSTANT Mutant
+VARIABLE s
+
+Finished == s.phase = "done"
+Result(v) == [phase |-> "done", vector |-> v]
+
+Init == s = [phase |-> "start"]
+\* A one-byte register precedes two 32-bit registers with 8-bit access.
+Container ==
+    /\ s.phase = "start"
+    /\ \E mode \in {"compact","regalign","fullalign"}, cursor \in 1..9:
+        LET align == CASE mode = "compact" -> 1 [] mode = "fullalign" -> 8 [] OTHER -> 4
+            addr == IF Mutant = "Alignment" THEN cursor ELSE ((cursor+align-1) \div align)*align
+        IN s' = Result([kind |-> "align", mode |-> mode, cursor |-> cursor, address |-> addr])
+Position ==
+    /\ s.phase = "start"
+    /\ \E lo \in 5..9, width \in 1..5:
+        LET high == lo+width-1
+        IN s' = Result([kind |-> "field", lo |-> lo, high |-> high,
+                        error |-> lo \div 8 # high \div 8 /\ Mutant # "Subword"])
+Memory ==
+    /\ s.phase = "start"
+    /\ \E base \in 0..4, stride \in 4..9:
+        LET occupied == IF Mutant = "MemoryBounds" THEN 4 ELSE stride+4
+        IN s' = Result([kind |-> "memory", base |-> base, stride |-> stride,
+                        occupied |-> occupied, error |-> base+occupied > 12])
+\* Stable order for ties. Register 3 may alias register 1.
+CheckAddresses ==
+    /\ s.phase = "start"
+    /\ \E b,c \in {0,2,4,6,8}, alias \in BOOLEAN:
+        s' = [phase |-> "sweep", starts |-> <<0,b,c>>, alias |-> alias,
+              queue |-> IF b<=c THEN <<1,2,3>> ELSE <<1,3,2>>, active |-> {}, pairs |-> {}]
+Pair(i,j) == {i,j}
+Sweep ==
+    /\ s.phase = "sweep" /\ Len(s.queue)>0
+    /\ LET i == Head(s.queue)
+           keep == {j \in s.active: s.starts[j]+4 > s.starts[i]}
+           conflicts == {j \in keep: ~(s.alias /\ Pair(i,j) = {1,3})}
+           added == IF Mutant = "SweepExact" THEN {} ELSE {Pair(i,j): j \in conflicts}
+       IN s' = [s EXCEPT !.queue = Tail(@), !.active = keep \cup {i}, !.pairs = @ \cup added]
+Report ==
+    /\ s.phase = "sweep" /\ Len(s.queue) = 0
+    /\ s' = Result([kind |-> "pairs", b |-> s.starts[2], c |-> s.starts[3], alias |-> s.alias,
+                    ab |-> {1,2} \in s.pairs, ac |-> {1,3} \in s.pairs, bc |-> {2,3} \in s.pairs])
+V == s.vector
+Overlap(a,b) == a < b+4 /\ b < a+4
+
+Done == Finished /\ UNCHANGED s
+Next == Container \/ Position \/ Memory \/ CheckAddresses \/ Sweep \/ Report \/ Done
+
+Alignment == Finished /\ V.kind = "align" =>
+    LET unit == CASE V.mode="compact" -> 1 [] V.mode="regalign" -> 4 [] OTHER -> 8
+    IN V.address % unit = 0 /\ V.address >= V.cursor /\ V.address < V.cursor+unit
+Subword == Finished /\ V.kind = "field" => V.error = (V.lo < 8 /\ V.high >= 8)
+MemoryBounds == Finished /\ V.kind = "memory" => V.error = (V.base+V.stride+4 > 12)
+SweepExact == Finished /\ V.kind = "pairs" =>
+    /\ V.ab = Overlap(0,V.b)
+    /\ V.ac = (Overlap(0,V.c) /\ ~V.alias)
+    /\ V.bc = Overlap(V.b,V.c)
+====

@@ -1,0 +1,38 @@
+export const title = "Expand a source file";
+const labels = {
+  start: "Root file",
+  include: "Following includes",
+  first: "Inside the first branch",
+  second: "Inside the alternative",
+  last: "Inside the fallback",
+  pop: "Back in the outer branch",
+  emit: "Writing source segments",
+  done: "Expansion finished",
+};
+const actions = {
+  Include: "open an include chain",
+  Descend: "follow an include",
+  Return: "finish or report the depth limit",
+  Ifdef: "test the outer and inner macros",
+  Elsif: "test the alternative",
+  Else: "select the fallback if needed",
+  Endif: "close the inner block",
+  Close: "close the outer block",
+  Process: "scan text with embedded Perl",
+  AppendChunk: "append a segment within budget",
+  Finish: "return text and diagnostics",
+  Done: "keep the result",
+};
+export function state({ s }) {
+  if (s.phase === "done") {
+    const v = s.vector;
+    if (v.kind === "include")
+      return v.rejected ? "Include limit reached" : "Included text returned";
+    if (v.kind === "branch") return v.output ? "One branch emitted" : "Outer branch inactive";
+    return "Embedded Perl reported";
+  }
+  return labels[s.phase];
+}
+export const step = (action) => actions[action];
+export const group = ({ s }) => (s.phase === "done" ? "result" : "working");
+export const colors = { working: "blue", result: "teal" };
