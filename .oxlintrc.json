@@ -1,10 +1,60 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["typescript", "unicorn", "oxc"],
+  "plugins": ["typescript", "unicorn", "oxc", "import"],
+  "jsPlugins": [
+    {
+      "name": "rdl",
+      "specifier": "./tools/oxlint-rdl-plugin.mjs"
+    }
+  ],
   "categories": {
     "correctness": "error"
   },
-  "rules": {},
+  "rules": {
+    "max-depth": ["error", 3],
+    "no-nested-ternary": "error",
+    "import/no-cycle": "error",
+    "typescript/no-explicit-any": "error",
+    "typescript/ban-ts-comment": "error",
+    "typescript/no-non-null-assertion": "error",
+    "typescript/no-unsafe-assignment": "error",
+    "typescript/no-unsafe-argument": "error",
+    "typescript/no-unsafe-call": "error",
+    "typescript/no-unsafe-member-access": "error",
+    "typescript/no-unsafe-return": "error",
+    "typescript/switch-exhaustiveness-check": "error",
+    "rdl/no-try": "error",
+    "rdl/no-disable-comment": "error"
+  },
+  "overrides": [
+    {
+      "files": ["src/**/*.ts", "scripts/**/*.ts", "scripts/**/*.mjs"],
+      "rules": {
+        "max-lines-per-function": [
+          "error",
+          {
+            "max": 100,
+            "skipBlankLines": true,
+            "skipComments": true
+          }
+        ],
+        "max-nested-callbacks": ["error", 2]
+      }
+    },
+    {
+      "files": ["src/**/*.ts"],
+      "rules": {
+        "rdl/no-throw": "error",
+        "rdl/feature-boundary": "error"
+      }
+    },
+    {
+      "files": ["tests/**/*.ts", "scripts/**/*.ts", "scripts/**/*.mjs"],
+      "rules": {
+        "rdl/feature-boundary": "error"
+      }
+    }
+  ],
   "env": {
     "builtin": true
   }
