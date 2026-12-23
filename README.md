@@ -68,7 +68,7 @@ Edits apply as a group to the original project. A stale candidate, a read-only c
 
 ## Limits
 
-The library does not execute Perl or evaluate constraints. It reports gaps for unsupported constructs such as indexed array overrides and runtime-dependent references. Use named arguments for instance parameters. Structured edits require reliable physical source ranges. Resource limits bound expansion, syntax depth, expression work, and elaboration.
+The library does not execute Perl or evaluate constraints. It reports gaps for unsupported constructs such as indexed array overrides and runtime-dependent references. Use named arguments for instance parameters. Structured edits require reliable physical source ranges. Resource limits bound expansion, syntax depth, expression work, and elaboration. The instance limit also bounds the number of address overlap diagnostics. If more pairs overlap, the analysis reports a `resource.overlaps` gap.
 
 ## Development
 
@@ -80,7 +80,7 @@ bun run test:lint
 bun run test:node
 bunx playwright install chromium
 bun run test:browser
-bun scripts/benchmark.ts
+bun run bench --check
 ```
 
 For the optional compiler comparison, install `systemrdl-compiler==1.32.2` and run `bun run test:reference`. Set `RDL_REFERENCE_PYTHON` to select the interpreter. See [third-party notices](THIRD_PARTY_NOTICES.md).

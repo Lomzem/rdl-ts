@@ -8,14 +8,20 @@ import { evaluate, numberOf } from "./expressions.js";
 import { convert } from "./structs.js";
 import type { Draft, Scope } from "./types.js";
 
-export function defaults(kind: ComponentKind, name: string) {
-  const props = nullRecord<PropertyValue>();
-  for (const [key, rule] of Object.entries(builtinProperties)) {
-    if (!rule.components.includes(kind)) continue;
-    props[key] = rule.default
-      ? { state: "known", origin: "builtin", value: rule.default }
-      : { state: "unset" };
+const initialProperties = new Map<ComponentKind, Record<string, PropertyValue>>();
+for (const [key, rule] of Object.entries(builtinProperties)) {
+  const initial: PropertyValue = rule.default
+    ? { state: "known", origin: "builtin", value: rule.default }
+    : { state: "unset" };
+  for (const kind of rule.components) {
+    const group = initialProperties.get(kind) ?? nullRecord<PropertyValue>();
+    group[key] = initial;
+    initialProperties.set(kind, group);
   }
+}
+
+export function defaults(kind: ComponentKind, name: string) {
+  const props = Object.assign(nullRecord<PropertyValue>(), initialProperties.get(kind));
   props.name = { state: "known", origin: "builtin", value: { kind: "string", value: name } };
   return props;
 }

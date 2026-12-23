@@ -52,6 +52,7 @@ export class Session {
   private readonly units = new Map<string, ExpandedUnit>();
   private readonly order = new Map<string, number>();
   count = 0;
+  addressOverlaps = 0;
   constructor(
     readonly input: ElaborateInput,
     expanded: PreprocessResult,

@@ -135,7 +135,11 @@ export function elaborate(input: ElaborateInput): Analysis {
   if (!result.length) return deepFreeze({ status: "failed", diagnostics, gaps, topSelection });
   const complete = !gaps.length && !diagnostics.some((d) => d.severity === "error");
   const map = createMap({ complete, roots: result });
-  const report = { map, diagnostics, topSelection, references: [...run.references.values()] };
-  if (complete) return deepFreeze({ ...report, status: "valid" });
-  return deepFreeze({ ...report, status: "partial", gaps });
+  const metadata = deepFreeze({
+    diagnostics,
+    topSelection,
+    references: [...run.references.values()],
+  });
+  if (complete) return Object.freeze({ map, ...metadata, status: "valid" });
+  return Object.freeze({ map, ...metadata, status: "partial", gaps: deepFreeze(gaps) });
 }

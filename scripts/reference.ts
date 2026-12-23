@@ -17,20 +17,84 @@ function recordsFrom(text: string) {
     return record;
   });
 }
-const python = process.env.RDL_REFERENCE_PYTHON ?? "python3";
-for (const name of ["basic", "udp", "parameters", "arrays"]) {
-  const file = `tests/fixtures/${name}.rdl`;
-  const reference = spawnSync(python, ["scripts/reference.py", file], { encoding: "utf8" });
-  if (reference.error) throw new Error(`Reference compiler failed: ${reference.error.message}`);
-  if (reference.status !== 0) throw new Error(`Reference compiler failed: ${reference.stderr}`);
+function* designs() {
+  for (const name of ["basic", "udp", "parameters", "arrays"])
+    yield { name, text: readFileSync(`tests/fixtures/${name}.rdl`, "utf8") };
 
-  const report = compile(readFileSync(file, "utf8"), { top: "top" });
+  const word = "reg Word {field {sw=rw;hw=r;} data[31:0];};";
+  function design(name: string, body: string) {
+    return { name, text: `${word}\naddrmap top {\n${body}\n};` };
+  }
+  yield design(
+    "nested",
+    "regfile { regfile { Word ctrl @4; Word flags; } block @0x10; } bank @0x100;",
+  );
+  for (const mode of ["compact", "regalign", "fullalign"])
+    yield design(
+      mode,
+      `addressing=${mode}; Word prefix;
+      reg {regwidth=64; accesswidth=32;field {sw=rw;hw=r;} data[31:0];} wide;
+      Word channels[5];`,
+    );
+  for (const stride of [4, 16])
+    yield design(`matrix-${stride}`, `Word matrix[2][3] @0x20 += ${stride}; Word tail @0x100;`);
+  for (const width of [8, 16])
+    yield design(
+      `parameters-${width}`,
+      `
+      reg Param #(longint unsigned W=4, longint unsigned V=0) {
+        field {sw=rw;hw=r;} data[W-1:0]=V;
+      };
+      Param #(.W(${width}),.V(${2 ** width - 1})) ctrl;`,
+    );
+  yield design("nested-scope", `reg Param #(longint V=1) {field {reset=V;} data;}; Param ctrl;`);
+  yield design(
+    "enum",
+    `enum State {idle=0;active=3;};
+    reg {field {sw=rw;hw=r;encode=State;reset=3;} state[1:0];} status;`,
+  );
+  yield design(
+    "virtual",
+    `external mem {mementries=32;memwidth=32;sw=rw;Word entry[8];} ram @0x80;`,
+  );
+  yield design("alias", "Word primary;alias primary Word mirror @0x20;");
+  for (const order of ["msb0", "lsb0"])
+    yield design(
+      order,
+      `${order};
+      reg {regwidth=64;field {sw=rw;hw=r;} flag; field {sw=rw;hw=r;} payload[37];} packed;`,
+    );
+}
+const python = process.env.RDL_REFERENCE_PYTHON ?? "python3";
+for (const { name, text } of designs()) {
+  const reference = spawnSync(python, ["scripts/reference.py"], { encoding: "utf8", input: text });
+  if (reference.error) throw new Error(`Reference compiler failed: ${reference.error.message}`);
+  if (reference.status !== 0)
+    throw new Error(`Reference compiler failed for ${name}: ${reference.stderr}`);
+
+  const report = compile(text, { top: "top" });
+  const expected = recordsFrom(reference.stdout);
+  if (name === "nested-scope") {
+    assert.equal(expected.find((row) => row.path === "top.ctrl.data")?.reset, "1");
+    assert.equal(report.status, "partial");
+    assert.deepEqual(
+      report.diagnostics.map((d) => d.code),
+      ["expression.name"],
+    );
+    console.log(
+      "Confirmed difference: nested definitions cannot inherit parameters (SystemRDL 2.0 §5.1.1.2 d)",
+    );
+    continue;
+  }
   assert(report.status === "valid", JSON.stringify(report.diagnostics));
   const records: Record<string, string>[] = [];
   for (const node of report.map.walk()) {
     records.push(describe(node));
   }
-  const expected = recordsFrom(reference.stdout);
+  const byPath = (a: Record<string, string>, b: Record<string, string>) =>
+    (a.path ?? "").localeCompare(b.path ?? "");
+  records.sort(byPath);
+  expected.sort(byPath);
   if (name === "arrays") {
     const ours = records.find((record) => record.path === "top");
     const theirs = expected.find((record) => record.path === "top");
@@ -57,8 +121,19 @@ function describe(node: Instance) {
   if ("address" in node) {
     record.address = String(node.address);
     record.size = String(node.size);
+    if (node.dimensions.length) {
+      record.dimensions = node.dimensions.join(",");
+      record.stride = String(node.stride);
+    }
+  }
+  if (node.kind === "reg") {
+    record.virtual = String(node.virtual);
+    if (node.aliasTarget) record.aliasTarget = node.aliasTarget;
   }
   if (node.kind === "field") {
+    const encoding = node.properties.encode;
+    if (encoding?.state === "known" && encoding.value.kind === "enumType")
+      record.encode = encoding.value.members.map((m) => m.name + "=" + m.value).join(",");
     record.lsb = String(node.lsb);
     record.msb = String(node.msb);
   }

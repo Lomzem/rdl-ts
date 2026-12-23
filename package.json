@@ -16,6 +16,7 @@
   },
   "scripts": {
     "build": "tsc",
+    "bench": "bun scripts/benchmark.ts",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.tests.json",
     "test": "bun test",
     "lint": "bun scripts/check-suppressions.ts && oxlint --type-aware src tests scripts",

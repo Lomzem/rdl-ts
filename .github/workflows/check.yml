@@ -23,6 +23,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run check
       - run: bun run format
+      - run: bun run test:lint
       - run: bun run test:node
       - run: bunx playwright install --with-deps chromium
       - run: bun run test:browser

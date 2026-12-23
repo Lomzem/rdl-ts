@@ -1,3 +1,4 @@
+import { DEFAULT_LIMITS } from "../source/index.js";
 import { member, type Session } from "./session.js";
 import type { Draft } from "./types.js";
 interface Interval {
@@ -8,13 +9,12 @@ interface Interval {
 function compare(a: Interval, b: Interval) {
   return Number(a.start - b.start);
 }
-function report(run: Session, code: string, current: Interval, other?: Interval) {
-  if (other && other.end > current.start)
-    run.report(
-      code,
-      "'" + current.item.name + "' overlaps '" + other.item.name + "'.",
-      current.item.syntax.range,
-    );
+function report(run: Session, code: string, current: Interval, other: Interval) {
+  run.report(
+    code,
+    "'" + current.item.name + "' overlaps '" + other.item.name + "'.",
+    current.item.syntax.range,
+  );
 }
 export function checkFields(run: Session, fields: Draft[]) {
   const intervals = fields.map((item) => ({
@@ -36,43 +36,40 @@ export function checkFields(run: Session, fields: Draft[]) {
     if ((longest.get(group)?.end ?? -1n) < current.end) longest.set(group, current);
   }
 }
-// A register can exempt one primary, or all aliases of itself. The two
-// farthest ends with distinct keys suffice to find a non-exempt witness.
-class Frontier {
-  private first?: Interval;
-  private second?: Interval;
-  constructor(private readonly key: (item: Draft) => Draft | undefined) {}
-  add(next: Interval) {
-    const key = this.key(next.item);
-    if (!this.first || next.end > this.first.end) {
-      if (this.first && this.key(this.first.item) !== key) this.second = this.first;
-      this.first = next;
-    } else if (this.key(this.first.item) !== key && (!this.second || next.end > this.second.end))
-      this.second = next;
-  }
-  except(ignore?: Draft) {
-    if (ignore && this.first && this.key(this.first.item) === ignore) return this.second;
-    return this.first;
-  }
+function primary(item: Draft) {
+  const target = item.primary;
+  if (item.kind === "reg" && target?.kind === "reg" && !target.alias) return target;
 }
 export function checkAddresses(run: Session, parent: Draft, items: Draft[]) {
-  const ordinary = new Frontier((d) => d),
-    aliases = new Frontier((d) => d.primary);
+  const memory = parent.kind === "mem";
+  const limit = run.input.limits?.instances ?? DEFAULT_LIMITS.instances;
+  if (run.addressOverlaps > limit) return;
+  const active = new Set<Interval>();
   const intervals = items.map((item) => ({
     item,
     start: item.address,
     end: item.address + item.occupiedSize,
   }));
   for (const current of intervals.sort(compare)) {
-    const d = current.item;
     if (current.start >= current.end) continue;
-    const memory = parent.kind === "mem";
-    const isAlias = !memory && d.kind === "reg" && d.primary?.kind === "reg" && !d.primary.alias;
-    const a = ordinary.except(isAlias ? d.primary : undefined),
-      b = aliases.except(isAlias ? undefined : d);
-    const witness = a && a.end > current.start ? a : b;
-    report(run, memory ? "memory.overlap" : "address.overlap", current, witness);
-    if (isAlias) aliases.add(current);
-    else ordinary.add(current);
+    for (const prior of active) {
+      if (prior.end <= current.start) {
+        active.delete(prior);
+        continue;
+      }
+      if (!memory && (primary(current.item) === prior.item || primary(prior.item) === current.item))
+        continue;
+      if (++run.addressOverlaps > limit) {
+        run.report(
+          "resource.overlaps",
+          "Address overlap diagnostic limit exceeded.",
+          current.item.syntax.range,
+          true,
+        );
+        return;
+      }
+      report(run, memory ? "memory.overlap" : "address.overlap", current, prior);
+    }
+    active.add(current);
   }
 }
