@@ -100,6 +100,23 @@ for (const group of [
     if (rule) rules[name] = { ...rule, group };
   }
 export const builtinProperties: Readonly<Record<string, PropertyRule>> = deepFreeze(rules);
+const propertyTypes = new Set([
+  "number",
+  "bit",
+  "bit unsigned",
+  "longint",
+  "longint unsigned",
+  "string",
+  "boolean",
+  "ref",
+  "addrmap",
+  "regfile",
+  "reg",
+  "field",
+  "mem",
+]);
+/** Expects the element type of an array. */
+export const isBuiltinPropertyType = (type: string) => propertyTypes.has(type);
 export function isDynamicallyAssignable(
   name: string,
   kind: ComponentKind,

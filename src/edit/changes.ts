@@ -2,6 +2,7 @@ import { err, ok, type SourceRange, type Result, type Diagnostic } from "../sour
 import { hasNode, type SyntaxNode } from "../syntax/index.js";
 import type { Project, SourceDocument } from "../project/index.js";
 import type { Analysis } from "../map/index.js";
+import type { ExternalProperty } from "../elaborate/index.js";
 import type { TextEdit, EditError } from "./types.js";
 
 export type Outcome<T = void> = Result<T, EditError>;
@@ -34,6 +35,7 @@ export class Changes {
   readonly diagnostics: Diagnostic[] = [];
   readonly documents: Map<string, SourceDocument>;
   readonly updatedText = new Map<string, string>();
+  readonly declared: ExternalProperty[] = [];
   readonly configurations;
   constructor(
     readonly project: Project,
@@ -95,9 +97,10 @@ export class Changes {
         text = "";
       for (const e of local) {
         const prev = result.at(-1);
-        if (prev?.documentId === doc.id && prev.start === e.start && e.start === e.end) {
-          result[result.length - 1] = { ...prev, text: prev.text + e.text };
-        } else if (e.start < offset || (prev?.documentId === doc.id && prev.start === e.start)) {
+        const adjoins = prev?.documentId === doc.id && prev.start === e.start;
+        if (adjoins && prev.end === e.start) {
+          result[result.length - 1] = { ...e, text: prev.text + e.text };
+        } else if (e.start < offset || adjoins) {
           return failure("conflicting-edits", "Commands edit overlapping source ranges.");
         } else result.push(e);
         text += doc.text.slice(offset, e.start) + e.text;

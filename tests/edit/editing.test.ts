@@ -13,6 +13,7 @@ import {
   type SyntaxNode,
   type EditCommand,
   type ComponentSpec,
+  type ExternalProperty,
   type Instance,
 } from "../../src/index.js";
 function unwrap<T>(r: Result<T, unknown>) {
@@ -663,6 +664,87 @@ test("declaring a property preserves the existing file and emits a parsed declar
     components: ["reg", "field"],
   });
 });
+const group = (type: string, extra: Partial<ExternalProperty> = {}): ExternalProperty => ({
+  name: "group",
+  type,
+  components: ["reg"],
+  origin: "editor",
+  ...extra,
+});
+const use = (value: string) => `addrmap top { reg { group = ${value}; field {} f; } a; };\n`;
+test.each([
+  ["a comment", "// keep\r\n" + use('"x"'), "string", ""],
+  ["an include guard", "`ifndef G\n`define G\n" + use('"x"') + "`endif\n", "string", ""],
+  ["an inactive block", "`ifdef OFF\nreg R { field {} f; };\n`endif\n" + use('"x"'), "string", ""],
+  [
+    "a conditional type",
+    "`ifndef OFF\nenum E { x=0; };\n`else\nenum E { x=1; };\n`endif\n" + use("E::x"),
+    "E",
+    "",
+  ],
+  ["a generated type", "`define MAKE(n) enum n { x=0; }\n`MAKE(E);\n" + use("E::x"), "E", ""],
+  [
+    "an include that uses it",
+    '`include "part"\naddrmap top { R a; };\n',
+    "string",
+    'reg R { group = "x"; field {} f; };\n',
+  ],
+  [
+    "an include that declares its type",
+    '`include "part"\n' + use("E::x"),
+    "E",
+    "enum E { x=0; };\n",
+  ],
+])("a declaration in a file with %s is valid at every use", (_, main, type, part) => {
+  const p = unwrap(
+    open({
+      files: [
+        { id: "outer", text: '`include "main"\n`include "main"\n' },
+        { id: "main", text: main },
+        { id: "part", text: part },
+      ],
+      configurations: [
+        {
+          id: "default",
+          roots: [main.startsWith("`ifndef G") ? "outer" : "main"],
+          includes: [
+            { from: "outer", request: "main", to: "main" },
+            { from: "main", request: "part", to: "part" },
+          ],
+        },
+      ],
+    }),
+  );
+  const command = { kind: "declareProperty", documentId: "main", property: group(type) } as const;
+  const next = unwrap(apply(p, unwrap(prepare(p, [command]))));
+  expect(instance(next, "top.a").properties.group).toMatchObject({ state: "known" });
+});
+test("one edit replaces a property and sets the new one on bodies and instances", () => {
+  const p = project(
+    "property old { type = string; component = reg; };\n" +
+      register +
+      'addrmap top {\n    reg { old = "x"; field {} f; } a;\n    Word b, c;\n};\n',
+  );
+  const top = target(p, "top");
+  assert(top.kind === "component" && top.body[0]);
+  const names = ["SDI", 'line\n  "two"'];
+  const next = save(p, [
+    { kind: "delete", target: target(p, "old", "property") },
+    { kind: "declareProperty", documentId: "main", property: group("string[]") },
+    { kind: "removeProperty", target: top.body[0], property: "old" },
+    { kind: "setProperty", target: top.body[0], property: "group", expression: literal(names) },
+    {
+      kind: "setInstanceProperty",
+      target: instance(p, "top.b"),
+      property: "group",
+      expression: literal(names),
+    },
+  ]);
+  const elements = names.map((value) => ({ kind: "string", value }));
+  for (const path of ["top.a", "top.b"])
+    expect(instance(next, path).properties.group).toMatchObject({ value: { elements } });
+  expect(instance(next, "top.c").properties.group).toBeUndefined();
+});
 test("an inserted component keeps line breaks inside its strings", () => {
   const p = project("addrmap top {\r\n    reg { field {} f; } a;\r\n};\r\n");
   const desc = "one\ntwo\r\n three";
@@ -680,6 +762,37 @@ test("an inserted component keeps line breaks inside its strings", () => {
     },
   ]);
   expect(instance(next, "top.b.f").properties.desc).toMatchObject({ value: { value: desc } });
+});
+test("one edit changes a property type and all of its values", () => {
+  const p = project(
+    'property group { type = string; component = reg; default = "none"; };\n' +
+      register +
+      'addrmap top { default group = "D"; reg { group = "X"; field {} f; } a; Word b, c; b->group = "Y"; };',
+  );
+  const top = target(p, "top");
+  assert(top.kind === "component" && top.body[0] && top.body[1]);
+  const next = save(p, [
+    {
+      kind: "editPropertyDeclaration",
+      target: target(p, "group", "property"),
+      property: group("string[]", { default: literal(["none"]) }),
+    },
+    { kind: "replaceExpression", target: top.body[0], expression: literal(["D"]) },
+    { kind: "setProperty", target: top.body[1], property: "group", expression: literal(["X"]) },
+    {
+      kind: "setInstanceProperty",
+      target: instance(p, "top.b"),
+      property: "group",
+      expression: literal(["Y"]),
+    },
+  ]);
+  for (const [path, value] of [
+    ["top.a", "X"],
+    ["top.b", "Y"],
+  ] as const)
+    expect(instance(next, path).properties.group).toMatchObject({
+      value: { kind: "array", elements: [{ value }] },
+    });
 });
 test("a nested instance with the selected top name can be renamed independently", () => {
   const original = "addrmap top { reg { field {} top; } rr; };";

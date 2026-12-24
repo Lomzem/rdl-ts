@@ -4,7 +4,8 @@ import type { SourceDocument } from "../project/index.js";
 import { failure, sameRange, type Changes, type Outcome } from "./changes.js";
 import { assign, override, editDeclaration } from "./properties.js";
 import { rename } from "./rename.js";
-import { render, declaration } from "./render.js";
+import { render } from "./render.js";
+import { declare } from "./declare.js";
 import type { EditCommand } from "./types.js";
 type Command<K extends EditCommand["kind"]> = Extract<EditCommand, { kind: K }>;
 
@@ -26,7 +27,7 @@ function insert(
 ): Outcome {
   const doc = changes.documents.get(c.documentId);
   if (!doc) return failure("missing-document", "Select an existing document.");
-  if (c.kind === "declareProperty") return changes.insert(doc, [declaration(c.property)]);
+  if (c.kind === "declareProperty") return declare(changes, doc, c.property);
   const { parent, before } = c;
   for (const node of [parent, before]) {
     if (node === undefined) continue;

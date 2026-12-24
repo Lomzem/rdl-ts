@@ -37,6 +37,7 @@ export function editDeclaration(
       "invalid-target",
       "Select the property declaration. Use rename to change its name.",
     );
+  changes.declared.push(p);
   for (const [name, value] of Object.entries(attributes(p))) {
     const matches = node.attributes.filter((a) => a.property === name);
     const attr = matches[0];
@@ -88,14 +89,8 @@ export function assign(
   return changes.add({ ...a.expression.range, start: a.nameRange.end }, "", true);
 }
 function dynamic(changes: Changes, i: Instance, property: string) {
-  if (
-    isDynamicallyAssignable(
-      property,
-      i.kind,
-      readProjectState(changes.project)?.input.externalProperties,
-    )
-  )
-    return true;
+  const external = readProjectState(changes.project)?.input.externalProperties ?? [];
+  if (isDynamicallyAssignable(property, i.kind, [...external, ...changes.declared])) return true;
   if (builtinProperties[property]) return false;
   for (const doc of changes.documents.values())
     for (const n of walkSyntax(doc))
