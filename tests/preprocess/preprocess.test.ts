@@ -137,6 +137,30 @@ describe("captured source preprocessing", () => {
       }
     }
   });
+  test("limits what a small input can make it read, but not what nested macros and guards need", () => {
+    const levels = Array.from(
+      { length: 30 },
+      (_, i) => `\n\`define M${i + 1} \`D(\`M${i})\`D(\`M${i})`,
+    );
+    const double = (text: string) => "`define D(x)\n`define M0 " + text + levels.join("");
+    for (const text of ["", "<%%>".repeat(75)]) {
+      const result = run(double(text) + "\n`M30", { limits: { repeatedCharacters: 100_000 } });
+      expect(result.gaps.at(-1)).toMatchObject({ code: "expansion-limit" });
+      expect(result.diagnostics.length).toBeLessThan(10_000);
+    }
+    const field = "field { sw = rw; hw = r; } f; ";
+    const call = `\`M3(${field.repeat(10)})\n`;
+    const nested =
+      "`define M0(x) x\n`define M1(x) `M0(x)\n`define M2(x) `M1(x)\n`define M3(x) `M2(x)\n";
+    expect(run(nested + call.repeat(5_000)).complete).toBe(true);
+    const guarded = "`ifndef H\n`define H\n" + `// ${field}\n`.repeat(600) + "`endif\n";
+    const files = [
+      { id: "guarded", text: guarded },
+      { id: "main", text: '`include "h"\n'.repeat(500) },
+    ];
+    const includes = [{ from: "main", request: "h", to: "guarded" }];
+    expect(preprocess({ files, includes, roots: ["main"] }).complete).toBe(true);
+  });
   test("caps include recursion and expanded output", () => {
     const configuration = { ...config, includes: [{ from: "main", request: "self", to: "main" }] };
     expect(

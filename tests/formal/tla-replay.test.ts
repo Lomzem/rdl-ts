@@ -90,7 +90,7 @@ test("Preprocess: nested branches, cyclic includes and bounded output", () => {
       assert(v.separators !== undefined);
       expect(expanded(result).text).toBe((v.rejected ? "" : "Q") + " ".repeat(v.separators));
     } else if (v.kind === "macro") {
-      assert(v.repeated !== undefined);
+      assert(v.repeated !== undefined && v.count !== undefined);
       const result = preprocess({
         roots,
         files: [{ id: "a", text: "a\x60M\x60M c" }],
@@ -107,6 +107,16 @@ test("Preprocess: nested branches, cyclic includes and bounded output", () => {
         roots,
         files: [{ id: "a", text: "a<%%>bc" }],
         limits: { expandedCharacters: v.limit },
+    } else if (v.kind === "read") {
+      assert(v.pad !== undefined && v.calls !== undefined);
+      const result = preprocess({
+        roots,
+        files: [{ id: "a", text: `\`M${v.calls}${" ".repeat(v.pad)}` }],
+        macros: { M0: "", M1: "`M0`M0", M2: "`M1`M1", M3: "`M2`M2" },
+        limits: { repeatedCharacters: v.repeated },
+      });
+      expect(result.gaps.map((d) => d.code)).toEqual(v.complete ? [] : ["expansion-limit"]);
+      expect(expanded(result).text).toBe(v.complete ? " ".repeat(v.pad) : "");
       });
       expect(result.complete).toBe(v.complete);
       expect(result.gaps.map((d) => d.code)).toEqual(

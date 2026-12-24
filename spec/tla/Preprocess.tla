@@ -56,6 +56,29 @@ Expand ==
     /\ s.phase = "start"
     /\ \E n \in 1..7, r \in 1..5:
         s' = Emit("macro", n, r, <<Supplied(1), Generated(2), Generated(2), Supplied(2)>>)
+\* Mk+1 expands to `Mk`Mk and M0 to nothing, so the text that is read doubles with each level but no
+\* text is written. The supplied text is one call and some spaces.
+Supply(pad) == 3+pad
+Reads == 8
+Text(n) == n+16
+Call ==
+    /\ s.phase = "start"
+    /\ \E n \in 0..3, r \in 16..18, pad \in 0..1:
+        LET repeated == IF Mutant = "ScaledWork" THEN 18 ELSE r
+        IN s' = [phase |-> "read", n |-> n, r |-> r, pad |-> pad, calls |-> <<n>>,
+                 unread |-> Reads*(Supply(pad)+repeated) - Text(Supply(pad))]
+\* A call reads the macro body, then the text it produces.
+Cost(k) == IF k = 0 THEN Text(0) ELSE 6 + Text(6)
+ReadCall ==
+    /\ s.phase = "read" /\ s.calls # <<>>
+    /\ s.unread >= 0 \/ Mutant = "BoundedWork"
+    /\ LET k == Head(s.calls)
+       IN s' = [s EXCEPT !.unread = @ - Cost(k),
+                        !.calls = (IF k = 0 THEN <<>> ELSE <<k-1,k-1>>) \o Tail(@)]
+ReadEnd ==
+    /\ s.phase = "read" /\ (s.calls = <<>> \/ s.unread < 0)
+    /\ s' = Result([kind |-> "read", calls |-> s.n, repeated |-> s.r, pad |-> s.pad,
+                    complete |-> s.unread >= 0])
 Piece == s.pieces[Len(s.segments)+1]
 Width == Piece.width
 Fits ==
@@ -78,7 +101,7 @@ Finish ==
               count |-> Len(s.segments)])
 
 Done == Finished /\ UNCHANGED s
-Next == Include \/ Descend \/ Return \/ Ifdef \/ Elsif \/ Else \/ Endif \/ Close \/ Process \/ Expand \/ AppendChunk \/ Finish \/ Done
+Next == Include \/ Descend \/ Return \/ Ifdef \/ Elsif \/ Else \/ Endif \/ Close \/ Process \/ Expand \/ Call \/ ReadCall \/ ReadEnd \/ AppendChunk \/ Finish \/ Done
 
 DepthBound == s.phase = "include" => s.depth <= s.limit
 CycleRejected == Finished /\ s.vector.kind = "include" => s.vector.rejected = (s.vector.cycle \/ s.vector.limit = 0)
@@ -90,5 +113,11 @@ OrderedOrigins == s.phase = "emit" =>
     \A i \in DOMAIN s.segments:
         /\ s.segments[i].lo = (IF i = 1 THEN 0 ELSE s.segments[i-1].hi)
         /\ s.segments[i].hi > s.segments[i].lo
+BoundedWork == s.phase = "read" => s.unread >= -Cost(1)
+ScaledWork == Finished /\ s.vector.kind = "read" =>
+    LET total == CASE s.vector.calls = 0 -> 16 [] s.vector.calls = 1 -> 60
+                   [] s.vector.calls = 2 -> 148 [] OTHER -> 324
+        supplied == Supply(s.vector.pad)
+    IN s.vector.complete = (supplied + 16 + total <= Reads*(supplied + s.vector.repeated))
 PerlIncomplete == Finished /\ s.vector.kind = "perl" => ~s.vector.complete
 ====

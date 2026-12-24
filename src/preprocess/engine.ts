@@ -22,9 +22,15 @@ interface Budget {
   remaining: number;
   repeated: number;
   readonly files: Set<string>;
-  workRemaining: number;
+  /** Characters that can still be read, whether or not they reach the output. */
+  unread: number;
   exhausted: boolean;
 }
+/** Each level of nested macro calls and each repeated include reads the same text again. */
+const READS_PER_CHARACTER = 8;
+/** The time to start a text, such as an empty macro argument, or to report an error, in characters. */
+const TEXT_COST = 16,
+  ERROR_COST = 100;
 const special = /[`"\\/<]/g;
 interface Conditional {
   parent: boolean;
@@ -42,8 +48,9 @@ export function preprocess(input: PreprocessInput): PreprocessResult {
     input.limits?.repeatedCharacters ?? DEFAULT_LIMITS.repeatedCharacters,
     remaining,
   );
-  const workRemaining = Math.max(1, repeated) * 8 + (remaining - repeated);
-  const budget = { remaining, repeated, files: new Set<string>(), workRemaining, exhausted: false };
+  const supplied = input.files.reduce((total, file) => total + file.text.length, 0);
+  const unread = (supplied + repeated) * READS_PER_CHARACTER;
+  const budget = { remaining, repeated, files: new Set<string>(), unread, exhausted: false };
   const units: ExpandedUnit[] = [];
   for (const root of input.roots) {
     const run = new Expansion(input, files, diagnostics, budget);
@@ -84,6 +91,7 @@ class Expansion {
     range?: SourceRange,
     related?: readonly SourceRange[],
   ) => {
+    this.budget.unread -= ERROR_COST;
     this.diagnostics.push({
       code,
       message,
@@ -92,6 +100,16 @@ class Expansion {
       severity: "error",
       phase: code === "expansion-limit" || code === "include-depth" ? "resource" : "preprocess",
     });
+  };
+  /** Returns false if too much text was read before this text. */
+  read = (characters: number, range: SourceRange) => {
+    const { budget } = this;
+    if (budget.exhausted) return false;
+    budget.unread -= characters;
+    if (budget.unread >= 0) return true;
+    this.report("expansion-limit", "Preprocessor work limit exceeded.", range);
+    budget.exhausted = true;
+    return false;
   };
   append = (
     text: string,
@@ -182,6 +200,7 @@ class Frame {
   };
 
   process() {
+    if (!this.run.read(this.text.length + TEXT_COST, this.range(0, 0))) return;
     if (++this.run.callDepth > 128) {
       this.run.callDepth--;
       this.run.report(
@@ -195,11 +214,6 @@ class Frame {
     if (!this.generatedSource) this.enterFile();
     for (let i = 0; i < this.text.length && !this.run.budget.exhausted;) {
       const start = i;
-      if (--this.run.budget.workRemaining < 0) {
-        this.run.report("expansion-limit", "Preprocessor work limit exceeded.", this.range(i, i));
-        this.run.budget.exhausted = true;
-        break;
-      }
       if (this.text.startsWith("<%", i)) {
         const end = this.text.indexOf("%>", i + 2);
         i = end < 0 ? this.text.length : end + 2;
@@ -465,6 +479,7 @@ class Frame {
       if (!valid) return i;
     }
     const invocation = this.range(start, i);
+    if (!this.run.read(macro.body.length, invocation)) return i;
     const nextChain = [
       ...this.chain,
       invocation,
