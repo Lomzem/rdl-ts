@@ -180,26 +180,6 @@ function auditUninstantiated(
   const v = evaluate(run, s, ast, true, rule.type);
   if (v) convert(run, udp?.scope ?? s, rule.type, v, node.range, s);
 }
-const noNodes: ReadonlySet<SyntaxNode> = new Set();
-function repeatedAssignments(nodes: readonly SyntaxNode[]): ReadonlySet<SyntaxNode> {
-  let repeated: Set<SyntaxNode> | undefined;
-  const pairwise = nodes.length <= 16;
-  const seen = pairwise ? undefined : new Set<string>();
-  for (const node of nodes) {
-    if (node.kind !== "assignment" || node.default) continue;
-    const key = seen && (node.target ?? "") + "->" + node.property;
-    if (seen && key ? seen.has(key) : followsSame(nodes, node)) (repeated ??= new Set()).add(node);
-    if (key) seen?.add(key);
-  }
-  return repeated ?? noNodes;
-}
-function followsSame(nodes: readonly SyntaxNode[], node: AssignmentNode) {
-  for (const other of nodes) {
-    if (other === node) return false;
-    if (other.kind !== "assignment" || other.default || other.property !== node.property) continue;
-    if ((other.target ?? "") === (node.target ?? "")) return true;
-  }
-}
 export function audit(
   run: Session,
   s: Scope,
@@ -207,7 +187,7 @@ export function audit(
   unused?: ComponentNode,
 ) {
   let done: Set<StructNode> | undefined;
-  const repeated = repeatedAssignments(nodes);
+  const assigned = new Set<string>();
   for (const node of nodes) {
     if (node.kind === "component") checkParameters(run, s, node);
     if (node.kind === "struct") checkStruct(run, s, node, (done ??= new Set()));
@@ -225,12 +205,16 @@ export function audit(
       if (target) run.use(target.name, identifier(target), node.aliasRange);
     }
     if (node.kind !== "assignment") continue;
-    if (repeated.has(node))
-      run.report(
-        "property.duplicate",
-        "Duplicate assignment to '" + node.property + "'.",
-        node.range,
-      );
+    if (!node.default) {
+      const key = node.target ? node.target + "->" + node.property : node.property;
+      if (assigned.has(key))
+        run.report(
+          "property.duplicate",
+          "Duplicate assignment to '" + node.property + "'.",
+          node.range,
+        );
+      assigned.add(key);
+    }
     const builtin = builtinProperties[node.property],
       udp = run.udps.get(node.property);
     if (!builtin && !udp)
