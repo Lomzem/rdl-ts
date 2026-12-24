@@ -1,4 +1,4 @@
-import type { ComponentKind, SourceRange } from "../source/index.js";
+import { none, type ComponentKind, type SourceRange } from "../source/index.js";
 import type {
   ArgumentSyntax,
   AssignmentNode,
@@ -38,7 +38,6 @@ const OPEN = kindOf("{"),
   DEFAULT = kindOf("default"),
   UNSIGNED = kindOf("unsigned");
 
-const NONE: readonly never[] = Object.freeze([]);
 interface Naming {
   readonly componentKind?: ComponentKind;
   readonly storage?: Storage;
@@ -108,7 +107,7 @@ export class Reader extends ExpressionReader {
     return read && this.take(SEMI) && this.next === last + 1;
   }
   private addAll(into: SyntaxNode[], nodes?: readonly SyntaxNode[]): boolean {
-    for (const node of nodes ?? NONE) into.push(node);
+    for (const node of nodes ?? none) into.push(node);
     return nodes !== undefined;
   }
   private add(into: SyntaxNode[], node?: SyntaxNode): boolean {
@@ -116,7 +115,7 @@ export class Reader extends ExpressionReader {
     return node !== undefined;
   }
   private list<T>(items: T[]): readonly T[] {
-    return items.length ? this.finish(items) : NONE;
+    return items.length ? this.finish(items) : none;
   }
   private opaque(index: number): SyntaxNode {
     const range = this.span(index, index);
@@ -135,7 +134,7 @@ export class Reader extends ExpressionReader {
       nameRange,
       bodyRange,
       recovered: this.issues.any(range),
-      children: NONE,
+      children: none,
     };
   }
   private expression(): ExpressionSyntax | undefined {
@@ -156,7 +155,7 @@ export class Reader extends ExpressionReader {
   }
   private component(first: number, componentKind: ComponentKind, before?: Storage) {
     const named = this.kind() === Kind.Identifier ? this.next++ : undefined;
-    const parameters = this.kind() === HASH ? this.parameters() : NONE;
+    const parameters = this.kind() === HASH ? this.parameters() : none;
     const open = this.next;
     if (!parameters || !this.take(OPEN)) return;
     const body = this.items(CLOSE);
@@ -166,7 +165,7 @@ export class Reader extends ExpressionReader {
     if (after) this.next++;
     const storage = before ?? after;
     const instances =
-      this.kind() === SEMI ? NONE : this.instances({ componentKind, storage, type: named });
+      this.kind() === SEMI ? none : this.instances({ componentKind, storage, type: named });
     if (!instances || (named === undefined && !instances.length) || !this.take(SEMI)) return;
     const { starts, ends } = this.tokens;
     const range = this.span(first, this.next - 1);
@@ -244,7 +243,7 @@ export class Reader extends ExpressionReader {
     return this.addAll(into, this.instances({ storage, alias, type }, range));
   }
   private instances(naming: Naming, enclosing?: SourceRange): readonly InstanceNode[] | undefined {
-    const args = this.kind() === HASH ? this.arguments() : NONE;
+    const args = this.kind() === HASH ? this.arguments() : none;
     if (!args) return;
     const first = this.instance(naming, args, enclosing);
     if (!first) return;
@@ -289,7 +288,7 @@ export class Reader extends ExpressionReader {
       nameRange: this.span(first, first),
       bodyRange: undefined,
       recovered: this.issues.any(range),
-      children: NONE,
+      children: none,
       kind: "instance",
       name: unescape(this.tokens.image(first)),
       componentKind,
@@ -297,7 +296,7 @@ export class Reader extends ExpressionReader {
       typeRange: type === undefined ? undefined : this.span(type, type),
       arguments: args,
       storage,
-      dimensions: dimensions ? this.list(dimensions) : NONE,
+      dimensions: dimensions ? this.list(dimensions) : none,
       bitRange,
       bitWidth:
         componentKind === "field" || componentKind === "signal" ? dimensions?.[0] : undefined,
@@ -330,7 +329,7 @@ export class Reader extends ExpressionReader {
       nameRange: left?.nameRange ?? this.span(property, property),
       bodyRange: undefined,
       recovered: this.issues.any(range),
-      children: NONE,
+      children: none,
       kind: "assignment",
       dynamic: left !== undefined,
       default: isDefault,

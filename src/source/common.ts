@@ -39,6 +39,7 @@ export const DEFAULT_LIMITS: Limits = Object.freeze({
   expressionWork: 8_000_000,
   bitWidth: 1_000_000,
 });
+export const none: readonly never[] = Object.freeze([]);
 export function nullRecord<V>(): Record<string, V> {
   const empty: (prototype: null) => Record<string, V> = Object.create;
   return empty(null);

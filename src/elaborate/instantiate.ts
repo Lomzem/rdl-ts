@@ -1,4 +1,4 @@
-import { DEFAULT_LIMITS } from "../source/index.js";
+import { DEFAULT_LIMITS, none } from "../source/index.js";
 import type { ComponentNode, InstanceNode, SyntaxNode, ExpressionSyntax } from "../syntax/index.js";
 import { smallDecimal, type RdlValue } from "../values/index.js";
 import { lookup, typeName, type Session } from "./session.js";
@@ -9,7 +9,6 @@ import { convert } from "./structs.js";
 import type { Draft } from "./types.js";
 import { Scope } from "./scope.js";
 
-const none: readonly never[] = Object.freeze([]);
 function containsReference(v: RdlValue): boolean {
   if (v.kind === "array") return v.elements.some(containsReference);
   if (v.kind === "struct") return Object.values(v.fields).some(containsReference);

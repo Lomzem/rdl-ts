@@ -2,6 +2,7 @@ import { builtinProperties } from "./properties.js";
 import { flag, int, member, value, writable, type Session } from "./session.js";
 import { checkReference } from "./references.js";
 import type { Draft } from "./types.js";
+import { none } from "../source/index.js";
 import { bitLength, type RdlValue } from "../values/index.js";
 function enabled(v?: RdlValue) {
   return v !== undefined && (v.kind !== "boolean" || v.value);
@@ -49,7 +50,6 @@ function touches(d: Draft, names: ReadonlySet<string>) {
   for (const name of d.assigned) if (names.has(name)) return true;
   return false;
 }
-const none: readonly never[] = Object.freeze([]);
 const masks = new Set(["donttest", "dontcompare"]);
 function properties(run: Session, d: Draft) {
   if (touches(d, masks)) exclusions(run, d);

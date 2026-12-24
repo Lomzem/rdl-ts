@@ -1,5 +1,4 @@
-import type { Diagnostic, SourceRange } from "../source/index.js";
-const NONE: readonly Diagnostic[] = Object.freeze([]);
+import { none, type Diagnostic, type SourceRange } from "../source/index.js";
 export class Issues {
   private readonly sorted: Diagnostic[];
   constructor(diagnostics: readonly Diagnostic[]) {
@@ -16,7 +15,7 @@ export class Issues {
     return low;
   }
   within(range: SourceRange): readonly Diagnostic[] {
-    if (!this.sorted.length) return NONE;
+    if (!this.sorted.length) return none;
     const result: Diagnostic[] = [];
     for (let i = this.first(range); i < this.sorted.length; i++) {
       const d = this.sorted[i];

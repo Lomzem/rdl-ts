@@ -1,4 +1,10 @@
-import { deepFreeze, freezeNew, type ComponentKind, type SourceRange } from "../source/index.js";
+import {
+  deepFreeze,
+  freezeNew,
+  none,
+  type ComponentKind,
+  type SourceRange,
+} from "../source/index.js";
 import type { PropertyOrigin, PropertyValue, RdlValue } from "../map/index.js";
 import type { AssignmentNode, ExpressionNode, ExpressionSyntax } from "../syntax/index.js";
 import { integerValue, reservedEnumValue, smallDecimal } from "../values/index.js";
@@ -199,7 +205,6 @@ export function setWidth(run: Session, d: Draft, width: bigint) {
     provenance: d.source,
   });
 }
-const none: readonly never[] = Object.freeze([]);
 /** Applies the outermost defaults first. */
 function inheritDefaults(run: Session, d: Draft, s?: Scope) {
   if (!s) return;
@@ -207,10 +212,7 @@ function inheritDefaults(run: Session, d: Draft, s?: Scope) {
   if (s.defaults.size)
     for (const entry of s.defaults.values()) assign(run, d, entry.scope, entry.node, "default");
 }
-/**
- * Does the part of `bind` that needs no other instance. A later pass over all instances would load
- * their syntax into the processor cache a second time, which is the largest cost in a big map.
- */
+/** Does the part of `bind` that needs no other instance. */
 export function bindConstants(run: Session, d: Draft) {
   for (let s = d.scope.parent; s; s = s.parent) if (s.defaults.size) return;
   const { body } = d.declaration;

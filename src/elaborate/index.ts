@@ -1,4 +1,4 @@
-import { deepFreeze, freezeNew, nullRecord, type Diagnostic } from "../source/index.js";
+import { deepFreeze, freezeNew, none, nullRecord, type Diagnostic } from "../source/index.js";
 import { preprocess, type ExpandedUnit } from "../preprocess/index.js";
 import { readSyntax, type SyntaxNode } from "../syntax/index.js";
 import { adoptMap, type Analysis, type Instance } from "../map/index.js";
@@ -26,7 +26,6 @@ function enums(run: Session, d: Draft) {
     all.set(encode.name, { name: encode.name, members: encode.members });
   return record(all);
 }
-const none: readonly never[] = Object.freeze([]);
 function output(run: Session, d: Draft, base = 0n): Instance {
   const address = base + d.address;
   const present: Instance[] = [];
