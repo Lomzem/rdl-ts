@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spyOn } from "bun:test";
-import { open } from "../src/index.js";
+import { compile, open } from "../src/index.js";
 import * as preprocessing from "../src/preprocess/index.js";
 import * as syntax from "../src/syntax/index.js";
 import * as elaboration from "../src/elaborate/index.js";
@@ -19,11 +19,11 @@ function timed<Args extends unknown[], Result>(phase: Phase, fn: (...args: Args)
 const preprocess = preprocessing.preprocess;
 const parseDocument = syntax.parseDocument;
 const elaborate = elaboration.elaborate;
-const createMap = mapping.createMap;
+const adoptMap = mapping.adoptMap;
 const probes = [
   spyOn(preprocessing, "preprocess").mockImplementation(timed("preprocess", preprocess)),
   spyOn(syntax, "parseDocument").mockImplementation(timed("parse", parseDocument)),
-  spyOn(mapping, "createMap").mockImplementation(timed("map", createMap)),
+  spyOn(mapping, "adoptMap").mockImplementation(timed("map", adoptMap)),
   spyOn(elaboration, "elaborate").mockImplementation(timed("elaborate", elaborate)),
 ];
 function sample(text: string, count: number) {
@@ -72,10 +72,38 @@ function benchmark(count: number) {
   }
   return median;
 }
+/** Every register has its own type, and the default limits must allow the largest count. */
+function distinct(count: number, repeats: number) {
+  const fields = Array.from(
+    { length: 8 },
+    (_, i) => `field { sw=rw; hw=r; reset=${i}; } f${i}[${i * 4 + 3}:${i * 4}];`,
+  ).join(" ");
+  const registers = Array.from({ length: count }, (_, i) => `reg { ${fields} } r${i};`);
+  const text = `addrmap top {\n${registers.join("\n")}\n};\n`;
+  const times = Array.from({ length: repeats }, () => {
+    const start = performance.now();
+    const result = compile(text);
+    const time = performance.now() - start;
+    assert(result.status === "valid", JSON.stringify(result.diagnostics));
+    assert.equal([...result.map.registers()].length, count);
+    return time;
+  }).sort((a, b) => a - b);
+  const median = times[Math.floor(repeats / 2)] ?? NaN;
+  console.log(`${count} distinct registers, compile median ${median.toFixed(2)} ms`);
+  return median;
+}
 console.log("3 warmups, 7 fresh projects per size. Phase times are exclusive medians.");
 benchmark(20);
 const small = benchmark(250);
 const large = benchmark(1000);
 const ratio = large / small;
 console.log("time(1000)/time(250) = " + ratio.toFixed(2));
-if (process.argv.includes("--check")) assert(ratio <= 6, "Median scaling ratio exceeds 6");
+const thousand = distinct(1000, 9);
+const full = distinct(65_535, 1);
+const growth = full / thousand / 65.535;
+console.log("time per register(65535)/time per register(1000) = " + growth.toFixed(2));
+if (process.argv.includes("--check")) {
+  assert(ratio <= 6, "Median scaling ratio exceeds 6");
+  assert(growth <= 4, "Time per distinct register grows more than 4 times");
+  assert(full <= 30_000, "65535 distinct registers take more than 30 s");
+}
