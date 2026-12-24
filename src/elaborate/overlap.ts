@@ -1,6 +1,6 @@
-import { DEFAULT_LIMITS } from "../source/index.js";
 import { flag, member, type Session } from "./session.js";
 import type { Draft } from "./types.js";
+const MAX_ADDRESS_OVERLAPS = 10_000;
 interface Interval {
   start: bigint;
   end: bigint;
@@ -67,8 +67,7 @@ function registerAccess(item: Draft) {
 }
 export function checkAddresses(run: Session, parent: Draft, items: Draft[]) {
   const memory = parent.kind === "mem";
-  const limit = run.input.limits?.instances ?? DEFAULT_LIMITS.instances;
-  if (run.addressOverlaps > limit) return;
+  if (run.addressOverlaps > MAX_ADDRESS_OVERLAPS) return;
   if (ascending(items, false)) return;
   const intervals = items.map((item) => ({
     item,
@@ -87,7 +86,7 @@ export function checkAddresses(run: Session, parent: Draft, items: Draft[]) {
       if (!memory && (primary(current.item) === prior.item || primary(prior.item) === current.item))
         continue;
       if (current.access && prior.access && current.access !== prior.access) continue;
-      if (++run.addressOverlaps > limit) {
+      if (++run.addressOverlaps > MAX_ADDRESS_OVERLAPS) {
         run.report(
           "resource.overlaps",
           "Address overlap diagnostic limit exceeded.",
