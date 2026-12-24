@@ -63,7 +63,7 @@ export class Records {
     return span(node, this.documentId);
   }
   private tokenRange(t?: IToken) {
-    if (t && !t.isInsertedInRecovery && Number.isFinite(t.startOffset))
+    if (t && !t.isInsertedInRecovery)
       return { documentId: this.documentId, start: t.startOffset, end: endOf(t) };
   }
   private raw(node?: CstNode) {

@@ -1,4 +1,4 @@
-import type { IToken } from "chevrotain";
+import { EOF, type IToken } from "chevrotain";
 import {
   DEFAULT_LIMITS,
   deepFreeze,
@@ -11,7 +11,7 @@ import {
 } from "../source/index.js";
 import type { SyntaxNode, ParsedDocument } from "./types.js";
 import { ExpressionBuilder, type ExpressionNode } from "./expr-ast.js";
-import { endOf } from "./cst.js";
+import { endOf, placeEmptyNodes } from "./cst.js";
 import { Records } from "./records.js";
 import { grammar } from "./grammar.js";
 import { vocabulary } from "./tokens.js";
@@ -115,20 +115,21 @@ function recognize(text: string, documentId: string, limits: Partial<Limits>, ex
   const parser = grammar();
   parser.input = lexed.tokens;
   const cst = expression ? parser.expression() : parser.document();
-  for (const error of parser.errors) {
-    const start = Number.isFinite(error.token.startOffset) ? error.token.startOffset : text.length;
+  for (const { message, token } of parser.errors) {
+    const missing = token.tokenType === EOF;
     diagnostics.push({
       code: "syntax.parse",
       severity: "error",
       phase: "syntax",
-      message: error.message,
+      message,
       range: {
         documentId,
-        start,
-        end: Number.isFinite(error.token.endOffset) ? endOf(error.token) : start,
+        start: missing ? text.length : token.startOffset,
+        end: missing ? text.length : endOf(token),
       },
     });
   }
+  if (parser.errors.length) placeEmptyNodes(cst, lexed.tokens, text.length);
   return { cst, diagnostics, comments };
 }
 export function parseDocument(

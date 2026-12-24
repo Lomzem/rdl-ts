@@ -22,10 +22,38 @@ export function unescape(name: string): string {
 }
 
 export function span(cst: CstNode, documentId: string): SourceRange {
-  const start = cst.location?.startOffset ?? NaN,
-    end = cst.location?.endOffset ?? NaN;
-  if (!Number.isFinite(start) || !Number.isFinite(end)) return { documentId, start: 0, end: 0 };
-  return { documentId, start, end: end + 1 };
+  const { startOffset, endOffset = NaN } = cst.location ?? { startOffset: NaN };
+  return { documentId, start: startOffset, end: endOffset + 1 };
+}
+/**
+ * The parser gives a node that consumed no input an offset of -1. Moves each such node to the token
+ * that stopped it, or to the end of the text.
+ */
+export function placeEmptyNodes(root: CstNode, input: readonly IToken[], length: number) {
+  function visit(node: CstNode, from: number): number {
+    const { location } = node;
+    let reached = location && location.startOffset >= 0 ? location.startOffset : from;
+    for (const entry of Object.values(node.children).flat()) {
+      if ("children" in entry) reached = visit(entry, reached);
+      else if (!entry.isInsertedInRecovery) reached = endOf(entry);
+    }
+    if (!location || location.startOffset >= 0) return reached;
+    const position = input[firstFrom(input, reached)]?.startOffset ?? length;
+    location.startOffset = position;
+    location.endOffset = position - 1;
+    return reached;
+  }
+  visit(root, 0);
+}
+function firstFrom(input: readonly IToken[], offset: number) {
+  let low = 0,
+    high = input.length;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if ((input[mid]?.startOffset ?? Infinity) < offset) low = mid + 1;
+    else high = mid;
+  }
+  return low;
 }
 export function firstToken(cst?: CstNode): IToken | undefined {
   if (cst)
