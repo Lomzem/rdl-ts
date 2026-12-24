@@ -1,3 +1,4 @@
+import { freezeNew } from "./common.js";
 import { locateOffset, type LineIndex, type SourceRange } from "./text.js";
 export interface SourceProvenance {
   readonly range: SourceRange;
@@ -57,7 +58,14 @@ export function provenanceForRange(
   const atEnd = start === index.origins.at(-1)?.end;
   let i = atEnd ? index.origins.length - 1 : firstAfter(index, start);
   const first = index.origins[i];
-  if (!first || first.start > start) return { range: { documentId, start, end }, generated: false };
+  if (!first || first.start > start)
+    return freezeNew({ range: { documentId, start, end }, generated: false });
+  if (!first.generated && !first.chain && !first.logical && end <= first.end) {
+    const shift = first.source.start - first.start;
+    const source = { documentId: first.source.documentId, start: start + shift, end: end + shift };
+    const range = Object.freeze(source);
+    return Object.freeze({ range, generated: false, logical: undefined, chain: undefined });
+  }
   const chain = new Map<string, SourceRange>();
   let generated = first.generated,
     last = first;
@@ -90,10 +98,10 @@ export function provenanceForRange(
       (locateOffset(index.lines, first.start)?.line ?? 0);
     logical = { file: logical.file, line: logical.line + delta };
   }
-  return {
+  return freezeNew({
     range: physical,
     generated,
     logical,
     chain: chain.size ? [...chain.values()] : undefined,
-  };
+  });
 }

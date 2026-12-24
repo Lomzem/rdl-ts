@@ -18,6 +18,7 @@ import {
   directives,
   directiveText,
 } from "./scanner.js";
+const special = /[`"\\/<]/g;
 interface Conditional {
   parent: boolean;
   taken: boolean;
@@ -38,7 +39,8 @@ export function preprocess(input: PreprocessInput): PreprocessResult {
     if (source === undefined) run.report("missing-root", `Root document ${root} was not supplied.`);
     else new Frame(run, source, root, [], 0).process();
     const text = run.chunks.join("");
-    const provenance = createProvenanceIndex(run.origins, createLineIndex(text));
+    const lines = run.origins.some((o) => o.logical) ? createLineIndex(text) : undefined;
+    const provenance = createProvenanceIndex(run.origins, lines);
     if (provenance) units.push({ root, text, origins: provenance.origins, provenance });
     else run.report("invalid-origins", "Expansion origins overlap.");
   }
@@ -230,8 +232,8 @@ class Frame {
         continue;
       }
       if (this.text[i] !== "`") {
-        i++;
-        while (i < this.text.length && !'`"\\/<'.includes(this.text.charAt(i))) i++;
+        special.lastIndex = i + 1;
+        i = special.exec(this.text)?.index ?? this.text.length;
         this.emit(start, i);
         continue;
       }

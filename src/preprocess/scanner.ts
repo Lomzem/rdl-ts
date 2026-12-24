@@ -27,9 +27,10 @@ export const directives = new Set([
 ]);
 export const identifier = /^[a-zA-Z_][a-zA-Z_0-9$]*/;
 
+const newline = /[\r\n]/g;
 export function newlineAt(text: string, start: number): number {
-  for (let i = start; i < text.length; i++) if (text[i] === "\r" || text[i] === "\n") return i;
-  return -1;
+  newline.lastIndex = start;
+  return newline.exec(text)?.index ?? -1;
 }
 export function afterNewline(text: string, position: number): number {
   return position >= text.length
