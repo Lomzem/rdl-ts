@@ -19,6 +19,7 @@ const actions = {
   Endif: "close the inner block",
   Close: "close the outer block",
   Process: "scan text with embedded Perl",
+  Expand: "scan text with two macro calls",
   AppendChunk: "append a segment within budget",
   Finish: "return text and diagnostics",
   Done: "keep the result",
@@ -29,6 +30,7 @@ export function state({ s }) {
     if (v.kind === "include")
       return v.rejected ? "Include limit reached" : "Included text returned";
     if (v.kind === "branch") return v.output ? "One branch emitted" : "Outer branch inactive";
+    if (v.kind === "macro") return v.length === 7 ? "Macros expanded" : "Text limit reached";
     return "Embedded Perl reported";
   }
   return labels[s.phase];

@@ -20,6 +20,11 @@ export interface CoverageGap {
 export interface Limits {
   readonly includeDepth: number;
   readonly expandedCharacters: number;
+  /**
+   * The part of `expandedCharacters` that macros and files included more than once can use. A small
+   * input can multiply such text.
+   */
+  readonly repeatedCharacters: number;
   readonly instances: number;
   readonly syntaxDepth: number;
   readonly expressionWork: number;
@@ -28,6 +33,7 @@ export interface Limits {
 export const DEFAULT_LIMITS: Limits = Object.freeze({
   includeDepth: 64,
   expandedCharacters: 32_000_000,
+  repeatedCharacters: 2_000_000,
   instances: 600_000,
   syntaxDepth: 64,
   expressionWork: 8_000_000,

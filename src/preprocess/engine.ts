@@ -18,8 +18,6 @@ import {
   directives,
   directiveText,
 } from "./scanner.js";
-/** The default limit for text from macros and repeated files, which a small input can multiply. */
-const REPEATED_CHARACTERS = 2_000_000;
 interface Budget {
   remaining: number;
   repeated: number;
@@ -40,7 +38,10 @@ export function preprocess(input: PreprocessInput): PreprocessResult {
   const diagnostics: Diagnostic[] = [];
 
   const remaining = input.limits?.expandedCharacters ?? DEFAULT_LIMITS.expandedCharacters;
-  const repeated = input.limits?.expandedCharacters ?? REPEATED_CHARACTERS;
+  const repeated = Math.min(
+    input.limits?.repeatedCharacters ?? DEFAULT_LIMITS.repeatedCharacters,
+    remaining,
+  );
   const workRemaining = Math.max(1, repeated) * 8 + (remaining - repeated);
   const budget = { remaining, repeated, files: new Set<string>(), workRemaining, exhausted: false };
   const units: ExpandedUnit[] = [];

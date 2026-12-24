@@ -42,32 +42,50 @@ Close ==
     /\ s.phase = "pop"
     /\ s' = Result([kind |-> "branch", p |-> s.parent, a |-> s.a, b |-> s.b,
                     output |-> s.output])
+Supplied(n) == [width |-> n, generated |-> FALSE]
+Generated(n) == [width |-> n, generated |-> TRUE]
+Emit(kind, n, r, pieces) ==
+    [phase |-> "emit", kind |-> kind, limit |-> n, left |-> n, repeated |-> r, unused |-> r,
+     pieces |-> pieces, segments |-> <<>>, length |-> 0, perl |-> Mutant # "PerlIncomplete"]
 \* a<%%>bc emits a, one generated space, and bc.
 Process ==
     /\ s.phase = "start"
-    /\ \E n \in 1..5:
-        s' = [phase |-> "emit", limit |-> n, left |-> n, segments |-> <<>>,
-              length |-> 0, perl |-> Mutant # "PerlIncomplete"]
-Width == <<1,1,2>>[Len(s.segments)+1]
-Fits == Len(s.segments) < 3 /\ (Width <= s.left \/ Mutant = "Budget")
+    /\ \E n \in 1..5: s' = Emit("perl", n, n, <<Supplied(1), Generated(1), Supplied(2)>>)
+\* M expands to two characters, so a`M`M c emits a, two generated pairs, and " c".
+Expand ==
+    /\ s.phase = "start"
+    /\ \E n \in 1..7, r \in 1..5:
+        s' = Emit("macro", n, r, <<Supplied(1), Generated(2), Generated(2), Supplied(2)>>)
+Piece == s.pieces[Len(s.segments)+1]
+Width == Piece.width
+Fits ==
+    /\ Len(s.segments) < Len(s.pieces)
+    /\ Width <= s.left \/ Mutant = "Budget"
+    /\ ~Piece.generated \/ Width <= s.unused \/ Mutant = "Repeated"
 AppendChunk ==
     /\ s.phase = "emit" /\ Fits
     /\ LET start == IF Mutant = "OrderedOrigins" THEN 0 ELSE s.length
        IN s' = [s EXCEPT !.segments = Append(@, [lo |-> start, hi |-> s.length+Width]),
-                        !.left = @-Width, !.length = @+Width]
+                        !.left = @-Width, !.length = @+Width,
+                        !.unused = @ - IF Piece.generated THEN Width ELSE 0]
 Finish ==
     /\ s.phase = "emit" /\ ~Fits
-    /\ s' = Result([kind |-> "perl", limit |-> s.limit, length |-> s.length,
-                    count |-> Len(s.segments), complete |-> ~s.perl /\ Len(s.segments) = 3])
+    /\ s' = Result(
+        IF s.kind = "perl"
+        THEN [kind |-> "perl", limit |-> s.limit, length |-> s.length,
+              count |-> Len(s.segments), complete |-> ~s.perl /\ Len(s.segments) = 3]
+        ELSE [kind |-> "macro", limit |-> s.limit, repeated |-> s.repeated, length |-> s.length,
+              count |-> Len(s.segments)])
 
 Done == Finished /\ UNCHANGED s
-Next == Include \/ Descend \/ Return \/ Ifdef \/ Elsif \/ Else \/ Endif \/ Close \/ Process \/ AppendChunk \/ Finish \/ Done
+Next == Include \/ Descend \/ Return \/ Ifdef \/ Elsif \/ Else \/ Endif \/ Close \/ Process \/ Expand \/ AppendChunk \/ Finish \/ Done
 
 DepthBound == s.phase = "include" => s.depth <= s.limit
 CycleRejected == Finished /\ s.vector.kind = "include" => s.vector.rejected = (s.vector.cycle \/ s.vector.limit = 0)
 OneBranch == s.phase \in {"first","second","last"} => s.output \in {"","X","Y","Z"}
 ActiveParent == s.phase \in {"first","second","last"} => (s.output # "" => s.parent)
 Budget == s.phase = "emit" => s.left >= 0
+Repeated == s.phase = "emit" => s.unused >= 0
 OrderedOrigins == s.phase = "emit" =>
     \A i \in DOMAIN s.segments:
         /\ s.segments[i].lo = (IF i = 1 THEN 0 ELSE s.segments[i-1].hi)

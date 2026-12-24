@@ -89,6 +89,18 @@ test("Preprocess: nested branches, cyclic includes and bounded output", () => {
       expect(result.diagnostics.map((d) => d.code)).toEqual(v.rejected ? ["include-depth"] : []);
       assert(v.separators !== undefined);
       expect(expanded(result).text).toBe((v.rejected ? "" : "Q") + " ".repeat(v.separators));
+    } else if (v.kind === "macro") {
+      assert(v.repeated !== undefined);
+      const result = preprocess({
+        roots,
+        files: [{ id: "a", text: "a\x60M\x60M c" }],
+        macros: { M: "xx" },
+        limits: { expandedCharacters: v.limit, repeatedCharacters: v.repeated },
+      });
+      expect(result.gaps.map((d) => d.code)).toEqual(v.length === 7 ? [] : ["expansion-limit"]);
+      const unit = expanded(result);
+      expect(unit.text).toBe("axxxx c".slice(0, v.length));
+      expect(unit.origins.length).toBe(v.count);
     } else {
       assert(v.kind === "perl" && v.complete !== undefined && v.count !== undefined);
       const result = preprocess({
