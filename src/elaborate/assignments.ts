@@ -1,10 +1,4 @@
-import {
-  deepFreeze,
-  freezeNew,
-  nullRecord,
-  type ComponentKind,
-  type SourceRange,
-} from "../source/index.js";
+import { deepFreeze, freezeNew, type ComponentKind, type SourceRange } from "../source/index.js";
 import type { PropertyOrigin, PropertyValue, RdlValue } from "../map/index.js";
 import type { AssignmentNode, ExpressionNode, ExpressionSyntax } from "../syntax/index.js";
 import { integerValue, reservedEnumValue, smallDecimal } from "../values/index.js";
@@ -15,26 +9,34 @@ import { convert } from "./structs.js";
 import type { Draft } from "./types.js";
 import type { Scope } from "./scope.js";
 
-const initialProperties = new Map<ComponentKind, Record<string, PropertyValue>>();
+const initialEntries = new Map<ComponentKind, [string, PropertyValue][]>();
 for (const [key, rule] of Object.entries(builtinProperties)) {
   const initial: PropertyValue = rule.default
     ? { state: "known", origin: "builtin", value: rule.default }
     : { state: "unset" };
   for (const kind of rule.components) {
-    const group = initialProperties.get(kind) ?? nullRecord<PropertyValue>();
-    group[key] = initial;
-    initialProperties.set(kind, group);
+    const entries = initialEntries.get(kind) ?? [];
+    entries.push([key, deepFreeze(initial)]);
+    initialEntries.set(kind, entries);
   }
 }
-for (const group of initialProperties.values()) deepFreeze(group);
+/**
+ * V8 keeps an object from `fromEntries` or a spread in its fast layout. An object that starts without
+ * a prototype, or gets its properties one at a time, becomes a hash table. That makes each copy about
+ * four times slower and five times larger.
+ */
+const initialProperties = new Map(
+  [...initialEntries].map(([kind, entries]) => [kind, Object.freeze(Object.fromEntries(entries))]),
+);
 
 export function defaults(kind: ComponentKind, name: string) {
-  const props = Object.assign(nullRecord<PropertyValue>(), initialProperties.get(kind));
+  const props: Record<string, PropertyValue> = { ...initialProperties.get(kind) };
   props.name = Object.freeze({
     state: "known",
     origin: "builtin",
     value: Object.freeze({ kind: "string", value: name }),
   });
+  Object.setPrototypeOf(props, null);
   return props;
 }
 export function setProperty(d: Draft, name: string, value: PropertyValue) {
