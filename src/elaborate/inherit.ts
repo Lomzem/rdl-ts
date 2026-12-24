@@ -1,4 +1,5 @@
 import { builtin, flag, type Session } from "./session.js";
+import { derivedTrue, setProperty } from "./assignments.js";
 import type { Draft } from "./types.js";
 
 type Signals = Map<Draft | undefined, Draft>;
@@ -36,23 +37,19 @@ export function inherit(run: Session) {
   collect(run, "cpuif_reset");
   for (const d of run.paths.values()) {
     if (d.kind === "signal" && !flag(d, "async") && !flag(d, "sync"))
-      d.properties.sync = {
-        state: "known",
-        origin: "derived",
-        value: { kind: "boolean", value: true },
-      };
+      setProperty(d, "sync", derivedTrue);
     if (d.kind !== "field") continue;
     const memory = d.parent?.parent,
       sw = memory?.properties.sw;
     if (memory?.kind === "mem" && sw?.state === "known" && builtin(d, "sw"))
-      d.properties.sw = { ...sw, origin: "default" };
-    const reset = resetSignal(d, signals);
+      setProperty(d, "sw", { ...sw, origin: "default" });
+    const reset = signals.size ? resetSignal(d, signals) : undefined;
     if (reset && d.properties.resetsignal?.state === "unset")
-      d.properties.resetsignal = {
+      setProperty(d, "resetsignal", {
         state: "known",
         origin: "default",
         value: { kind: "reference", path: reset.path.split(".").map((name) => ({ name })) },
-      };
+      });
     if (flag(d, "intr")) {
       d.interruptType ??= "level";
       if (d.nonsticky && (flag(d, "sticky") || flag(d, "stickybit")))
@@ -62,11 +59,7 @@ export function inherit(run: Session) {
           d.syntax.range,
         );
       if (!d.nonsticky && !flag(d, "sticky") && builtin(d, "stickybit"))
-        d.properties.stickybit = {
-          state: "known",
-          origin: "derived",
-          value: { kind: "boolean", value: true },
-        };
+        setProperty(d, "stickybit", derivedTrue);
     } else if (d.interruptType || d.nonsticky)
       run.report("interrupt.modifier", "Interrupt modifiers require intr=true.", d.syntax.range);
   }

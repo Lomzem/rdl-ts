@@ -1,7 +1,6 @@
-import type { ComponentKind, Limits, SourceRange } from "../source/index.js";
+import type { ComponentKind, Limits, SourceProvenance, SourceRange } from "../source/index.js";
 import type { SourceFile, IncludeBinding } from "../preprocess/index.js";
 import type {
-  AssignmentNode,
   ComponentNode,
   EnumNode,
   StructNode,
@@ -9,7 +8,8 @@ import type {
   ExpressionNode,
   ParsedDocument,
 } from "../syntax/index.js";
-import type { RdlValue, PropertyValue, FieldInstance, EnumDefinition } from "../map/index.js";
+import type { PropertyValue, FieldInstance } from "../map/index.js";
+import type { Scope } from "./scope.js";
 export interface Configuration {
   readonly id: string;
   readonly roots: readonly string[];
@@ -48,16 +48,6 @@ export interface Binding {
   node: Declaration;
   scope: Scope;
 }
-export interface Scope {
-  parent?: Scope;
-  owner?: Draft;
-  types: Map<string, Binding>;
-  anonymous: Map<string, Binding>;
-  instances: Map<string, InstanceNode>;
-  parameters: Map<string, RdlValue>;
-  defaults: Map<string, { node: AssignmentNode; scope: Scope }>;
-  enums: Map<string, EnumDefinition>;
-}
 export interface Draft {
   path: string;
   name: string;
@@ -66,14 +56,24 @@ export interface Draft {
   syntax: InstanceNode | ComponentNode;
   parent?: Draft;
   scope: Scope;
-  children: Draft[];
+  children: readonly Draft[];
   properties: Record<string, PropertyValue>;
+  /** Names of the properties that no longer hold their builtin value. */
+  assigned: string[];
+  source: SourceProvenance;
+  definition: SourceProvenance;
+  typeName?: string;
+  /** How many leading body items need no more work to bind their properties. */
+  bound: number;
+  /** True if the component has nothing left to bind and no dynamic assignments. */
+  settled: boolean;
+  plainRange?: { readonly left: bigint; readonly right: bigint };
   external: boolean;
   alias?: string;
   primary?: Draft;
   interruptType?: FieldInstance["interruptType"];
   nonsticky?: boolean;
-  dimensions: bigint[];
+  dimensions: readonly bigint[];
   address: bigint;
   size: bigint;
   occupiedSize: bigint;

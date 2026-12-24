@@ -1,8 +1,8 @@
 import { builtinProperties } from "./properties.js";
-import { flag, int, member, value, type Session } from "./session.js";
+import { flag, int, member, value, writable, type Session } from "./session.js";
 import { checkReference } from "./references.js";
 import type { Draft } from "./types.js";
-import type { RdlValue } from "../values/index.js";
+import { bitLength, type RdlValue } from "../values/index.js";
 function enabled(v?: RdlValue) {
   return v !== undefined && (v.kind !== "boolean" || v.value);
 }
@@ -25,25 +25,50 @@ function exclusions(run: Session, d: Draft) {
   );
 }
 function exceeds(n: bigint, width: bigint) {
-  return n !== 0n && BigInt(n.toString(2).length) > width;
+  // A number never has more digits than its own value.
+  if (n <= width) return false;
+  if (width > 4096n) return n !== 0n && BigInt(bitLength(n)) > width;
+  return BigInt.asUintN(Number(width), n) !== n;
 }
+const order = new Map(Object.keys(builtinProperties).map((name, i) => [name, i]));
+const rank = (name: string) => order.get(name) ?? order.size;
+const byOrder = (a: string, b: string) => rank(a) - rank(b);
+/** Builtin values pass every check, so only assigned properties need one. */
+function assignedInOrder(run: Session, d: Draft) {
+  let checked: string[] | undefined;
+  for (const name of d.assigned) {
+    const p = d.properties[name];
+    if (p?.state !== "known") continue;
+    const plain = p.value.kind === "integer" || p.value.kind === "enum";
+    if (!plain || name === "reset" || builtinProperties[name]?.group || run.udps.has(name))
+      (checked ??= []).push(name);
+  }
+  return checked && checked.length > 1 ? checked.sort(byOrder) : checked;
+}
+function touches(d: Draft, names: ReadonlySet<string>) {
+  for (const name of d.assigned) if (names.has(name)) return true;
+  return false;
+}
+const none: readonly never[] = Object.freeze([]);
+const masks = new Set(["donttest", "dontcompare"]);
 function properties(run: Session, d: Draft) {
-  exclusions(run, d);
-  const groups = new Set<string>();
-  for (const [name, p] of Object.entries(d.properties)) {
-    if (p.state !== "known") continue;
+  if (touches(d, masks)) exclusions(run, d);
+  let groups: Set<string> | undefined;
+  for (const name of assignedInOrder(run, d) ?? none) {
+    const p = d.properties[name];
+    if (p?.state !== "known") continue;
     const rule = builtinProperties[name],
       udp = run.udps.get(name),
       v = p.value,
       group = rule?.group;
     if (group && group !== "donttest dontcompare" && p.origin !== "builtin" && enabled(v)) {
-      if (groups.has(group))
+      if (groups?.has(group))
         run.report(
           "property.exclusive",
           "Mutually exclusive properties " + group + ".",
           d.declaration.range,
         );
-      groups.add(group);
+      (groups ??= new Set()).add(group);
     }
     if (udp?.constraint === "componentwidth" && v.kind === "integer") {
       const width = int(d, d.kind + "width");
@@ -59,49 +84,47 @@ function properties(run: Session, d: Draft) {
     checkReference(run, d, name, v, udp?.type ?? rule?.type ?? "ref");
   }
 }
+const readable = new Set(["r", "rw", "wr", "rw1"]);
+const sideEffects = new Set("rclr rset onread woclr woset onwrite".split(" "));
+const counterLimits = new Set(
+  "incrvalue decrvalue incrsaturate decrsaturate saturate incrthreshold decrthreshold threshold".split(
+    " ",
+  ),
+);
+const counterWidths = new Set(["incrwidth", "decrwidth"]);
+const hasWideMember = (v: RdlValue, width: bigint) =>
+  v.kind === "enumType" && v.members.some((m) => exceeds(m.value, width));
+const writeEnables = ["intr", "counter", "sticky", "stickybit", "we", "wel"];
+const drivesWrites = (d: Draft) => writeEnables.some((name) => enabled(value(d, name)));
 function field(run: Session, d: Draft) {
   const sw = member(d, "sw"),
     hw = member(d, "hw"),
     width = int(d, "fieldwidth"),
     range = d.syntax.range;
-  const writable = ["w", "rw", "wr", "w1", "rw1"].includes(sw);
-  if (
-    (flag(d, "rclr") || flag(d, "rset") || value(d, "onread")) &&
-    !["r", "rw", "wr", "rw1"].includes(sw)
-  )
+  const canWrite = writable.has(sw);
+  const effects = touches(d, sideEffects);
+  if (effects && (flag(d, "rclr") || flag(d, "rset") || value(d, "onread")) && !readable.has(sw))
     run.report("field.read-access", "Read side effects require software read access.", range);
-  if ((flag(d, "woclr") || flag(d, "woset") || value(d, "onwrite")) && !writable)
+  if (effects && (flag(d, "woclr") || flag(d, "woset") || value(d, "onwrite")) && !canWrite)
     run.report("field.write-access", "Write side effects require software write access.", range);
-  if (["w1", "rw1"].includes(hw))
+  if (hw === "w1" || hw === "rw1")
     run.report("field.hw-access", "Hardware cannot use write-once access.", range);
-  for (const name of [
-    "incrvalue",
-    "decrvalue",
-    "incrsaturate",
-    "decrsaturate",
-    "saturate",
-    "incrthreshold",
-    "decrthreshold",
-    "threshold",
-  ]) {
-    if (exceeds(int(d, name), width))
-      run.report("counter.width", name + " exceeds field width.", range);
-  }
-  for (const name of ["incrwidth", "decrwidth"]) {
-    const n = int(d, name);
-    if (!n || n > width)
-      run.report("counter.width", name + " must be within the field width.", range);
-  }
+  if (touches(d, counterLimits))
+    for (const name of counterLimits)
+      if (exceeds(int(d, name), width))
+        run.report("counter.width", name + " exceeds field width.", range);
+  if (width < 1n || touches(d, counterWidths))
+    for (const name of counterWidths) {
+      const n = int(d, name);
+      if (!n || n > width)
+        run.report("counter.width", name + " must be within the field width.", range);
+    }
   const encode = value(d, "encode");
-  if (encode?.kind === "enumType" && encode.members.some((m) => exceeds(m.value, width)))
+  if (encode && hasWideMember(encode, width))
     run.report("enum.width", "Encoded values exceed field width.", range);
   if (flag(d, "singlepulse") && (width !== 1n || int(d, "reset", -1n) !== 0n))
     run.report("field.singlepulse", "singlepulse requires a one-bit field with reset zero.", range);
-  if (
-    hw === "w" &&
-    writable &&
-    !["intr", "counter", "sticky", "stickybit", "we", "wel"].some((k) => enabled(value(d, k)))
-  )
+  if (hw === "w" && canWrite && !drivesWrites(d))
     run.report("field.access", "Hardware writes require a write enable.", range);
 }
 const differences = new Set("desc name onread onwrite rclr rset sw woclr woset".split(" "));
@@ -149,7 +172,7 @@ function alias(run: Session, d: Draft) {
 function bridges(run: Session) {
   const shared = new Map<Draft["declaration"], Set<Draft>>();
   for (const d of run.paths.values()) {
-    if (flag(d, "bridge")) {
+    if (d.kind === "addrmap" && flag(d, "bridge")) {
       const views = d.children.filter((c) => c.kind !== "signal" && flag(c, "ispresent"));
       if (d.parent || views.length < 2 || views.some((c) => c.kind !== "addrmap"))
         run.report(
@@ -158,7 +181,7 @@ function bridges(run: Session) {
           d.syntax.range,
         );
     }
-    if (!flag(d, "shared") || !flag(d, "ispresent")) continue;
+    if (d.kind !== "reg" || !flag(d, "shared") || !flag(d, "ispresent")) continue;
     let view = d.parent;
     while (view?.parent && !flag(view.parent, "bridge")) view = view.parent;
     if (!view?.parent || view.kind !== "addrmap") {

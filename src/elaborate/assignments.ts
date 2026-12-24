@@ -1,12 +1,19 @@
-import { nullRecord, type ComponentKind, type SourceRange } from "../source/index.js";
-import type { PropertyValue, RdlValue } from "../map/index.js";
-import type { AssignmentNode, ExpressionSyntax } from "../syntax/index.js";
-import { integerValue } from "../values/index.js";
+import {
+  deepFreeze,
+  freezeNew,
+  nullRecord,
+  type ComponentKind,
+  type SourceRange,
+} from "../source/index.js";
+import type { PropertyOrigin, PropertyValue, RdlValue } from "../map/index.js";
+import type { AssignmentNode, ExpressionNode, ExpressionSyntax } from "../syntax/index.js";
+import { integerValue, reservedEnumValue, smallDecimal } from "../values/index.js";
 import { builtinProperties } from "./properties.js";
 import { builtin, identifier, instancePath, value, type Session } from "./session.js";
 import { evaluate, numberOf } from "./expressions.js";
 import { convert } from "./structs.js";
-import type { Draft, Scope } from "./types.js";
+import type { Draft } from "./types.js";
+import type { Scope } from "./scope.js";
 
 const initialProperties = new Map<ComponentKind, Record<string, PropertyValue>>();
 for (const [key, rule] of Object.entries(builtinProperties)) {
@@ -19,17 +26,67 @@ for (const [key, rule] of Object.entries(builtinProperties)) {
     initialProperties.set(kind, group);
   }
 }
+for (const group of initialProperties.values()) deepFreeze(group);
 
 export function defaults(kind: ComponentKind, name: string) {
   const props = Object.assign(nullRecord<PropertyValue>(), initialProperties.get(kind));
-  props.name = { state: "known", origin: "builtin", value: { kind: "string", value: name } };
+  props.name = Object.freeze({
+    state: "known",
+    origin: "builtin",
+    value: Object.freeze({ kind: "string", value: name }),
+  });
   return props;
 }
+export function setProperty(d: Draft, name: string, value: PropertyValue) {
+  if (!d.assigned.includes(name)) d.assigned.push(name);
+  if (value.state === "known") freezeNew(value.value);
+  d.properties[name] = Object.freeze(value);
+}
+export const derivedTrue: PropertyValue = deepFreeze({
+  state: "known",
+  origin: "derived",
+  value: { kind: "boolean", value: true },
+});
+const allows = (components: readonly string[], kind: ComponentKind) =>
+  components.includes("all") || components.includes(kind);
 interface Assignment {
   property: string;
   range: SourceRange;
   expression?: ExpressionSyntax;
   modifier?: AssignmentNode["modifier"];
+}
+const yes: RdlValue = Object.freeze({ kind: "boolean", value: true });
+const no: RdlValue = Object.freeze({ kind: "boolean", value: false });
+/** The value of an expression that is the same in every scope and has the right type. */
+function constantValue(run: Session, type: string, ast: ExpressionNode): RdlValue | undefined {
+  if (ast.kind === "identifier") {
+    if (ast.escaped || run.shadowed.has(ast.name) || run.input.limits?.bitWidth !== undefined)
+      return;
+    const v = reservedEnumValue(ast.name);
+    return v?.enumName === type ? v : undefined;
+  }
+  if (ast.kind === "number" && (type === "longint unsigned" || type.startsWith("bit|")))
+    return smallDecimal(ast.raw, run.input.limits);
+  if (ast.kind === "boolean" && type.startsWith("boolean")) return ast.raw === "true" ? yes : no;
+  if (ast.kind === "string" && type === "string") return evaluate(run, run.root, ast);
+}
+/** Returns false, without any effect, if the assignment needs its scope or has an error. */
+function assignConstant(run: Session, d: Draft, node: Assignment, origin: PropertyOrigin) {
+  const { property, expression } = node,
+    rule = builtinProperties[property],
+    ast = expression?.ast;
+  if (!rule || node.modifier || !d.properties[property] || (expression && !ast)) return false;
+  if (ast?.kind === "identifier" && run.shadowed.has(ast.name)) return false;
+  let known = run.constants.get(expression ?? node);
+  if (!known) {
+    const bare = rule.type.startsWith("boolean") ? yes : undefined;
+    const v = ast ? constantValue(run, rule.type, ast) : bare;
+    if (!v) return false;
+    known = { state: "known", origin, value: v, provenance: run.provenance(node.range) };
+    if (run.repeated.has(d.declaration)) run.constants.set(expression ?? node, known);
+  }
+  setProperty(d, property, known);
+  return true;
 }
 export function assign(
   run: Session,
@@ -43,7 +100,7 @@ export function assign(
     udp = run.udps.get(name),
     rule = b ?? udp;
   if (!rule) return;
-  if (!rule.components.some((k) => k === "all" || k === d.kind)) {
+  if (b ? !d.properties[name] : !allows(rule.components, d.kind)) {
     if (origin !== "default")
       run.report(
         name === "bridge" ? "bridge.invalid" : "property.component",
@@ -58,6 +115,7 @@ export function assign(
       "Property '" + name + "' cannot be assigned dynamically.",
       node.range,
     );
+  if (assignConstant(run, d, node, origin)) return;
   let v: RdlValue | undefined;
   if (node.expression) v = evaluate(run, s, node.expression.ast, true, rule.type);
   else if (b) {
@@ -76,15 +134,15 @@ export function assign(
     else d.interruptType = node.modifier;
   }
   if (v)
-    d.properties[name] = {
+    setProperty(d, name, {
       state: "known",
       origin,
       value: v,
       provenance: run.provenance(node.range),
-    };
+    });
   else if (node.expression)
-    d.properties[name] = { state: "unavailable", reason: "Invalid property expression." };
-  else d.properties[name] = { state: "unset" };
+    setProperty(d, name, { state: "unavailable", reason: "Invalid property expression." });
+  else setProperty(d, name, { state: "unset" });
 }
 export function dynamic(run: Session, s: Scope, node: AssignmentNode) {
   if (!node.target || !node.targetAst) return;
@@ -132,19 +190,46 @@ export function setWidth(run: Session, d: Draft, width: bigint) {
   const specified = value(d, name);
   if (!builtin(d, name) && specified?.kind === "integer" && specified.value !== width)
     run.report("component.width", "Width conflicts with predefined width.", d.syntax.range);
-  d.properties[name] = {
+  setProperty(d, name, {
     state: "known",
     origin: "assignment",
     value: integerValue(width),
-    provenance: run.provenance(d.syntax.range),
-  };
+    provenance: d.source,
+  });
+}
+const none: readonly never[] = Object.freeze([]);
+/** Applies the outermost defaults first. */
+function inheritDefaults(run: Session, d: Draft, s?: Scope) {
+  if (!s) return;
+  inheritDefaults(run, d, s.parent);
+  if (s.defaults.size)
+    for (const entry of s.defaults.values()) assign(run, d, entry.scope, entry.node, "default");
+}
+/**
+ * Does the part of `bind` that needs no other instance. A later pass over all instances would load
+ * their syntax into the processor cache a second time, which is the largest cost in a big map.
+ */
+export function bindConstants(run: Session, d: Draft) {
+  for (let s = d.scope.parent; s; s = s.parent) if (s.defaults.size) return;
+  const { body } = d.declaration;
+  for (const node of body) {
+    if (node.kind === "assignment" && !node.default) {
+      if (node.dynamic || !assignConstant(run, d, node, "assignment")) return;
+    }
+    d.bound++;
+  }
+  const { syntax } = d;
+  d.settled =
+    syntax.kind === "instance" &&
+    !syntax.reset &&
+    !syntax.dimensions.length &&
+    !syntax.stride &&
+    !(syntax.address && (syntax.alignment || d.kind === "field")) &&
+    !(d.kind === "signal" && syntax.bitRange);
 }
 export function bind(run: Session, d: Draft, caller: Scope) {
-  const scopes: Scope[] = [];
-  for (let s = d.scope.parent; s; s = s.parent) scopes.unshift(s);
-  for (const s of scopes)
-    for (const entry of s.defaults.values()) assign(run, d, entry.scope, entry.node, "default");
-  for (const node of d.declaration.body)
+  inheritDefaults(run, d, d.scope.parent);
+  for (const node of d.declaration.body.slice(d.bound))
     if (node.kind === "assignment" && !node.default && !node.dynamic)
       assign(run, d, d.scope, node, "assignment");
   const syntax = d.syntax;
@@ -160,7 +245,7 @@ export function bind(run: Session, d: Draft, caller: Scope) {
   for (const dim of syntax.dimensions) {
     const n = numberOf(run, caller, dim);
     if (!n) run.report("array.dimension", "Dimensions must be positive integers.", dim.range);
-    else d.dimensions.push(n);
+    else d.dimensions = [...d.dimensions, n];
   }
   if (syntax.stride && !d.dimensions.length)
     run.report("array.stride", "A stride requires an array.", syntax.range);
@@ -170,7 +255,7 @@ export function bind(run: Session, d: Draft, caller: Scope) {
     if (d.dimensions.length > 1)
       run.report("field.array", "Multiple dimensions are invalid.", syntax.range);
     if (d.dimensions[0]) setWidth(run, d, d.dimensions[0]);
-    d.dimensions = [];
+    d.dimensions = none;
     if (d.kind === "field" && syntax.address)
       run.report("field.placement", "Fields cannot have addresses.", syntax.range);
     if (d.kind === "signal" && syntax.bitRange)

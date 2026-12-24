@@ -1,4 +1,5 @@
 import {
+  freezeNew,
   provenanceForRange,
   type Diagnostic,
   type CoverageGap,
@@ -6,25 +7,17 @@ import {
   type SourceProvenance,
 } from "../source/index.js";
 import type { PreprocessResult, ExpandedUnit } from "../preprocess/index.js";
-import type { SymbolReference } from "../map/index.js";
+import type { PropertyValue, SymbolReference } from "../map/index.js";
 import type { SyntaxNode, ComponentNode } from "../syntax/index.js";
-import type { Draft, Scope, ElaborateInput, Udp, Binding } from "./types.js";
-export function scope(parent?: Scope): Scope {
-  return {
-    parent,
-    types: new Map(),
-    anonymous: new Map(),
-    instances: new Map(),
-    parameters: new Map(),
-    defaults: new Map(),
-    enums: new Map(),
-  };
-}
+import { reservedEnumValue } from "../values/index.js";
+import { Drafts } from "./drafts.js";
+import { Scope } from "./scope.js";
+import type { Draft, ElaborateInput, Udp, Binding } from "./types.js";
 export function lookup(s: Scope, name: string, explicitOnly = false): Binding | undefined {
   for (let current: Scope | undefined = s; current; current = current.parent) {
-    const found =
-      current.types.get(name) ?? (explicitOnly ? undefined : current.anonymous.get(name));
-    if (found) return found;
+    const found = current.name(name);
+    const binding = found?.type ?? (explicitOnly ? undefined : found?.anonymous);
+    if (binding) return binding;
   }
 }
 export function typeName(node: ComponentNode) {
@@ -37,16 +30,28 @@ export function identifier(node: SyntaxNode) {
 }
 export function instancePath(s: Scope, name: string): string | undefined {
   for (let current: Scope | undefined = s; current; current = current.parent) {
-    if (current.instances.has(name)) return current.owner ? current.owner.path + "." + name : name;
+    if (current.name(name)?.instance) return current.owner ? current.owner.path + "." + name : name;
     if (current.owner?.name === name) return current.owner.path;
   }
 }
+/** Serializes macro history only when there is some, because a large map has many references. */
+function referenceKey({ name, definition, range, provenance }: SymbolReference) {
+  const { documentId, start, end } = definition;
+  const history = provenance?.chain || provenance?.logical ? JSON.stringify(provenance) : "";
+  const files = JSON.stringify([documentId, range.documentId]);
+  return `${name} ${start} ${end} ${range.start} ${range.end} ${provenance?.generated} ${files}${history}`;
+}
 export class Session {
-  readonly root = scope();
+  readonly root = new Scope();
   readonly udps = new Map<string, Udp>();
-  readonly paths = new Map<string, Draft>();
+  readonly paths = new Drafts();
   readonly building = new Set<ComponentNode>();
   readonly instantiated = new Set<ComponentNode>();
+  readonly repeated = new Set<ComponentNode>();
+  /** Reserved enumerators, such as `rw`, that some declaration hides. */
+  readonly shadowed = new Set<string>();
+  /** The value of each assignment that is the same for all instances of a repeated component. */
+  readonly constants = new Map<object, PropertyValue>();
   readonly evaluating = new Set<SyntaxNode>();
   readonly diagnostics: Diagnostic[];
   readonly gaps: CoverageGap[];
@@ -66,11 +71,14 @@ export class Session {
       this.order.set(unit.root, i);
     }
   }
+  declare(name: string) {
+    if (reservedEnumValue(name)) this.shadowed.add(name);
+  }
   provenance(range: SourceRange): SourceProvenance {
     const unit = this.units.get(range.documentId);
     return unit
       ? provenanceForRange(unit.provenance, unit.root, range)
-      : { range, generated: false };
+      : freezeNew({ range, generated: false });
   }
   before(def: SourceRange, use: SourceRange) {
     const a = this.order.get(def.documentId),
@@ -99,7 +107,7 @@ export class Session {
       generated: provenance.generated,
       provenance,
     };
-    this.references.set(JSON.stringify(ref), ref);
+    this.references.set(referenceKey(ref), ref);
   }
   use(name: string, definition: SourceRange, use?: SourceRange) {
     this.reference(name, definition, use);
@@ -131,4 +139,5 @@ export function member(d: Draft, name: string) {
   const v = value(d, name);
   return v?.kind === "enum" ? v.memberName : "";
 }
+export const writable = new Set(["w", "rw", "wr", "w1", "rw1"]);
 export const componentKinds = new Set(["addrmap", "regfile", "reg", "field", "signal", "mem"]);

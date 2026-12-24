@@ -145,3 +145,40 @@ test("malformed runtime values cannot masquerade as limits, maps, or property co
     expect(r).toMatchObject({ error: { code: "invalid-input" } });
   }
 });
+
+test("every object that an analysis exposes is frozen", () => {
+  const source = `enum mode { on = 1 { desc = "On"; }; };
+    struct pair { bit low; accesstype access; };
+    property tag { type = pair; component = reg; };
+    property hidden { type = bit; component = field; default = 1; };
+    signal { field_reset; } reset_n;
+    \`define WORDS words[2] += 8
+    addrmap top {
+      default hw = r;
+      reg word #(longint unsigned WIDTH = 32) {
+        regwidth = WIDTH;
+        tag = pair'{low: 1, access: rw};
+        field { sw = rw; encode = mode; hidden; } a[3:0] = 2;
+        field { next = a; ispresent = true; } b[4];
+      };
+      word \`WORDS;
+      words->desc = "Words";
+    };`;
+  const reports = [
+    source,
+    source + "addrmap top { missing gone; constraint c { this; }; };",
+  ].flatMap((input) => [compile(input), unwrap(unwrap(openSource(input)).analyze("default"))]);
+  expect(reports.map((report) => report.status)).toEqual(["valid", "valid", "partial", "partial"]);
+  const pending: unknown[] = reports.flatMap((report) =>
+    report.status === "failed" ? [] : [report, report.map.at(8n)[0]?.instance],
+  );
+  const seen = new Set<unknown>();
+  while (pending.length) {
+    const value = pending.pop();
+    if (typeof value !== "object" || value === null || seen.has(value)) continue;
+    seen.add(value);
+    if (!Object.isFrozen(value)) throw new Error("Not frozen: " + Object.keys(value).join());
+    const nested: unknown[] = Object.values(value);
+    pending.push(...nested);
+  }
+});

@@ -30,6 +30,16 @@ interface ProjectState {
   readonly input: ProjectInput;
   readonly parsed: ReadonlyMap<string, ParsedDocument>;
 }
+function analyzeInput(
+  { files, configurations, limits, externalProperties }: ProjectInput,
+  configurationId: string,
+  parsed?: ReadonlyMap<string, ParsedDocument>,
+): Result<Analysis, InputError> {
+  const configuration = configurations.find((c) => c.id === configurationId);
+  if (!configuration)
+    return err({ code: "unknown-configuration", message: "Unknown configuration." });
+  return ok(elaborate({ files, configuration, limits, externalProperties, parsed }));
+}
 const states = new WeakMap<Project, ProjectState>();
 export function readProjectState(project: Project) {
   return states.get(project);
@@ -64,19 +74,9 @@ class Project {
   analyze(configurationId: string): Result<Analysis, InputError> {
     const cached = this.#cache.get(configurationId);
     if (cached) return ok(cached);
-    const configuration = this.configurations.find((c) => c.id === configurationId);
-    if (!configuration)
-      return err({ code: "unknown-configuration", message: "Unknown configuration." });
-    const { files, limits, externalProperties } = this.#state.input;
-    const result = elaborate({
-      files,
-      configuration,
-      limits,
-      externalProperties,
-      parsed: this.#state.parsed,
-    });
-    this.#cache.set(configurationId, result);
-    return ok(result);
+    const result = analyzeInput(this.#state.input, configurationId, this.#state.parsed);
+    if (result.ok) this.#cache.set(configurationId, result.value);
+    return result;
   }
   locate(range: SourceRange): Result<SourceLocation, InputError> {
     const lines = range && this.#lines.get(range.documentId);
@@ -100,8 +100,9 @@ export function openSource(text: string, options: SourceOptions = {}): Result<Pr
   return input.ok ? open(input.value) : input;
 }
 export function compile(text: string, options: SourceOptions = {}): Analysis {
-  const project = openSource(text, options);
-  const result = project.ok ? project.value.analyze("default") : project;
+  const source = single(text, options);
+  const input = source.ok ? capture(source.value) : source;
+  const result = input.ok ? analyzeInput(input.value, "default") : input;
   if (result.ok) return result.value;
   return deepFreeze({
     status: "failed",

@@ -8,12 +8,13 @@ import {
 import {
   evaluateExpression,
   integerValue,
+  smallDecimal,
   type RdlValue,
   type EnumMemberValue,
 } from "../values/index.js";
 import { lookup, identifier, instancePath, type Session } from "./session.js";
 import { convert, literal, members } from "./structs.js";
-import type { Scope } from "./types.js";
+import type { Scope } from "./scope.js";
 
 export function parseOption(run: Session, text: string) {
   const parsed = parseExpression(text, run.input.limits);
@@ -65,7 +66,7 @@ export function enumeration(run: Session, s: Scope, node: EnumNode) {
     items.push({ name: m.name, value: v.value, width: v.width });
   }
   const result = { name: node.name, members: items, source: run.provenance(node.range) };
-  s.enums.set(node.name, result);
+  s.setEnum(result);
   enumProperties(run, s, node);
   run.evaluating.delete(node);
   return result;
@@ -91,6 +92,22 @@ export function evaluate(
   expected?: string,
 ) {
   if (!ast) return;
+  const decimal = ast.kind === "number" ? smallDecimal(ast.raw, run.input.limits) : undefined;
+  if (decimal) return decimal;
+  if (ast.kind === "number" || ast.kind === "boolean" || ast.kind === "string") {
+    const constant = evaluateExpression(ast, run.input);
+    if (constant.ok) return constant.value;
+  }
+  return evaluateInScope(run, s, ast, physical, expected);
+}
+/** Apart from `evaluate`, because its closures cost more than most constants. */
+function evaluateInScope(
+  run: Session,
+  s: Scope,
+  ast: ExpressionNode,
+  physical: boolean,
+  expected?: string,
+) {
   const typeOnly = expected === "enumtype" && ast.kind === "identifier";
   if (physical) indexExpression(run, s, ast, 0, typeOnly);
   let runtime = false;

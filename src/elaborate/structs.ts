@@ -7,7 +7,7 @@ import {
   type StructValue,
 } from "../values/index.js";
 import { componentKinds, identifier, lookup, type Session } from "./session.js";
-import type { Scope } from "./types.js";
+import type { Scope } from "./scope.js";
 
 export function memberType(m: StructMemberNode) {
   return m.memberType + (m.isArray ? "[]" : "");
@@ -115,7 +115,18 @@ export function convert(
   range?: SourceRange,
   origin = s,
 ) {
-  if (v.kind === "integer" && type.includes("|bit")) type = "bit";
+  if (v.kind === "integer" && (type.startsWith("bit|") || type.includes("|bit"))) type = "bit";
+  if (v.kind === "integer" && type === "bit" && v.width !== undefined) return v;
+  return coerce(run, s, type, v, range, origin);
+}
+function coerce(
+  run: Session,
+  s: Scope,
+  type: string,
+  v: RdlValue,
+  range: SourceRange | undefined,
+  origin: Scope,
+) {
   const result = coerceValue(type, v, {
     isSubtype: (current, base) => subtype(origin, current, base),
   });
