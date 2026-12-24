@@ -1,8 +1,8 @@
 import type { CstNode, IToken } from "chevrotain";
 import type { SourceRange } from "../source/index.js";
 import { nodes, tokens, token, child, unescape, type Ranges } from "./cst.js";
-const unary = ["+", "-", "!", "~", "&", "~&", "|", "~|", "^", "~^", "^~"] as const;
-const binary = [
+export const unaryOperators = ["+", "-", "!", "~", "&", "~&", "|", "~|", "^", "~^", "^~"] as const;
+export const binaryOperators = [
   "**",
   "*",
   "/",
@@ -25,8 +25,8 @@ const binary = [
   "&&",
   "||",
 ] as const;
-export type UnaryOperator = (typeof unary)[number];
-export type BinaryOperator = (typeof binary)[number];
+export type UnaryOperator = (typeof unaryOperators)[number];
+export type BinaryOperator = (typeof binaryOperators)[number];
 export interface StructEntry {
   readonly name: string;
   readonly range: SourceRange;
@@ -100,7 +100,7 @@ export class ExpressionBuilder {
       case "unary": {
         let operand = this.build(child(node, "primary"));
         for (const t of tokens(node, "operator").reverse()) {
-          const operator = unary.find((op) => op === t.image);
+          const operator = unaryOperators.find((op) => op === t.image);
           if (!operator || !operand) return;
           operand = { kind: "unary", operator, operand, range: { ...range, start: t.startOffset } };
         }
@@ -118,7 +118,7 @@ export class ExpressionBuilder {
     let left = this.build(operands[0]);
     for (const [i, t] of tokens(node, "operator").entries()) {
       const right = this.build(operands[i + 1]),
-        operator = binary.find((op) => op === t.image);
+        operator = binaryOperators.find((op) => op === t.image);
       if (!operator || !left || !right) return;
       left = {
         kind: "binary",

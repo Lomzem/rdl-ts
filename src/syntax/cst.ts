@@ -18,6 +18,15 @@ export function unescape(name: string): string {
   return name.startsWith("\\") ? name.slice(1) : name;
 }
 
+export function clean(text: string) {
+  return text
+    .replace(/\/\*[\s\S]*?\*\/|\/\/[^\r\n]*/gu, " ")
+    .replace(/\s+/gu, " ")
+    .trim();
+}
+export function targetName(text: string) {
+  return clean(text).replace(/[\s\\]/gu, "");
+}
 /** Builds every range that comes from the parser, which marks virtual input with offset -1. */
 export class Ranges {
   constructor(

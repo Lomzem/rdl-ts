@@ -1,8 +1,12 @@
-import { createToken, Lexer, type TokenType } from "chevrotain";
+import { createToken, Lexer, type IToken, type TokenType } from "chevrotain";
+import { IMAGES, KEYWORDS, Kind, type TokenList } from "./lexer.js";
+
+const define = (name: string, ...categories: TokenType[]) =>
+  createToken({ name, pattern: Lexer.NA, categories });
 function punctuation() {
   const symbols = new Map<string, TokenType>();
   function symbol(image: string, name: string): TokenType {
-    const token = createToken({ name, pattern: image });
+    const token = define(name);
     symbols.set(image, token);
     return token;
   }
@@ -98,15 +102,10 @@ function punctuation() {
     Tilde,
   };
 }
-function keywords(Word: TokenType, Identifier: TokenType) {
+function keywords(Word: TokenType) {
   const words = new Map<string, TokenType>();
   function keyword(name: string): TokenType {
-    const token = createToken({
-      name: `K_${name}`,
-      pattern: name,
-      longer_alt: Identifier,
-      categories: Word,
-    });
+    const token = define(`K_${name}`, Word);
     words.set(name, token);
     return token;
   }
@@ -127,7 +126,7 @@ function keywords(Word: TokenType, Identifier: TokenType) {
     Default = keyword("default"),
     Unsigned = keyword("unsigned");
   const modifiers = ["posedge", "negedge", "bothedge", "level", "nonsticky"].map(keyword);
-  for (const name of reservedWords()) keyword(name);
+  for (const name of KEYWORDS) if (!words.has(name)) keyword(name);
   return {
     words,
     modifiers,
@@ -150,87 +149,31 @@ function keywords(Word: TokenType, Identifier: TokenType) {
   };
 }
 function build() {
-  const Word = createToken({ name: "Word", pattern: Lexer.NA });
-  const Identifier = createToken({
-    name: "Identifier",
-    pattern: /\\?[a-zA-Z_][a-zA-Z_0-9]*/,
-    categories: Word,
-  });
-  const reserved = keywords(Word, Identifier),
+  const Word = define("Word"),
+    Identifier = define("Identifier", Word),
+    NumberToken = define("NumberLiteral"),
+    StringToken = define("StringLiteral"),
+    Perl = define("Perl"),
+    BrokenPerl = define("BrokenPerl"),
+    Directive = define("Directive"),
+    Macro = define("Macro");
+  const reserved = keywords(Word),
     punct = punctuation();
-  const { words } = reserved,
-    { symbols } = punct;
-  const Space = createToken({ name: "Space", pattern: /\s+/, group: "trivia", line_breaks: true });
-  const CommentToken = createToken({
-    name: "Comment",
-    pattern: /\/\/[^\r\n]*|\/\*[\s\S]*?\*\//,
-    group: "comments",
-    line_breaks: true,
-  });
-  const BrokenComment = createToken({
-    name: "BrokenComment",
-    pattern: /\/\*[\s\S]*/,
-    group: "invalid",
-    line_breaks: true,
-  });
-  const Perl = createToken({ name: "Perl", pattern: /<%[\s\S]*?%>/, line_breaks: true });
-  const BrokenPerl = createToken({ name: "BrokenPerl", pattern: /<%[\s\S]*/, line_breaks: true });
-  const Directive = createToken({
-    name: "Directive",
-    pattern:
-      /`(?:define|undef|ifdef|ifndef|elsif|else|endif|include|line|if|begin_keywords|celldefine|default_nettype|end_keywords|endcelldefine|nounconnected_drive|pragma|resetall|timescale|unconnected_drive)\b(?:\\\r?\n|[^\r\n])*/,
-    line_breaks: true,
-  });
-  const Macro = createToken({ name: "Macro", pattern: /`[a-zA-Z_][a-zA-Z_0-9]*/ });
-  const StringToken = createToken({
-    name: "StringLiteral",
-    pattern: /"(?:\\[\s\S]|[^"\\])*"/,
-    line_breaks: true,
-  });
-  const BrokenString = createToken({
-    name: "BrokenString",
-    pattern: /"(?:\\[\s\S]|[^"\\])*/,
-    group: "invalid",
-    line_breaks: true,
-  });
-  const NumberToken = createToken({
-    name: "NumberLiteral",
-    pattern:
-      /(?:[0-9]+'[bB][01][01_]*|[0-9]+'[dD][0-9][0-9_]*|[0-9]+'[hH][0-9a-fA-F][0-9a-fA-F_]*|0[xX][0-9a-fA-F][0-9a-fA-F_]*|0[bB][01][01_]*|[0-9][0-9_]*)/,
-  });
-  const InvalidOperator = createToken({
-    name: "InvalidOperator",
-    pattern: /(?:<<<|>>>|===|!==|==\?|!=\?|\+\+|--)/,
-    group: "invalid",
-  });
-  const Invalid = createToken({
-    name: "Invalid",
-    pattern: /[^]/,
-    group: "invalid",
-    line_breaks: true,
-  });
-  const vocabulary = [
-    Word,
-    Space,
-    CommentToken,
-    BrokenComment,
-    Perl,
-    BrokenPerl,
-    Directive,
-    Macro,
-    StringToken,
-    BrokenString,
-    NumberToken,
-    ...words.values(),
-    Identifier,
-    InvalidOperator,
-    ...symbols.values(),
-    Invalid,
-  ];
-  const lexer = new Lexer(vocabulary, { positionTracking: "full" });
   const { Addrmap, Regfile, Reg, Field, Mem, Signal } = reserved;
-  const components = [Addrmap, Regfile, Reg, Field, Mem, Signal];
-  const opaque = [Perl, BrokenPerl, Directive, Macro];
+  const classes = {
+    [Kind.Identifier]: Identifier,
+    [Kind.Number]: NumberToken,
+    [Kind.String]: StringToken,
+    [Kind.Perl]: Perl,
+    [Kind.BrokenPerl]: BrokenPerl,
+    [Kind.Directive]: Directive,
+    [Kind.Macro]: Macro,
+  };
+  const byKind = new Map(Object.entries(classes).map(([kind, type]) => [Number(kind), type]));
+  for (const [kind, image] of IMAGES.entries()) {
+    const type = punct.symbols.get(image) ?? reserved.words.get(image);
+    if (type) byKind.set(kind, type);
+  }
   return {
     ...reserved,
     ...punct,
@@ -239,73 +182,27 @@ function build() {
     NumberToken,
     StringToken,
     Macro,
-    Perl,
-    BrokenPerl,
-    vocabulary,
-    lexer,
-    components,
-    opaque,
+    vocabulary: [Word, ...byKind.values()],
+    byKind,
+    components: [Addrmap, Regfile, Reg, Field, Mem, Signal],
+    opaque: [Perl, BrokenPerl, Directive, Macro],
   };
 }
 let cached: ReturnType<typeof build> | undefined;
 export function vocabulary() {
   return (cached ??= build());
 }
-
-function reservedWords() {
-  return [
-    "all",
-    "component",
-    "componentwidth",
-    "type",
-    "boolean",
-    "bit",
-    "longint",
-    "number",
-    "string",
-    "ref",
-    "accesstype",
-    "addressingtype",
-    "onreadtype",
-    "onwritetype",
-    "precedencetype",
-    "encode",
-    "true",
-    "false",
-    "hw",
-    "sw",
-    "this",
-    "inside",
-    "alternate",
-    "byte",
-    "int",
-    "real",
-    "shortint",
-    "shortreal",
-    "signed",
-    "with",
-    "within",
-    "r",
-    "w",
-    "rw",
-    "wr",
-    "rw1",
-    "w1",
-    "na",
-    "rclr",
-    "rset",
-    "ruser",
-    "woset",
-    "woclr",
-    "wot",
-    "wzs",
-    "wzc",
-    "wzt",
-    "wclr",
-    "wset",
-    "wuser",
-    "compact",
-    "regalign",
-    "fullalign",
-  ];
+export function parserInput(tokens: TokenList, first = 0, last = tokens.length - 1): IToken[] {
+  const { byKind, Word } = vocabulary();
+  return Array.from({ length: last - first + 1 }, (_, i) => {
+    const index = first + i;
+    const tokenType = byKind.get(tokens.kinds[index] ?? 0) ?? Word;
+    return {
+      image: tokens.image(index),
+      startOffset: tokens.starts[index] ?? 0,
+      endOffset: (tokens.ends[index] ?? 0) - 1,
+      tokenTypeIdx: tokenType.tokenTypeIdx ?? 0,
+      tokenType,
+    };
+  });
 }

@@ -1,11 +1,6 @@
 import { expect, test } from "bun:test";
 import assert from "node:assert/strict";
-import {
-  parseDocument,
-  walkSyntax,
-  documentOfNode,
-  parseExpression,
-} from "../../src/syntax/index.js";
+import { parseDocument, walkSyntax, hasNode, parseExpression } from "../../src/syntax/index.js";
 import { evaluateExpression } from "../../src/values/index.js";
 test("document expressions retain their physical ranges and can be evaluated directly", () => {
   const text =
@@ -13,10 +8,10 @@ test("document expressions retain their physical ranges and can be evaluated dir
   const doc = parseDocument(text, "a");
   expect(doc.diagnostics).toEqual([]);
   const nodes = [...walkSyntax(doc)];
-  for (const node of nodes) expect(documentOfNode(node)).toBe(doc);
+  for (const node of nodes) expect(hasNode(doc, node)).toBe(true);
   const bank = nodes.find((n) => n.kind === "instance" && n.name === "bank");
   assert(bank?.kind === "instance" && bank.address?.ast);
-  expect(documentOfNode({ ...bank })).toBeUndefined();
+  expect(hasNode(doc, { ...bank })).toBe(false);
   expect(bank.storage).toBe("external");
   expect(bank.address.ast.range).toEqual(bank.address.range);
   expect(evaluateExpression(bank.address.ast)).toEqual({

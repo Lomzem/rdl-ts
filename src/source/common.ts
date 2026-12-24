@@ -37,6 +37,19 @@ export function nullRecord<V>(): Record<string, V> {
   const empty: (prototype: null) => Record<string, V> = Object.create;
   return empty(null);
 }
+/** Freezes a value that contains only new objects and objects that are already deeply frozen. */
+export function freezeNew<T>(value: T): T {
+  if (Object.isFrozen(value)) return value;
+  const pending: unknown[] = [value];
+  while (pending.length) {
+    const current = pending.pop();
+    if (!current || typeof current !== "object" || Object.isFrozen(current)) continue;
+    Object.freeze(current);
+    const children: unknown[] = Object.values(current);
+    for (const child of children) pending.push(child);
+  }
+  return value;
+}
 export function deepFreeze<T>(value: T): T {
   const pending: unknown[] = [value];
   const seen = new WeakSet<object>();

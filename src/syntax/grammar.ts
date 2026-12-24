@@ -1,6 +1,10 @@
 import { CstParser, tokenMatcher, type TokenType, type CstNode } from "chevrotain";
 import { vocabulary as tokens } from "./tokens.js";
+/** Returns the offset of the last token in the well-formed item at an offset, or undefined. */
+export type ItemReader = (start: number) => number | undefined;
 class RdlParser extends CstParser {
+  /** Reads well-formed items while this parser recovers from the errors around them. */
+  readItem?: ItemReader;
   constructor() {
     super(tokens().vocabulary, {
       recoveryEnabled: true,
@@ -31,7 +35,18 @@ class RdlParser extends CstParser {
   document = this.RULE("document", () => {
     this.MANY(() => this.SUBRULE(this.item));
   });
+  private takeItem() {
+    const first = this.LA(1);
+    const last = this.RECORDING_PHASE ? undefined : this.readItem?.(first.startOffset);
+    if (last === undefined) return false;
+    this.CONSUME(first.tokenType);
+    if (first.startOffset === last) return true;
+    while (this.LA(1).startOffset < last) this.SKIP_TOKEN();
+    this.CONSUME2(this.LA(1).tokenType);
+    return true;
+  }
   item = this.RULE("item", () => {
+    if (this.takeItem()) return;
     this.OR([
       ...tokens().opaque.map((token) => ({ ALT: () => this.CONSUME(token, { LABEL: "opaque" }) })),
       {
