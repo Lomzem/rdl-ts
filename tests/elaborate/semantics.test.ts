@@ -12,11 +12,12 @@ function analyze(text: string, extra: Partial<ProjectInput> = {}) {
   assert(r.ok);
   return r.value;
 }
+const unset: PropertyValue = { state: "unset" };
 function known(p: PropertyValue | undefined) {
   assert(p?.state === "known");
   return p.value;
 }
-import { isDynamicallyAssignable } from "../../src/elaborate/index.js";
+import { builtinProperties, isDynamicallyAssignable } from "../../src/elaborate/index.js";
 function valid(text: string, extra?: Partial<ProjectInput>) {
   const r = analyze(text, extra);
   assert(r.status === "valid", JSON.stringify(r.diagnostics));
@@ -25,6 +26,27 @@ function valid(text: string, extra?: Partial<ProjectInput>) {
 function errors(text: string) {
   return analyze(text).diagnostics.filter((d) => d.severity === "error");
 }
+test("each component kind lists exactly its builtin properties, with their builtin values", () => {
+  const { map } = valid(
+    "signal {} s; addrmap top { regfile { reg { field {} f; } r0; } file; external mem { reg { field {} f; } r0; } block; };",
+  );
+  for (const path of ["s", "top", "top.file", "top.file.r0", "top.block", "top.file.r0.f"]) {
+    const instance = map.find(path);
+    assert(instance);
+    const { name, properties } = instance;
+    const rules = Object.entries(builtinProperties).filter(([, rule]) =>
+      rule.components.includes(instance.kind),
+    );
+    expect(Object.keys(properties)).toEqual(rules.map(([key]) => key));
+    expect(properties.name).toMatchObject({ origin: "builtin", value: { value: name } });
+    for (const [key, { default: value }] of rules) {
+      const actual = properties[key];
+      if (actual?.state === "known" && (actual.origin !== "builtin" || key === "name")) continue;
+      expect(actual).toEqual(value ? { state: "known", origin: "builtin", value } : unset);
+    }
+    expect("constructor" in properties || "toString" in properties).toBe(false);
+  }
+});
 test("parameters specialize shared declarations and exact addresses", () => {
   const report = valid(
     "reg word #(longint unsigned WIDTH=32) { regwidth=WIDTH; field {} bits[8]; }; addrmap top { word #(.WIDTH(64)) first @0x1000000000000000; word second; };",

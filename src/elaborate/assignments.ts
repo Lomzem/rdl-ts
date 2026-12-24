@@ -8,6 +8,7 @@ import {
 import type { PropertyOrigin, PropertyValue, RdlValue } from "../map/index.js";
 import type { AssignmentNode, ExpressionNode, ExpressionSyntax } from "../syntax/index.js";
 import { integerValue, reservedEnumValue, smallDecimal } from "../values/index.js";
+import { FieldProperties, unset } from "./field-properties.js";
 import { builtinProperties } from "./properties.js";
 import { builtin, identifier, instancePath, value, type Session } from "./session.js";
 import { evaluate, numberOf } from "./expressions.js";
@@ -19,7 +20,7 @@ const initialEntries = new Map<ComponentKind, [string, PropertyValue][]>();
 for (const [key, rule] of Object.entries(builtinProperties)) {
   const initial: PropertyValue = rule.default
     ? { state: "known", origin: "builtin", value: rule.default }
-    : { state: "unset" };
+    : unset;
   for (const kind of rule.components) {
     const entries = initialEntries.get(kind) ?? [];
     entries.push([key, deepFreeze(initial)]);
@@ -35,13 +36,16 @@ const initialProperties = new Map(
   [...initialEntries].map(([kind, entries]) => [kind, Object.freeze(Object.fromEntries(entries))]),
 );
 
-export function defaults(kind: ComponentKind, name: string) {
-  const props: Record<string, PropertyValue> = { ...initialProperties.get(kind) };
-  props.name = Object.freeze({
+const initialField = initialProperties.get("field") ?? {};
+
+export function defaults(kind: ComponentKind, name: string): Record<string, PropertyValue> {
+  const known: PropertyValue = Object.freeze({
     state: "known",
     origin: "builtin",
     value: Object.freeze({ kind: "string", value: name }),
   });
+  if (kind === "field") return new FieldProperties(initialField, known);
+  const props: Record<string, PropertyValue> = { ...initialProperties.get(kind), name: known };
   Object.setPrototypeOf(props, null);
   return props;
 }
