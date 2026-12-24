@@ -5,6 +5,8 @@ import {
   compile,
   apply,
   prepare,
+  parseDocument,
+  parseExpression,
   walkSyntax,
   type ProjectInput,
 } from "../../src/index.js";
@@ -146,7 +148,7 @@ test("malformed runtime values cannot masquerade as limits, maps, or property co
   }
 });
 
-test("every object that an analysis exposes is frozen", () => {
+test("every object that an analysis or a parse exposes is frozen", () => {
   const source = `enum mode { on = 1 { desc = "On"; }; };
     struct pair { bit low; accesstype access; };
     property tag { type = pair; component = reg; };
@@ -169,9 +171,12 @@ test("every object that an analysis exposes is frozen", () => {
     source + "addrmap top { missing gone; constraint c { this; }; };",
   ].flatMap((input) => [compile(input), unwrap(unwrap(openSource(input)).analyze("default"))]);
   expect(reports.map((report) => report.status)).toEqual(["valid", "valid", "partial", "partial"]);
+  const broken = source.replace("= 2;", "= ;") + "enum { @ = 1 };";
   const pending: unknown[] = reports.flatMap((report) =>
     report.status === "failed" ? [] : [report, report.map.at(8n)[0]?.instance],
   );
+  pending.push(compile(broken), parseDocument(broken), parseDocument(source));
+  pending.push(unwrap(parseExpression("a[1] + pair'{b: 2}")));
   const seen = new Set<unknown>();
   while (pending.length) {
     const value = pending.pop();
