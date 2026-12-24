@@ -6,6 +6,7 @@ import {
   locateOffset,
   lookupOrigin,
   offsetFromPosition,
+  provenanceForRange,
   type Result,
 } from "../../src/source/index.js";
 import { preprocess, type PreprocessResult } from "../../src/preprocess/index.js";
@@ -47,10 +48,15 @@ test("Source: line and provenance searches agree at every offset", () => {
       source: { documentId: "a", start, end },
       generated: false,
     });
-    const origins = [segment(0, v.cut), segment(v.cut, 7)];
+    const second = { ...segment(v.cut, 7), generated: v.generated };
+    second.source = { documentId: "b", start: 10, end: v.generated ? 13 : 17 - v.cut };
+    const origins = [segment(0, v.cut), second];
     const index = createProvenanceIndex(origins, lines);
     assert(index);
     expect(lookupOrigin(index, v.offset)).toEqual(origins[v.origin]);
+    const place = provenanceForRange(index, "expanded", { start: v.offset, end: v.offset });
+    const documentId = v.offset < v.cut ? "a" : "b";
+    expect(place.range).toEqual({ documentId, start: v.lo, end: v.hi });
   }
 });
 
