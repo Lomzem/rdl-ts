@@ -61,7 +61,10 @@ export function assign(
   changes: Changes,
   doc: SourceDocument,
   node: SyntaxNode,
-  command: Extract<EditCommand, { kind: "setProperty" | "removeProperty" | "setInstanceProperty" }>,
+  command: Extract<
+    EditCommand,
+    { kind: "setProperty" | "removeProperty" | "setInstanceProperty" | "removeInstanceProperty" }
+  >,
   target?: string,
 ): Outcome {
   if (node.kind !== "component" || !node.bodyRange)
@@ -74,7 +77,7 @@ export function assign(
   if (matches.length > 1) return failure("ambiguous-target", "Multiple assignments match.");
   const a = matches[0];
   if (a?.recovered) return failure("uncertain-target", "Unreliable assignment boundaries.");
-  if (command.kind === "removeProperty")
+  if (command.kind === "removeProperty" || command.kind === "removeInstanceProperty")
     return a
       ? changes.add(a.range, "", true)
       : failure("missing-target", "No explicit assignment here.");
@@ -104,7 +107,7 @@ function dynamic(changes: Changes, i: Instance, property: string) {
 }
 export function override(
   changes: Changes,
-  command: Extract<EditCommand, { kind: "setInstanceProperty" }>,
+  command: Extract<EditCommand, { kind: "setInstanceProperty" | "removeInstanceProperty" }>,
 ): Outcome {
   const { target: i, property } = command;
   const map = mapOfInstance(i);
@@ -113,10 +116,10 @@ export function override(
   if (!map.complete) return failure("analysis-required", "Instance edits require valid analysis.");
   const unsupported = failure(
     "unsupported-transformation",
-    "Cannot assign this property at the selected instance.",
+    "Cannot edit this property at the selected instance.",
   );
-  if (!dynamic(changes, i, property) || i.path.includes("[") || !i.source || i.source.generated)
-    return unsupported;
+  const assignable = command.kind === "removeInstanceProperty" || dynamic(changes, i, property);
+  if (!assignable || i.path.includes("[") || !i.source || i.source.generated) return unsupported;
   const source = changes.documents.get(i.source.range.documentId);
   const range = i.source.range;
   if (

@@ -184,6 +184,9 @@ export function capture(c: EditCommand): EditCommand | undefined {
     case "removeProperty":
       if (ident(c.property)) return { kind, target: c.target, property: c.property };
       return;
+    case "removeInstanceProperty":
+      if (ident(c.property)) return { kind, target: c.target, property: c.property };
+      return;
     case "setProperty":
       if (ident(c.property) && (c.expression === undefined || expression(c.expression)))
         return { kind, target: c.target, property: c.property, expression: c.expression };

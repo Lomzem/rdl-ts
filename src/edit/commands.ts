@@ -119,7 +119,8 @@ export function execute(changes: Changes, c: EditCommand): Outcome {
   if (c.kind === "createDocument") return create(changes, c);
   if (c.kind === "insertComponent" || c.kind === "insertInstance" || c.kind === "declareProperty")
     return insert(changes, c);
-  if (c.kind === "setInstanceProperty") return override(changes, c);
+  if (c.kind === "setInstanceProperty" || c.kind === "removeInstanceProperty")
+    return override(changes, c);
   const node = c.target;
   const found = changes.lookup(node);
   if (!found.ok) return found;

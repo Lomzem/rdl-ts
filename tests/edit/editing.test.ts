@@ -763,6 +763,19 @@ test("an inserted component keeps line breaks inside its strings", () => {
   ]);
   expect(instance(next, "top.b.f").properties.desc).toMatchObject({ value: { value: desc } });
 });
+test("removing an instance property affects only the assignment to that instance", () => {
+  const p = project(
+    register +
+      'addrmap top { regfile { Word inner; } rf; Word a; rf.inner->desc = "x"; a->desc = "y"; };',
+  );
+  const remove = (from: Project, path: string) =>
+    ({ kind: "removeInstanceProperty", target: instance(from, path), property: "desc" }) as const;
+  const next = save(p, [remove(p, "top.rf.inner")]);
+  expect(text(next)).toBe(text(p)?.replace('rf.inner->desc = "x";', ""));
+  expect(prepare(next, [remove(next, "top.rf.inner")])).toMatchObject({
+    error: { code: "missing-target" },
+  });
+});
 test("one edit changes a property type and all of its values", () => {
   const p = project(
     'property group { type = string; component = reg; default = "none"; };\n' +
