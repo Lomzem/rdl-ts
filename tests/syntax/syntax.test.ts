@@ -181,6 +181,14 @@ describe("source syntax", () => {
     expect(parsed.nodes.at(-1)).toMatchObject({ name: "chip" });
     expect(parsed.nodes.at(-1)?.recovered).toBe(false);
   });
+  test("marks the declaration at which a syntax error is reported", () => {
+    const parsed = parse(
+      "addrmap chip { default sw=r reg { field {} f; } first; reg { field {} f; } second; };",
+    );
+    const chip = parsed.nodes[0];
+    assert(chip?.kind === "component");
+    expect(chip.body.map((node) => node.recovered)).toEqual([true, true, false]);
+  });
   test("retains opaque unterminated strings and comments as diagnostics", () => {
     for (const [text, code] of [
       ['addrmap chip { desc = "unterminated', "syntax.invalid-token"],

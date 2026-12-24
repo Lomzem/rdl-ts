@@ -75,6 +75,26 @@ test("UDP applicability width constraints and external duplicates", () => {
   );
   expect(report.diagnostics.some((d) => d.code === "udp.duplicate")).toBe(true);
 });
+test("a default applies only to the declarations after it", () => {
+  const report = valid(
+    'addrmap top { default desc="first"; reg A {field {} f;}; default name="second"; reg B {field {} f;}; A a; B b; };',
+  );
+  for (const [path, name] of [
+    ["top.a", "a"],
+    ["top.b", "second"],
+  ] as const) {
+    const properties = report.map.find(path)?.properties;
+    expect(known(properties?.desc)).toMatchObject({ value: "first" });
+    expect(known(properties?.name)).toMatchObject({ value: name });
+  }
+});
+test.each(["reset=9; we=true; wel=true;", "wel=true; we=true; reset=9;"])(
+  "the order of the assignments %s does not change the order of the errors",
+  (assignments) => {
+    const report = analyze("addrmap top { reg { field { " + assignments + " } f; } a; };");
+    expect(report.diagnostics.map((d) => d.code)).toEqual(["field.reset", "property.exclusive"]);
+  },
+);
 test("dynamic assignments override lexical defaults and source assignments", () => {
   const report = valid(
     "default reset=1; reg word { field {reset=2;} f[8]; }; addrmap top { word first; first.f->reset=3; word second; };",
