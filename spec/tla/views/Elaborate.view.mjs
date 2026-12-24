@@ -2,12 +2,14 @@ export const title = "Resolve declarations and build the register map";
 const labels = {
   start: "Declarations read",
   walk: "Checking references",
+  bind: "Constant assignments bound",
   resolve: "Resolving defaults and reset signals",
   report: "Diagnostics collected",
   done: "Analysis returned",
 };
 const actions = {
-  Bind: "apply defaults, assignments and dynamic overrides",
+  BindConstants: "bind constant assignments early",
+  Bind: "apply defaults, other assignments and dynamic overrides",
   Register: "register a field and its defaults",
   Audit: "check the next dependency",
   Build: "stop at a leaf or a cycle",

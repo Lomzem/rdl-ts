@@ -107,12 +107,6 @@ test("Preprocess: nested branches, cyclic includes and bounded output", () => {
       const unit = expanded(result);
       expect(unit.text).toBe("axxxx c".slice(0, v.length));
       expect(unit.origins.length).toBe(v.count);
-    } else {
-      assert(v.kind === "perl" && v.complete !== undefined && v.count !== undefined);
-      const result = preprocess({
-        roots,
-        files: [{ id: "a", text: "a<%%>bc" }],
-        limits: { expandedCharacters: v.limit },
     } else if (v.kind === "read") {
       assert(v.pad !== undefined && v.calls !== undefined);
       const result = preprocess({
@@ -123,6 +117,12 @@ test("Preprocess: nested branches, cyclic includes and bounded output", () => {
       });
       expect(result.gaps.map((d) => d.code)).toEqual(v.complete ? [] : ["expansion-limit"]);
       expect(expanded(result).text).toBe(v.complete ? " ".repeat(v.pad) : "");
+    } else {
+      assert(v.kind === "perl" && v.complete !== undefined && v.count !== undefined);
+      const result = preprocess({
+        roots,
+        files: [{ id: "a", text: "a<%%>bc" }],
+        limits: { expandedCharacters: v.limit },
       });
       expect(result.complete).toBe(v.complete);
       expect(result.gaps.map((d) => d.code)).toEqual(
@@ -294,7 +294,8 @@ test("Elaborate: declaration order, property precedence, recursion, lexical rese
       expect(issues(a).includes(d.kind + ".cycle")).toEqual(d.cycle);
     } else if (d.kind === "property") {
       const defaults = d.hasDefault ? "default sw=r;" : "";
-      const assigned = d.assigned ? "sw=w;" : "";
+      const value = d.constant ? "w" : "(w)";
+      const assigned = d.assigned ? `sw=${value};` : "";
       const dynamic = d.dynamic ? "ctrl.f->sw=w1;" : "";
       a = analyze(top(defaults + "reg {field {" + assigned + "} f;} ctrl;" + dynamic));
       const sw = registerMap(a).find("top.ctrl.f")?.properties.sw;

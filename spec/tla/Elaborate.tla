@@ -25,15 +25,24 @@ Inherit ==
                 data |-> [kind |-> "scope", early |-> s.early, dup |-> s.dup,
                           global |-> s.global, local |-> s.local, reset |-> reset,
                           orderError |-> s.orderError, duplicate |-> s.duplicate]]
-Bind ==
+\* Constant assignments are bound before the children exist, unless a default could apply after them.
+BindConstants ==
     /\ s.phase = "start"
-    /\ \E hasDefault,assigned,dynamic \in BOOLEAN:
-        LET inherited == IF hasDefault THEN "default" ELSE "builtin"
-            local == IF assigned THEN "assignment" ELSE inherited
-            origin == IF dynamic /\ Mutant # "PropertyPrecedence" THEN "dynamic" ELSE local
-        IN s' = [phase |-> "report", root |-> TRUE, gap |-> FALSE, errors |-> FALSE,
-                 data |-> [kind |-> "property", hasDefault |-> hasDefault, assigned |-> assigned,
-                           dynamic |-> dynamic, origin |-> origin]]
+    /\ \E hasDefault,assigned,constant,dynamic \in BOOLEAN:
+        /\ constant => assigned
+        /\ LET early == constant /\ (~hasDefault \/ Mutant = "DefaultsFirst")
+           IN s' = [phase |-> "bind", hasDefault |-> hasDefault, assigned |-> assigned,
+                    constant |-> constant, dynamic |-> dynamic,
+                    bound |-> early \/ Mutant = "Resumes",
+                    origin |-> IF early THEN "assignment" ELSE "builtin"]
+Bind ==
+    /\ s.phase = "bind"
+    /\ LET inherited == IF s.hasDefault THEN "default" ELSE s.origin
+           local == IF s.assigned /\ ~s.bound THEN "assignment" ELSE inherited
+           origin == IF s.dynamic /\ Mutant # "PropertyPrecedence" THEN "dynamic" ELSE local
+       IN s' = [phase |-> "report", root |-> TRUE, gap |-> FALSE, errors |-> FALSE,
+                data |-> [kind |-> "property", hasDefault |-> s.hasDefault, assigned |-> s.assigned,
+                          constant |-> s.constant, dynamic |-> s.dynamic, origin |-> origin]]
 Analyze ==
     /\ s.phase = "start"
     /\ \E root,gap \in BOOLEAN:
@@ -63,12 +72,15 @@ D == V.data
 Scope == Finished /\ V.kind = "scope"
 
 Done == Finished /\ UNCHANGED s
-Next == Register \/ Bind \/ Audit \/ Build \/ Inherit \/ Analyze \/ Output \/ Done
+Next == Register \/ BindConstants \/ Bind \/ Audit \/ Build \/ Inherit \/ Analyze \/ Output \/ Done
 
 Declared == Scope => D.orderError = D.early
 DefaultOnce == Scope => D.duplicate = D.dup
 Lexical == Scope => D.reset = (IF D.global THEN "global_rst" ELSE IF D.local THEN "local_rst" ELSE "")
 Acyclic == Finished /\ V.kind \in {"struct","instance"} => D.cycle = (D.edge # 0)
+Assigned == Finished /\ V.kind = "property" /\ D.assigned /\ ~D.dynamic
+DefaultsFirst == Assigned /\ D.constant => D.origin = "assignment"
+Resumes == Assigned /\ ~D.constant => D.origin = "assignment"
 PropertyPrecedence == Finished /\ V.kind = "property" =>
     D.origin = CASE D.dynamic -> "dynamic"
                  [] ~D.dynamic /\ D.assigned -> "assignment"
