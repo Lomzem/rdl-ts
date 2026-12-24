@@ -10,13 +10,11 @@ export const Kind = {
 } as const;
 const symbols =
   "-> :: += %= ** << >> <= >= == != && || ~& ~| ~^ ^~ { } ( ) [ ] ; , . : ? ' # @ = + - * / % < > & | ^ ! ~";
-/** A word that extends an earlier keyword in this list is an identifier, so the order matters. */
 const keywords =
-  "addrmap regfile reg field mem signal property enum struct abstract constraint external internal alias default unsigned " +
-  "posedge negedge bothedge level nonsticky all component componentwidth type boolean bit longint number string ref " +
-  "accesstype addressingtype onreadtype onwritetype precedencetype encode true false hw sw this inside alternate byte " +
-  "int real shortint shortreal signed with within r w rw wr rw1 w1 na rclr rset ruser woset woclr wot wzs wzc wzt wclr " +
-  "wset wuser compact regalign fullalign";
+  "addrmap regfile reg field mem signal property enum struct abstract constraint external internal alias " +
+  "default unsigned posedge negedge bothedge level nonsticky all component type boolean bit longint number " +
+  "string ref accesstype addressingtype onreadtype onwritetype precedencetype encode true false hw sw this " +
+  "inside alternate byte int real shortint shortreal signed with r w na compact fullalign";
 export const KEYWORDS = keywords.split(" ");
 export const SYMBOLS = symbols.split(" ");
 /** The fixed image of each kind, or an empty string. */
@@ -44,7 +42,6 @@ const HASH = 1024;
 const buckets: { image: string; kind: number }[][] = Array.from({ length: HASH }, () => []);
 const step = (hash: number, c: number) => (hash * 31 + c) & (HASH - 1);
 for (const image of KEYWORDS) {
-  if (KEYWORDS.find((word) => image.startsWith(word)) !== image) continue;
   let hash = 0;
   for (let i = 0; i < image.length; i++) hash = step(hash, image.charCodeAt(i));
   buckets[hash]?.push({ image, kind: kindOf(image) });
