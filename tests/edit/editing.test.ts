@@ -823,7 +823,7 @@ test("one edit changes a property type and all of its values", () => {
   const p = project(
     'property group { type = string; component = reg; default = "none"; };\n' +
       register +
-      'addrmap top { default group = "D"; reg { group = "X"; field {} f; } a; Word b, c; b->group = "Y"; };',
+      'addrmap top { default group = "D"; reg { group = "X"; field {} f; } a; Word b; reg { field {} f; } c; b->group = "Y"; };',
   );
   const top = target(p, "top");
   assert(top.kind === "component" && top.body[0] && top.body[1]);
@@ -845,10 +845,14 @@ test("one edit changes a property type and all of its values", () => {
   for (const [path, value] of [
     ["top.a", "X"],
     ["top.b", "Y"],
+    ["top.c", "D"],
   ] as const)
     expect(instance(next, path).properties.group).toMatchObject({
       value: { kind: "array", elements: [{ value }] },
     });
+  expect(target(next, "group", "property")).toMatchObject({
+    attributes: [{}, {}, { expression: { text: `'{"none"}` } }],
+  });
 });
 test("a nested instance with the selected top name can be renamed independently", () => {
   const original = "addrmap top { reg { field {} top; } rr; };";
