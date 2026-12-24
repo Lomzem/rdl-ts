@@ -50,16 +50,16 @@ jobs:
           }
           draft=$(release .draft)
           if [ -z "$draft" ]; then
-            gh release create "$GITHUB_REF_NAME" ./*.tgz --verify-tag --generate-notes
-            exit
+            gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes
+            draft=true
           fi
-          # A published tarball must keep its bytes, because consumers pin its hash.
           assets=$(release '.assets[] | select(.state == "uploaded") | .name')
-          if ! grep -qxF "$(basename ./*.tgz)" <<< "$assets"; then
-            gh release upload "$GITHUB_REF_NAME" ./*.tgz --clobber
-          fi
+          # A published tarball must keep its bytes, because consumers pin its hash.
           if [ "$draft" = true ]; then
+            gh release upload "$GITHUB_REF_NAME" ./*.tgz --clobber
             gh release edit "$GITHUB_REF_NAME" --draft=false
+          elif ! grep -qxF "$(basename ./*.tgz)" <<< "$assets"; then
+            gh release upload "$GITHUB_REF_NAME" ./*.tgz --clobber
           fi
         env:
           GH_TOKEN: ${{ github.token }}
