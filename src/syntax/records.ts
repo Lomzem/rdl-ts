@@ -14,7 +14,7 @@ import type {
   EnumMemberNode,
 } from "./types.js";
 import { ExpressionBuilder } from "./expr-ast.js";
-import { nodes, token, child, endOf, firstToken, hasRecovery, span, unescape } from "./cst.js";
+import { nodes, token, child, firstToken, hasRecovery, unescape, type Ranges } from "./cst.js";
 const kinds: ComponentKind[] = ["reg", "regfile", "addrmap", "field", "signal", "mem"];
 const modifiers: Modifier[] = ["level", "posedge", "negedge", "bothedge", "nonsticky"];
 function storage(node: CstNode): Storage | undefined {
@@ -36,10 +36,10 @@ export class Records {
   private readonly builder: ExpressionBuilder;
   constructor(
     private readonly text: string,
-    private readonly documentId: string,
+    private readonly ranges: Ranges,
     private readonly diagnostics: Diagnostic[],
   ) {
-    this.builder = new ExpressionBuilder(documentId);
+    this.builder = new ExpressionBuilder(ranges);
     this.issues = diagnostics.slice().sort((a, b) => (a.range?.start ?? 0) - (b.range?.start ?? 0));
   }
   private issuesIn(range: SourceRange, firstOnly = false) {
@@ -60,11 +60,10 @@ export class Records {
     return result;
   }
   private span(node: CstNode) {
-    return span(node, this.documentId);
+    return this.ranges.node(node);
   }
   private tokenRange(t?: IToken) {
-    if (t && !t.isInsertedInRecovery)
-      return { documentId: this.documentId, start: t.startOffset, end: endOf(t) };
+    if (t && !t.isInsertedInRecovery) return this.ranges.token(t);
   }
   private raw(node?: CstNode) {
     if (!node) return "";
@@ -94,7 +93,7 @@ export class Records {
       close = this.tokenRange(token(node, "RBrace"));
     const bodyRange = open && close ? { ...open, start: open.end, end: close.start } : undefined;
     return {
-      documentId: this.documentId,
+      documentId: this.ranges.documentId,
       range,
       nameRange: this.tokenRange(t),
       bodyRange,
