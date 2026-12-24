@@ -12,4 +12,4 @@ export type {
   ReferenceValue,
   ReferenceSegment,
 } from "../values/index.js";
-export { createMap, mapOfInstance } from "./register-map.js";
+export { createMap, adoptMap, mapOfInstance } from "./register-map.js";

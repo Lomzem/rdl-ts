@@ -18,34 +18,57 @@ function unownedTree(node: Instance): Instance {
     return { ...node, children };
   return node;
 }
-export function createMap(input: MapInput): RegisterMap {
-  const roots = deepFreeze(input.roots.map(unownedTree));
-  const parents = new WeakMap<Instance, Instance>();
-  const paths = new Map<string, Instance>();
-  function register(node: Instance, parent?: Instance) {
+export function createMap({ complete, roots }: MapInput): RegisterMap {
+  return adoptMap({ complete, roots: deepFreeze(roots.map(unownedTree)) });
+}
+/** Built on first use, because many maps are only walked. */
+class Index {
+  private readonly parents = new Map<Instance, Instance>();
+  private readonly paths = new Map<string, Instance>();
+  constructor(roots: readonly Instance[]) {
+    for (const root of roots) this.add(root);
+  }
+  add(node: Instance, parent?: Instance) {
+    if (parent) this.parents.set(node, parent);
+    this.paths.set(node.path, node);
+    for (const child of node.children) this.add(child, node);
+  }
+  parentOf(node: Instance) {
+    return this.parents.get(node);
+  }
+  at(path: string) {
+    return this.paths.get(path);
+  }
+}
+/** Builds a map around deeply frozen trees that belong to no other map. */
+export function adoptMap(input: MapInput): RegisterMap {
+  const { roots } = input;
+  let built: Index | undefined;
+  const index = () => (built ??= new Index(roots));
+  function own(node: Instance) {
     owners.set(node, map);
-    if (parent) parents.set(node, parent);
-    paths.set(node.path, node);
-    for (const child of node.children) register(child, node);
+    for (const child of node.children) own(child);
   }
   function element(node: Instance, indices: readonly bigint[]) {
     if (!indices.length) return node;
     const path = node.path + indices.map((i) => `[${i}]`).join("");
-    const cached = paths.get(path);
+    const cached = index().at(path);
     if (cached) return cached;
     const result = elementOf(node, indices);
-    if (result) register(result, parents.get(node));
+    if (!result) return;
+    own(result);
+    index().add(result, index().parentOf(node));
     return result;
   }
   function find(path: string): Instance | undefined {
-    const exact = paths.get(path);
+    const exact = index().at(path);
     if (exact) return exact;
     let prefix = "",
       result: Instance | undefined;
     for (const part of path.split(".")) {
       const match = /^([A-Za-z_][A-Za-z_0-9$]*)((?:\[\d+\])*)$/u.exec(part);
       if (!match) return;
-      const node = paths.get(prefix + match[1]);
+      const node = index().at(prefix + match[1]);
       const indices = indicesOf(match[2] ?? "");
       if (!node || !indices) return;
       result = element(node, indices);
@@ -85,12 +108,12 @@ export function createMap(input: MapInput): RegisterMap {
     *fields() {
       for (const instance of walk(roots)) if (instance.kind === "field") yield instance;
     },
-    parentOf: (instance) => parents.get(instance),
+    parentOf: (instance) => index().parentOf(instance),
     effectiveProperty(instance, name) {
       if (owners.get(instance) === map && Object.hasOwn(instance.properties, name))
         return instance.properties[name];
     },
   };
-  for (const root of roots) register(root);
+  for (const root of roots) own(root);
   return Object.freeze(map);
 }
