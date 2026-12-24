@@ -14,6 +14,7 @@ import {
   type ExternalProperty,
 } from "../elaborate/index.js";
 import type { EditCommand } from "./types.js";
+import { checkDeclared } from "./declare.js";
 import { attributes } from "./render.js";
 import { failure, sameRange, type Changes, type Outcome } from "./changes.js";
 
@@ -37,7 +38,8 @@ export function editDeclaration(
       "invalid-target",
       "Select the property declaration. Use rename to change its name.",
     );
-  changes.declared.push(p);
+  const place = { documentId: doc.id, offset: node.range.start };
+  changes.declared.set(p.name, { property: p, place });
   for (const [name, value] of Object.entries(attributes(p))) {
     const matches = node.attributes.filter((a) => a.property === name);
     const attr = matches[0];
@@ -81,6 +83,8 @@ export function assign(
     return a
       ? changes.removeStatement(a.range)
       : failure("missing-target", "No explicit assignment here.");
+  const usable = checkDeclared(changes, doc.id, node.range.start, property);
+  if (!usable.ok) return usable;
   const value = command.expression;
   const suffix = value === undefined ? "" : " = " + value;
   if (!a)
@@ -93,7 +97,8 @@ export function assign(
 }
 function dynamic(changes: Changes, i: Instance, property: string) {
   const external = readProjectState(changes.project)?.input.externalProperties ?? [];
-  if (isDynamicallyAssignable(property, i.kind, [...external, ...changes.declared])) return true;
+  const declared = Array.from(changes.declared.values(), (d) => d.property);
+  if (isDynamicallyAssignable(property, i.kind, [...external, ...declared])) return true;
   if (builtinProperties[property]) return false;
   for (const doc of changes.documents.values())
     for (const n of walkSyntax(doc))

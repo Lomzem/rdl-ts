@@ -1,5 +1,5 @@
 import { deepFreeze, nullRecord, ok, type Result } from "../source/index.js";
-import { readProjectState, openWithCache, type Project } from "../project/index.js";
+import { openWithCache, readProjectState, ReadingOrder, type Project } from "../project/index.js";
 import type { Analysis } from "../map/index.js";
 import { Changes, failure, type Outcome } from "./changes.js";
 import { execute } from "./commands.js";
@@ -47,7 +47,8 @@ export function prepare(
   if (!list(commands)) return failure("invalid-command", "Expected a command list.");
   const before = selected(project, options);
   if (!before.ok) return before;
-  const changes = new Changes(project, [...before.value.values()]);
+  const order = new ReadingOrder(state.input, state.parsed);
+  const changes = new Changes(project, order, [...before.value.values()]);
   let rename = false,
     complete = false;
   for (const input of commands) {

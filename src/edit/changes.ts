@@ -1,6 +1,6 @@
 import { err, ok, type SourceRange, type Result, type Diagnostic } from "../source/index.js";
 import { hasNode, type SyntaxNode } from "../syntax/index.js";
-import type { Project, SourceDocument } from "../project/index.js";
+import type { Place, Project, ReadingOrder, SourceDocument } from "../project/index.js";
 import type { Analysis } from "../map/index.js";
 import type { ExternalProperty } from "../elaborate/index.js";
 import type { TextEdit, EditError } from "./types.js";
@@ -64,10 +64,11 @@ export class Changes {
   readonly diagnostics: Diagnostic[] = [];
   readonly documents: Map<string, SourceDocument>;
   readonly updatedText = new Map<string, string>();
-  readonly declared: ExternalProperty[] = [];
+  readonly declared = new Map<string, { property: ExternalProperty; place: Place }>();
   readonly configurations;
   constructor(
     readonly project: Project,
+    readonly order: ReadingOrder,
     readonly analyses: readonly Analysis[],
   ) {
     this.documents = new Map(project.documents.map((d) => [d.id, d]));
@@ -107,19 +108,21 @@ export class Changes {
     doc: SourceDocument,
     statement: readonly string[],
     parent?: SyntaxNode,
-    before?: SyntaxNode,
+    before?: number,
   ): Outcome {
-    const pos = before?.range.start ?? parent?.bodyRange?.end ?? doc.text.length;
+    const pos = before ?? parent?.bodyRange?.end ?? doc.text.length;
     const endline = newline(doc.text, pos);
     const pad = parent ? indentation(doc.text, parent.range.start) : "";
     const sibling = parent?.children[0];
     const adjacent = sibling ? indentation(doc.text, sibling.range.start) : "";
     let indent = adjacent.length > pad.length ? adjacent : pad + "    ";
     if (!parent) indent = "";
-    if (before) indent = indentation(doc.text, pos);
+    if (before !== undefined) indent = indentation(doc.text, pos);
     const lines = statement.join(endline + indent);
-    const prefix = pos && doc.text[pos - 1] !== "\n" ? endline : "";
-    const formatted = before ? lines + endline + indent : prefix + indent + lines + endline + pad;
+    const joins = before === undefined ? /[^\n]/ : /\w/;
+    const prefix = joins.test(doc.text[pos - 1] ?? "") ? endline : "";
+    const formatted =
+      prefix + (before === undefined ? indent + lines + endline + pad : lines + endline + indent);
     return this.add({ documentId: doc.id, start: pos, end: pos }, formatted);
   }
   finish(): Outcome<TextEdit[]> {

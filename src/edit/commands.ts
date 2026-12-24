@@ -5,7 +5,7 @@ import { failure, sameRange, type Changes, type Outcome } from "./changes.js";
 import { assign, override, editDeclaration } from "./properties.js";
 import { rename } from "./rename.js";
 import { render } from "./render.js";
-import { declare } from "./declare.js";
+import { checkDeclared, declare } from "./declare.js";
 import type { EditCommand } from "./types.js";
 type Command<K extends EditCommand["kind"]> = Extract<EditCommand, { kind: K }>;
 
@@ -51,7 +51,9 @@ function insert(
   const parsed = parseDocument(lines.join("\n"));
   if (parsed.diagnostics.length || parsed.nodes.length !== 1)
     return failure("invalid-component", "Invalid component or instance.");
-  return changes.insert(doc, lines, parent, before);
+  const offset = (parent ?? before)?.range.start ?? doc.text.length;
+  const usable = checkDeclared(changes, doc.id, offset, spec);
+  return usable.ok ? changes.insert(doc, lines, parent, before?.range.start) : usable;
 }
 function slot(node: SyntaxNode, key: Command<"replaceExpression">["slot"]) {
   if (!key || key === "expression") {
