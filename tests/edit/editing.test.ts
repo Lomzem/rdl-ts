@@ -344,6 +344,11 @@ test("copied and foreign syntax and instance targets cannot edit the project", (
     expect(prepare(p, [{ kind: "delete", target: node }], draft)).toMatchObject({
       error: { code: "stale-target" },
     });
+  for (const malformed of [{ documentId: "main" }, { documentId: "main", range: null }]) {
+    const command = { kind: "delete", target: malformed };
+    const result: unknown = Reflect.apply(prepare, undefined, [p, [command], draft]);
+    expect(result).toMatchObject({ error: { code: "stale-target" } });
+  }
   for (const i of [instance(q, "top.ctrl"), { ...instance(p, "top.ctrl") }])
     expect(
       prepare(p, [{ kind: "setInstanceProperty", target: i, property: "desc", expression: '"x"' }]),

@@ -16,12 +16,14 @@ import { Issues } from "./issues.js";
 import { Reader } from "./reader.js";
 import { readDefinition, recoverDocument, recoverExpression } from "./recovery.js";
 
-/** True if a document contains this node, and not only an equal one. */
+/** True if a document contains this node, and not only an equal one. Accepts any object. */
 export function hasNode(document: ParsedDocument, node: SyntaxNode): boolean {
+  const target: SourceRange | null | undefined = node.range;
+  if (!target) return false;
+  const { start, end } = target;
   let level: readonly SyntaxNode[] = document.nodes;
   while (level.length) {
     if (level.includes(node)) return true;
-    const { start, end } = node.range;
     level = level
       .filter(({ range }) => range.start <= start && end <= range.end)
       .flatMap((parent) => parent.children);
