@@ -55,17 +55,17 @@ function save(p: Project, commands: readonly EditCommand[], sourceOnly = false) 
   expect(next.documents[0]?.diagnostics).toEqual([]);
   return next;
 }
-test("literal escapes controls, quotes, backslashes, and Unicode", () => {
-  for (const value of [
+test("literals round-trip and use only the escapes that SystemRDL defines", () => {
+  const strings = [
     Array.from({ length: 32 }, (_, code) => String.fromCharCode(code)).join(""),
     '\\n\\t\\r\\b\\f\\u0001 "quoted" C:\\x \\',
     "😀\ud800\udfff",
-  ]) {
-    expect(unwrap(evaluateExpression(unwrap(parseExpression(literal(value)))))).toEqual({
-      kind: "string",
-      value,
-    });
-  }
+  ];
+  const evaluated = (source: string) => unwrap(evaluateExpression(unwrap(parseExpression(source))));
+  const elements = strings.map((value) => ({ kind: "string", value }) as const);
+  for (const element of elements) expect(evaluated(literal(element.value))).toEqual(element);
+  expect(evaluated(literal(strings))).toMatchObject({ kind: "array", elements });
+  expect(literal(['a\n\t\r"\\', ""])).toBe(`'{"a\n\t\r\\"\\\\", ""}`);
   expect(literal(false)).toBe("false");
   expect(literal(255n)).toBe("0xff");
   expect(literal(-5n)).toBe("(-5)");
@@ -662,6 +662,24 @@ test("declaring a property preserves the existing file and emits a parsed declar
     name: "note",
     components: ["reg", "field"],
   });
+});
+test("an inserted component keeps line breaks inside its strings", () => {
+  const p = project("addrmap top {\r\n    reg { field {} f; } a;\r\n};\r\n");
+  const desc = "one\ntwo\r\n three";
+  const child: ComponentSpec = {
+    kind: "field",
+    instance: "f",
+    properties: { desc: literal(desc) },
+  };
+  const next = save(p, [
+    {
+      kind: "insertComponent",
+      documentId: "main",
+      parent: target(p, "top"),
+      component: { kind: "reg", instance: "b", children: [child] },
+    },
+  ]);
+  expect(instance(next, "top.b.f").properties.desc).toMatchObject({ value: { value: desc } });
 });
 test("a nested instance with the selected top name can be renamed independently", () => {
   const original = "addrmap top { reg { field {} top; } rr; };";

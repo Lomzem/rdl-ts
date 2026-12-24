@@ -16,7 +16,7 @@ function create(changes: Changes, c: Command<"createDocument">): Outcome {
     if (!config) return failure("unknown-configuration", "Unknown root configuration: " + id);
     config.roots.push(c.documentId);
   }
-  const text = (c.components ?? []).map((item) => render(item)).join("\n\n");
+  const text = (c.components ?? []).map((item) => render(item).join("\n")).join("\n\n");
   changes.updatedText.set(c.documentId, text ? text + "\n" : "");
   return ok(undefined);
 }
@@ -26,7 +26,7 @@ function insert(
 ): Outcome {
   const doc = changes.documents.get(c.documentId);
   if (!doc) return failure("missing-document", "Select an existing document.");
-  if (c.kind === "declareProperty") return changes.insert(doc, declaration(c.property));
+  if (c.kind === "declareProperty") return changes.insert(doc, [declaration(c.property)]);
   const { parent, before } = c;
   for (const node of [parent, before]) {
     if (node === undefined) continue;
@@ -46,11 +46,11 @@ function insert(
       return failure("invalid-anchor", "Select a direct statement in this body.");
   }
   const spec = c.kind === "insertComponent" ? c.component : c.instance;
-  const text = render(spec);
-  const parsed = parseDocument(text);
+  const lines = render(spec);
+  const parsed = parseDocument(lines.join("\n"));
   if (parsed.diagnostics.length || parsed.nodes.length !== 1)
     return failure("invalid-component", "Invalid component or instance.");
-  return changes.insert(doc, text, parent, before);
+  return changes.insert(doc, lines, parent, before);
 }
 function slot(node: SyntaxNode, key: Command<"replaceExpression">["slot"]) {
   if (!key || key === "expression") {

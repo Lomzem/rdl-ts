@@ -66,7 +66,12 @@ export class Changes {
     this.edits.push({ ...range, text: saved + text });
     return ok(undefined);
   }
-  insert(doc: SourceDocument, text: string, parent?: SyntaxNode, before?: SyntaxNode): Outcome {
+  insert(
+    doc: SourceDocument,
+    statement: readonly string[],
+    parent?: SyntaxNode,
+    before?: SyntaxNode,
+  ): Outcome {
     const pos = before?.range.start ?? parent?.bodyRange?.end ?? doc.text.length;
     const endline = newline(doc.text, pos);
     const pad = parent ? indentation(doc.text, parent.range.start) : "";
@@ -75,7 +80,7 @@ export class Changes {
     let indent = adjacent.length > pad.length ? adjacent : pad + "    ";
     if (!parent) indent = "";
     if (before) indent = indentation(doc.text, pos);
-    const lines = text.split(/\r?\n/).join(endline + indent);
+    const lines = statement.join(endline + indent);
     const prefix = pos && doc.text[pos - 1] !== "\n" ? endline : "";
     const formatted = before ? lines + endline + indent : prefix + indent + lines + endline + pad;
     return this.add({ documentId: doc.id, start: pos, end: pos }, formatted);
