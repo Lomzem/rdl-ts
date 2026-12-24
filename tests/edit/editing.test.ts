@@ -776,6 +776,49 @@ test("removing an instance property affects only the assignment to that instance
     error: { code: "missing-target" },
   });
 });
+test.each(
+  ["\n", "\r\n"].flatMap((eol) =>
+    [
+      ['    name = "x";', []],
+      ['\t  name = "x"; \t', []],
+      ['    name = "x"; desc = "y";', []],
+      ['    name = "x"; // keep', ["     // keep"]],
+      ['    /* keep */ name = "x";', ["    /* keep */ "]],
+      ['    name = "x"; reg { field {} f; } b;', ["     reg { field {} f; } b;"]],
+      ["    name =", '        "x";', []],
+    ].map((lines) => ({ eol, before: lines.slice(0, -1), after: lines.at(-1) ?? [] })),
+  ),
+)("removing assignments removes only the lines that they leave empty: %j", (row) => {
+  const { eol, before, after } = row;
+  const file = (lines: readonly (string | readonly string[])[]) =>
+    ["addrmap top {", ...lines.flat(), "    reg { field {} f; } a;", "};", ""].join(eol);
+  const p = project(file(before));
+  const component = target(p, "top");
+  assert(component.kind === "component");
+  const names = component.body.flatMap((node) =>
+    node.kind === "assignment" ? [node.property] : [],
+  );
+  const next = save(
+    p,
+    names.map((property) => ({ kind: "removeProperty", target: component, property })),
+  );
+  expect(text(next)).toBe(file([after]));
+});
+test("a component can replace the assignment that it is inserted before", () => {
+  const p = project('addrmap top {\n    name = "x";\n    reg { field {} f; } a;\n};\n');
+  const top = target(p, "top");
+  assert(top.kind === "component");
+  const component: ComponentSpec = {
+    kind: "reg",
+    instance: "b",
+    children: [{ kind: "field", instance: "f" }],
+  };
+  const next = save(p, [
+    { kind: "insertComponent", documentId: "main", parent: top, before: top.body[0], component },
+    { kind: "removeProperty", target: top, property: "name" },
+  ]);
+  expect(instance(next, "top").children.map(({ name }) => name)).toEqual(["b", "a"]);
+});
 test("one edit changes a property type and all of its values", () => {
   const p = project(
     'property group { type = string; component = reg; default = "none"; };\n' +

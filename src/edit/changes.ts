@@ -30,8 +30,37 @@ function newline(text: string, pos: number) {
   const near = after < 0 ? text.lastIndexOf("\n", pos - 1) : after;
   return text[near - 1] === "\r" ? "\r\n" : "\n";
 }
+/** Extends the removals that would leave an empty line, so that they remove the line. */
+function wholeLines(text: string, edits: readonly TextEdit[], removals: ReadonlySet<TextEdit>) {
+  const result: TextEdit[] = [];
+  for (let i = 0; i < edits.length;) {
+    const group = edits.slice(i, i + 1);
+    for (const next of edits.slice(++i)) {
+      const last = group.at(-1);
+      if (!last || !removals.has(last) || !removals.has(next)) break;
+      if (/\S|\n/.test(text.slice(last.end, next.start))) break;
+      group.push(next);
+      i++;
+    }
+    const [first] = group,
+      last = group.at(-1);
+    if (!first || !last) break;
+    const start = text.lastIndexOf("\n", first.start - 1) + 1,
+      feed = text.indexOf("\n", last.end),
+      end = feed + 1;
+    const alone =
+      removals.has(first) &&
+      feed >= 0 &&
+      !/\S/.test(text.slice(start, first.start) + text.slice(last.end, end)) &&
+      (result.at(-1)?.end ?? 0) <= start;
+    if (alone) result.push({ ...first, start, end });
+    else result.push(...group);
+  }
+  return result;
+}
 export class Changes {
   readonly edits: TextEdit[] = [];
+  private readonly removals = new Set<TextEdit>();
   readonly diagnostics: Diagnostic[] = [];
   readonly documents: Map<string, SourceDocument>;
   readonly updatedText = new Map<string, string>();
@@ -68,6 +97,12 @@ export class Changes {
     this.edits.push({ ...range, text: saved + text });
     return ok(undefined);
   }
+  removeStatement(range: SourceRange): Outcome {
+    const removed = this.add(range, "", true),
+      edit = this.edits.at(-1);
+    if (removed.ok && edit?.text === "") this.removals.add(edit);
+    return removed;
+  }
   insert(
     doc: SourceDocument,
     statement: readonly string[],
@@ -90,9 +125,10 @@ export class Changes {
   finish(): Outcome<TextEdit[]> {
     const result: TextEdit[] = [];
     for (const doc of this.documents.values()) {
-      const local = this.edits
+      const sorted = this.edits
         .filter((e) => e.documentId === doc.id)
         .sort((a, b) => a.start - b.start || a.end - b.end);
+      const local = wholeLines(doc.text, sorted, this.removals);
       let offset = 0,
         text = "";
       for (const e of local) {

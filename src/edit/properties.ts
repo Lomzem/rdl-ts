@@ -52,7 +52,7 @@ export function editDeclaration(
     const range = valueRange(doc, attr);
     if (!range) return failure("uncertain-target", "Missing attribute expression.");
     if (value && doc.text.slice(range.start, range.end) === value) continue;
-    const edited = value ? changes.add(range, value) : changes.add(attr.range, "", true);
+    const edited = value ? changes.add(range, value) : changes.removeStatement(attr.range);
     if (!edited.ok) return edited;
   }
   return ok(undefined);
@@ -79,7 +79,7 @@ export function assign(
   if (a?.recovered) return failure("uncertain-target", "Unreliable assignment boundaries.");
   if (command.kind === "removeProperty" || command.kind === "removeInstanceProperty")
     return a
-      ? changes.add(a.range, "", true)
+      ? changes.removeStatement(a.range)
       : failure("missing-target", "No explicit assignment here.");
   const value = command.expression;
   const suffix = value === undefined ? "" : " = " + value;
