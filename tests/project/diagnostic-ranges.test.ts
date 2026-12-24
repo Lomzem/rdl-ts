@@ -66,7 +66,7 @@ test.each([
   const { diagnostics } = parseDocument(marked.replace("^", ""));
   expect(positions(diagnostics, "syntax.expression")).toContainEqual([gap, gap]);
 });
-test("truncated and corrupted sources report ranges inside their files", () => {
+test("truncated and corrupted sources report ranges inside their files", async () => {
   for (const text of valid) {
     assert.equal(compileWithLibrary(text).status, "valid");
     for (let end = 0; end <= text.length; end++) check(text.slice(0, end));
@@ -77,7 +77,7 @@ test("truncated and corrupted sources report ranges inside their files", () => {
   );
   const change = fc.record({ at: fc.nat(), remove: fc.nat(12), insert: junk });
   const changes = fc.array(change, { minLength: 1, maxLength: 4 });
-  fc.assert(
+  await fc.assert(
     fc.property(fc.constantFrom(...valid), changes, (source, edits) => {
       let text = source;
       for (const { at, remove, insert } of edits) {
