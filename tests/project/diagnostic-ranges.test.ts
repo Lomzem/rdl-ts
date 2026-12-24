@@ -66,7 +66,14 @@ test.each([
   const { diagnostics } = parseDocument(marked.replace("^", ""));
   expect(positions(diagnostics, "syntax.expression")).toContainEqual([gap, gap]);
 });
-test("truncated and corrupted sources report ranges inside their files", async () => {
+test.each(['addrmap top { name = "abc', "addrmap top { reg { field {} f["])(
+  "a value cut off by the end of the file is one syntax error: %s",
+  (text) => {
+    const errors = parseDocument(text).diagnostics.filter((d) => d.range?.start === text.length);
+    expect(errors.map((d) => d.code)).toEqual(["syntax.parse"]);
+  },
+);
+test("truncated and corrupted sources finish with every range inside its file", async () => {
   for (const text of valid) {
     assert.equal(compileWithLibrary(text).status, "valid");
     for (let end = 0; end <= text.length; end++) check(text.slice(0, end));

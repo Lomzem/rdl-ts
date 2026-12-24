@@ -14,19 +14,20 @@ export class Issues {
     }
     return low;
   }
+  /** The issues that start in a range. An empty range has only the empty issues at its position. */
   within(range: SourceRange): readonly Diagnostic[] {
     if (!this.sorted.length) return none;
     const result: Diagnostic[] = [];
     for (let i = this.first(range); i < this.sorted.length; i++) {
       const d = this.sorted[i];
-      if (!d?.range || d.range.start >= range.end) break;
-      result.push(d);
+      if (!d?.range || d.range.start >= Math.max(range.end, range.start + 1)) break;
+      if (d.range.start < range.end || d.range.end === range.start) result.push(d);
     }
     return result;
   }
   any(range: SourceRange): boolean {
     if (!this.sorted.length) return false;
     const nearest = this.sorted[this.first(range)]?.range;
-    return nearest !== undefined && nearest.start < range.end;
+    return nearest !== undefined && (nearest.start < range.end || this.within(range).length > 0);
   }
 }
