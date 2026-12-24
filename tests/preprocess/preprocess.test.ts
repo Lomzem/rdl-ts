@@ -109,6 +109,27 @@ describe("captured source preprocessing", () => {
     expect(result.complete).toBe(false);
     expect(result.diagnostics.map((d) => d.code)).toContain(code);
   });
+  test("limits what a small input can multiply into, but not the size of a supplied file", () => {
+    const line = "// " + "x".repeat(5_000) + "\n";
+    const large = run(line.repeat(500));
+    expect(large.complete).toBe(true);
+    expect(unit(large).text.length).toBe(line.length * 500);
+    const steps = Array.from({ length: 12 }, (_, i) => i);
+    const macros = steps.map((i) => "`define M" + (i + 1) + " `M" + i + " `M" + i + "\n").join("");
+    const files = steps.map((i) => ({
+      id: "f" + (i + 1),
+      text: '`include "f' + i + '"\n`include "f' + i + '"\n',
+    }));
+    const includes = files.map(({ id }, i) => ({ from: id, request: "f" + i, to: "f" + i }));
+    const bombs = [
+      run("`define M0 " + "x".repeat(5_000) + "\n" + macros + "`M12"),
+      preprocess({ files: [{ id: "f0", text: line }, ...files], includes, roots: ["f12"] }),
+    ];
+    for (const result of bombs) {
+      expect(result.gaps.map((gap) => gap.code)).toEqual(["expansion-limit"]);
+      expect(unit(result).text.length).toBeLessThanOrEqual(2_000_000 + line.length);
+    }
+  });
   test("caps include recursion and expanded output", () => {
     const configuration = { ...config, includes: [{ from: "main", request: "self", to: "main" }] };
     expect(

@@ -18,6 +18,15 @@ import {
   directives,
   directiveText,
 } from "./scanner.js";
+/** The default limit for text from macros and repeated files, which a small input can multiply. */
+const REPEATED_CHARACTERS = 2_000_000;
+interface Budget {
+  remaining: number;
+  repeated: number;
+  readonly files: Set<string>;
+  workRemaining: number;
+  exhausted: boolean;
+}
 const special = /[`"\\/<]/g;
 interface Conditional {
   parent: boolean;
@@ -31,7 +40,9 @@ export function preprocess(input: PreprocessInput): PreprocessResult {
   const diagnostics: Diagnostic[] = [];
 
   const remaining = input.limits?.expandedCharacters ?? DEFAULT_LIMITS.expandedCharacters;
-  const budget = { remaining, exhausted: false, workRemaining: Math.max(1, remaining) * 8 };
+  const repeated = input.limits?.expandedCharacters ?? REPEATED_CHARACTERS;
+  const workRemaining = Math.max(1, repeated) * 8 + (remaining - repeated);
+  const budget = { remaining, repeated, files: new Set<string>(), workRemaining, exhausted: false };
   const units: ExpandedUnit[] = [];
   for (const root of input.roots) {
     const run = new Expansion(input, files, diagnostics, budget);
@@ -54,7 +65,7 @@ class Expansion {
     readonly input: PreprocessInput,
     readonly files: Map<string, string>,
     readonly diagnostics: Diagnostic[],
-    readonly budget: { remaining: number; workRemaining: number; exhausted: boolean },
+    readonly budget: Budget,
   ) {
     this.macros = new Map(
       Object.entries(input.macros ?? {}).map(([name, body]) => [name, { body }]),
@@ -65,6 +76,7 @@ class Expansion {
   readonly origins: ExpansionOrigin[] = [];
   length = 0;
   callDepth = 0;
+  repeating = false;
   report = (
     code: string,
     message: string,
@@ -88,12 +100,15 @@ class Expansion {
     logical?: { readonly file: string; readonly line: number },
   ) => {
     if (!text || this.budget.exhausted) return;
-    if (text.length > this.budget.remaining) {
+    const repeated = generated || this.repeating,
+      { budget } = this;
+    if (text.length > Math.min(budget.remaining, repeated ? budget.repeated : Infinity)) {
       this.report("expansion-limit", "Expanded character limit exceeded.", source);
-      this.budget.exhausted = true;
+      budget.exhausted = true;
       return;
     }
-    this.budget.remaining -= text.length;
+    budget.remaining -= text.length;
+    if (repeated) budget.repeated -= text.length;
     this.chunks.push(text);
     const previous = this.origins.at(-1);
     if (
@@ -175,15 +190,8 @@ class Frame {
       );
       return;
     }
-    if (!this.generatedSource) {
-      const perl = this.text.indexOf("<%");
-      if (perl >= 0)
-        this.run.report("unsupported-perl", "Embedded Perl execution is unsupported.", {
-          documentId: this.documentId,
-          start: perl,
-          end: Math.min(this.text.length, perl + 2),
-        });
-    }
+    const { repeating } = this.run;
+    if (!this.generatedSource) this.enterFile();
     for (let i = 0; i < this.text.length && !this.run.budget.exhausted;) {
       const start = i;
       if (--this.run.budget.workRemaining < 0) {
@@ -261,8 +269,21 @@ class Frame {
         this.range(this.text.length, this.text.length),
       );
     this.run.callDepth--;
+    this.run.repeating = repeating;
   }
 
+  private enterFile() {
+    const { files } = this.run.budget;
+    this.run.repeating ||= files.has(this.documentId);
+    files.add(this.documentId);
+    const perl = this.text.indexOf("<%");
+    if (perl >= 0)
+      this.run.report("unsupported-perl", "Embedded Perl execution is unsupported.", {
+        documentId: this.documentId,
+        start: perl,
+        end: Math.min(this.text.length, perl + 2),
+      });
+  }
   private appendDirectiveSeparator(location: SourceRange) {
     if (this.active()) this.run.append(" ", location, true, this.chain);
   }
@@ -337,7 +358,7 @@ class Frame {
   private capture(value: string, location: SourceRange, start: number, links: Set<SourceRange>) {
     const { chunks, origins } = this.run;
     const oldLength = this.run.length;
-    const oldRemaining = this.run.budget.remaining;
+    const { remaining, repeated } = this.run.budget;
     const chunkCount = chunks.length,
       originCount = origins.length;
     new Frame(
@@ -355,7 +376,8 @@ class Frame {
       for (const link of origin.chain?.slice(this.chain.length) ?? []) links.add(link);
     }
     this.run.length = oldLength;
-    this.run.budget.remaining = oldRemaining;
+    this.run.budget.remaining = remaining;
+    this.run.budget.repeated = repeated;
     return result;
   }
   private include(argument: string, location: SourceRange, start: number) {
@@ -448,8 +470,9 @@ class Frame {
       ...(macro.source ? [macro.source] : []),
       ...argumentOrigins,
     ];
-    const body = substitute(macro.body, values, this.run.budget.remaining);
-    if (body === undefined || body.length > this.run.budget.remaining) {
+    const room = Math.min(this.run.budget.remaining, this.run.budget.repeated);
+    const body = substitute(macro.body, values, room);
+    if (body === undefined || body.length > room) {
       this.run.report("expansion-limit", "Expanded character limit exceeded.", invocation);
       this.run.budget.exhausted = true;
       return i;

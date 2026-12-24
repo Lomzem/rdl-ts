@@ -27,8 +27,8 @@ export interface Limits {
 }
 export const DEFAULT_LIMITS: Limits = Object.freeze({
   includeDepth: 64,
-  expandedCharacters: 2_000_000,
-  instances: 100_000,
+  expandedCharacters: 32_000_000,
+  instances: 600_000,
   syntaxDepth: 64,
   expressionWork: 8_000_000,
   bitWidth: 1_000_000,
