@@ -196,7 +196,7 @@ function evaluateInScope(
 /** Replaces an enumerator by its number if the type needs a number. */
 export function toNumber(run: Session, type: string, v: RdlValue, range?: SourceRange) {
   if (v.kind !== "enum" || isReservedEnumType(v.enumName)) return v;
-  if (!/^(?:boolean|bit|longint)\b/u.test(type)) return v;
+  if (!/^(?:boolean|bit|longint|number)\b/u.test(type)) return v;
   run.report(
     "property.enum",
     `'${v.memberName}' needs a cast to a number.`,

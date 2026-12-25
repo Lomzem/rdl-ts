@@ -23,7 +23,7 @@ import { reportRivals } from "./rivals.js";
 import type { Udp } from "./types.js";
 import { slotOf, type Scope } from "./scope.js";
 import { builtinProperties, isBuiltinPropertyType } from "./properties.js";
-import { evaluate, parseOption, enumeration } from "./expressions.js";
+import { evaluate, parseOption, enumeration, toNumber } from "./expressions.js";
 import { checkStruct, checkType, convert } from "./structs.js";
 
 function addUdp(run: Session, udp: Udp) {
@@ -180,7 +180,8 @@ function auditUninstantiated(
   const ast = node.expression?.ast;
   if (!ast || isUnknown(run, s, ast)) return;
   const v = evaluate(run, s, ast, true, rule.type);
-  if (v) convert(run, udp?.scope ?? s, rule.type, v, node.range, s);
+  const known = v && toNumber(run, rule.type, v, node.range);
+  if (known) convert(run, udp?.scope ?? s, rule.type, known, node.range, s);
 }
 export function audit(
   run: Session,

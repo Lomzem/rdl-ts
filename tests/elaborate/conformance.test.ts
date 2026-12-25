@@ -100,6 +100,13 @@ describe("independent SystemRDL conformance fixtures", () => {
     ]);
     expect(warned("addrmap top {reg {field {} own;} a;reg A {field {} f;};A b;};")[1]).toEqual([]);
   });
+  test("an enumerator is a number in a component without an instance too", () => {
+    const report = analyze(
+      "enum E {one=1;};property p {type=number;component=field;};field Unused {reset=E::one;p=E::one;};addrmap top {reg {field {} f;} c;};",
+    );
+    expect(report.status).toBe("valid");
+    expect(report.diagnostics.map(({ code }) => code)).toEqual(["property.enum", "property.enum"]);
+  });
   test("5.1.4 rejects a UDP assignment before its declaration", () => {
     rejects(
       "reg word { field { custom=1; } data; }; property custom {type=bit;component=field;}; addrmap top {word ctrl;};",
