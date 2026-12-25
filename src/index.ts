@@ -5,7 +5,6 @@ export type {
   SourcePosition,
   SourceLocation,
   SourceProvenance,
-  ExpansionOrigin,
   Diagnostic,
   DiagnosticSeverity,
   CoverageGap,

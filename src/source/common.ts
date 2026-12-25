@@ -5,7 +5,7 @@ export interface Diagnostic {
   readonly provenance?: SourceProvenance;
   readonly code: string;
   readonly severity: DiagnosticSeverity;
-  readonly phase: "syntax" | "preprocess" | "semantic" | "custom" | "resource";
+  readonly phase: "syntax" | "preprocess" | "semantic" | "resource";
   readonly message: string;
   readonly range?: SourceRange;
   readonly related?: readonly SourceRange[];
@@ -16,7 +16,6 @@ export interface Diagnostic {
    * statement, or this error is about the content or the name of the malformed one.
    */
   readonly cause?: SourceRange;
-  readonly origin?: string;
 }
 export type DiagnosticSeverity = "error" | "warning" | "info";
 export interface CoverageGap {
