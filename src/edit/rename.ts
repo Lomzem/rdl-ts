@@ -1,7 +1,7 @@
 import { ok, type SourceRange } from "../source/index.js";
 import { pathAt, type SyntaxNode } from "../syntax/index.js";
 import type { Analysis, SymbolReference } from "../map/index.js";
-import { inputOf, type Project, type SourceDocument } from "../project/index.js";
+import { inputOf, type SourceDocument } from "../project/index.js";
 import type { EditCommand } from "./types.js";
 import { sameRange, failure, type Changes, type Outcome, type Shifts } from "./changes.js";
 import { meaningOf } from "./meaning.js";
@@ -117,8 +117,11 @@ const captured = (range: SourceRange) =>
 const nodeAt = (doc: SourceDocument, start: number) =>
   pathAt(doc, start).find((node) => "nameRange" in node && node.nameRange?.start === start);
 /** Checks the names that no analysis uses. */
-export function checkNames(changes: Changes, next: Project, shifts: Shifts): Outcome {
-  const documents = new Map(next.documents.map((doc) => [doc.id, doc]));
+export function checkNames(
+  changes: Changes,
+  documents: ReadonlyMap<string, SourceDocument>,
+  shifts: Shifts,
+): Outcome {
   const scopes = new Scopes(documents);
   for (const { name, definition, unused } of changes.renames) {
     const place = shifts.translated(definition),

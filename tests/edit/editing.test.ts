@@ -207,6 +207,37 @@ test("rename follows hierarchical references through comments and preserves layo
     after: { address: 0n },
   });
 });
+test.each([
+  ["R r1, r2;", "r1", ["r1", "r2 4 0"]],
+  ["R r1, r2;", "r2", ["r2"]],
+  ["R r1 @0, r2 @4;", "r1", ["r1"]],
+  ["R r1, r2, r3;", "r1", ["r1", "r2 4 0", "r3 8 4"]],
+  ["R r1, r2, r3;", "r1 r3", ["r1", "r2 4 0", "r3"]],
+  ["external R r1, r2, r3;", "r1 r2", ["r1", "r2", "r3 8 0"]],
+  ["reg {field {} f;} r1, r2;", "r1", ["r1", "r2 4 0"]],
+  ["R r1; R r2; R r3;", "r2", ["r2", "r3 8 4"]],
+])("a delete from %j of %s keeps the others", (body, names, expected) => {
+  const p = project(`reg R {field {} f;};addrmap top {${body}R last @0x100;};`);
+  const deleted = names.split(" ");
+  const c = unwrap(
+    prepare(
+      p,
+      deleted.map((name) => ({ kind: "delete", target: target(p, name) })),
+    ),
+  );
+  const changes = c.layoutChanges
+    .filter(({ path }) => /^top\.r\d$/.test(path))
+    .map(({ path, before, after }) => [path.slice(4), after && before?.address, after?.address]);
+  expect(changes.map((x) => x.filter((v) => v !== undefined).join(" ")).sort()).toEqual(expected);
+});
+test("a renamed instance of a list stays the same instance", () => {
+  const p = project("reg R {field {} f;};addrmap top {R a, b;};");
+  const c = unwrap(prepare(p, [{ kind: "rename", target: target(p, "b"), name: "c" }]));
+  expect(c.layoutChanges.map(({ path, previousPath }) => [previousPath, path])).toEqual([
+    ["top.b", "top.c"],
+    ["top.b.f", "top.c.f"],
+  ]);
+});
 test("delete and recreate the same path reports removal and addition separately", () => {
   const p = project("addrmap top { reg { field {} f; } a; };");
   const c = unwrap(

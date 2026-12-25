@@ -94,7 +94,8 @@ export function prepare(
   );
   if (!next.ok) return next;
   const shifts = new Shifts(edits.value);
-  const named = checkNames(changes, next.value, shifts);
+  const documents = new Map(next.value.documents.map((doc) => [doc.id, doc]));
+  const named = checkNames(changes, documents, shifts);
   if (!named.ok) return named;
   const analyses = nullRecord<Analysis>();
   const layoutChanges: LayoutChange[] = [];
@@ -108,7 +109,9 @@ export function prepare(
       const bindings = checkBindings(old, after, shifts, complete);
       if (!bindings.ok) return bindings;
     }
-    for (const change of compare(id, old, after, shifts)) layoutChanges.push(change);
+    const from = { analysis: old, documents: changes.documents },
+      to = { analysis: after, documents };
+    for (const change of compare(id, from, to, shifts)) layoutChanges.push(change);
     for (const d of after.diagnostics) diagnostics.push(d);
   }
   if (!before.value.size)
