@@ -193,6 +193,13 @@ test.each<[string, before: string, first: string, last: string, after: string]>(
     "reg {field {reset=1;} f;} a;",
     "};",
   ],
+  [
+    "a register in a field moves",
+    `${register}field F {B b;};addrmap top {reg {${field}} first;`,
+    "",
+    "B a;",
+    "reg {F f;} c;};",
+  ],
   ...["b ) C x", "} C b", "C b ,"].map((use): [string, string, string, string, string] => [
     `the type is in a malformed statement: ${use}`,
     "addrmap top {\n  ",
