@@ -177,13 +177,13 @@ test("every object that an analysis or a parse exposes is frozen", () => {
   );
   pending.push(compile(broken), parseDocument(broken), parseDocument(source));
   pending.push(unwrap(parseExpression("a[1] + pair'{b: 2}")));
-  const seen = new Set<unknown>();
+  const seen = new Set<unknown>([Object.prototype, Array.prototype, Function.prototype]);
   while (pending.length) {
     const value = pending.pop();
     if (typeof value !== "object" || value === null || seen.has(value)) continue;
     seen.add(value);
     if (!Object.isFrozen(value)) throw new Error("Not frozen: " + Object.keys(value).join());
     const nested: unknown[] = Object.values(value);
-    pending.push(...nested);
+    pending.push(Object.getPrototypeOf(value), ...nested);
   }
 });

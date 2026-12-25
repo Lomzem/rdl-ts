@@ -71,3 +71,4 @@ export class FieldProperties {
 }
 Object.setPrototypeOf(FieldProperties.prototype, null);
 Reflect.deleteProperty(FieldProperties.prototype, "constructor");
+Object.freeze(FieldProperties.prototype);
