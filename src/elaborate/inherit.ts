@@ -15,19 +15,11 @@ function resetSignal(d: Draft, signals: Signals) {
   return signals.get(undefined);
 }
 function collect(run: Session, marker: string) {
-  const domains = new Set<Draft | undefined>(),
-    signals: Signals = new Map();
+  const signals: Signals = new Map();
   for (const d of run.paths.values()) {
     if (d.kind !== "signal" || !flag(d, marker) || !flag(d, "ispresent")) continue;
-    let domain = d.parent;
-    while (domain && domain.kind !== "addrmap") domain = domain.parent;
-    if (domains.has(domain))
-      run.report(
-        "signal.reset-duplicate",
-        "Duplicate " + marker + " in address map domain.",
-        d.syntax.range,
-      );
-    domains.add(domain);
+    if (signals.has(d.parent))
+      run.report("signal.reset-duplicate", `Duplicate ${marker} in one body.`, d.syntax.range);
     signals.set(d.parent, d);
   }
   return signals;
@@ -60,7 +52,9 @@ export function inherit(run: Session) {
         );
       if (!d.nonsticky && !flag(d, "sticky") && builtin(d, "stickybit"))
         setProperty(d, "stickybit", derivedTrue);
-    } else if (d.interruptType || d.nonsticky)
-      run.report("interrupt.modifier", "Interrupt modifiers require intr=true.", d.syntax.range);
+    } else {
+      d.interruptType = undefined;
+      d.nonsticky = false;
+    }
   }
 }

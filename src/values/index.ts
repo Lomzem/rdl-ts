@@ -4,6 +4,7 @@ export {
   bitLength,
   coerceValue,
   integerValue,
+  isReservedEnumType,
   reservedEnumValue,
   smallDecimal,
 } from "./scalars.js";

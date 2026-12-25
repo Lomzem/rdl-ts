@@ -9,7 +9,7 @@ import {
   type SourceProvenance,
 } from "../source/index.js";
 import type { PreprocessResult, ExpandedUnit } from "../preprocess/index.js";
-import type { PropertyValue, SymbolReference } from "../map/index.js";
+import type { PropertyValue, RdlValue, SymbolReference } from "../map/index.js";
 import type { SyntaxNode, ComponentNode } from "../syntax/index.js";
 import { Drafts } from "./drafts.js";
 import { Scope } from "./scope.js";
@@ -77,7 +77,7 @@ export class Session {
   readonly instantiated = new Set<ComponentNode>();
   readonly repeated = new Set<ComponentNode>();
   /** The value of each assignment that is the same for all instances of a repeated component. */
-  readonly constants = new Map<object, PropertyValue>();
+  readonly constants = new Map<object, PropertyValue & { state: "known" }>();
   readonly evaluating = new Set<SyntaxNode>();
   readonly diagnostics = new Map<string, Diagnostic>();
   readonly gaps: CoverageGap[];
@@ -132,7 +132,7 @@ export class Session {
     this.exhausted = true;
     return false;
   }
-  warn(code: string, message: string, { range }: SyntaxNode) {
+  warn(code: string, message: string, { range }: { range: SourceRange }) {
     this.report(code, message, range, false, "warning");
   }
   report(
@@ -202,6 +202,9 @@ export function int(d: Draft, name: string, fallback = 0n) {
 export function flag(d: Draft, name: string) {
   const v = value(d, name);
   return v?.kind === "boolean" && v.value;
+}
+export function enabled(v?: RdlValue) {
+  return v !== undefined && (v.kind !== "boolean" || v.value);
 }
 export function member(d: Draft, name: string) {
   const v = value(d, name);

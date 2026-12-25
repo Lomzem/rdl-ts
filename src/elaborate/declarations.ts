@@ -204,7 +204,10 @@ export function audit(
     }
     if (node.kind !== "assignment") continue;
     if (!node.default) {
-      const key = node.target ? node.target + "->" + node.property : node.property;
+      const { modifier, property } = node;
+      // An interrupt can have an edge and `nonsticky`, but one assignment takes only one of them.
+      const part = modifier && (modifier === "nonsticky" ? " nonsticky" : " edge");
+      const key = (node.target ? node.target + "->" : "") + property + (part ?? "");
       if (assigned.has(key))
         run.report(
           "property.duplicate",

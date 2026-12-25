@@ -40,10 +40,8 @@ const cases: [string, string][] = [
   ["field.placement", top("reg {field {} f @ 4;} ctrl;")],
   ["signal.range", top("signal {} data[3:0];" + word)],
   ["root.instance", word + top()],
-  ["field.accesswidth", top("reg {accesswidth=8;field {} f[9:6];} ctrl;")],
   ["bridge.invalid", top("bridge;" + word)],
   ["bridge.invalid", top("addrmap {bridge;" + word + "} inner;")],
-  ["bridge.invalid", top("reg {shared;field {} f;} ctrl;")],
   ["property.type", "enum E {VAL=0 {desc=3;};};" + top()],
   ["type.unsupported", "struct S {precedencetype p;};" + top()],
   ["type.unsupported", "addrmap top #(precedencetype P=sw){" + word + "};"],
@@ -62,6 +60,14 @@ const cases: [string, string][] = [
     "unsupported.runtime-reference",
     top("signal {} sel;reg {field {} a,b,c;} ctrl;ctrl.c->next=sel?ctrl.a:ctrl.b;"),
   ],
+  ["reference.property", top("reg {field {counter=false;} a;field {next=a->overflow;} b;} ctrl;")],
+  ["reference.property", top("reg {field {} a;field {next=a->we;} b;} ctrl;")],
+  [
+    "reference.width",
+    top("reg {field {} step[9];field {counter;incrvalue=step;} count[8];} ctrl;"),
+  ],
+  ["interrupt.modifier", top("reg {field {posedge intr=false;} f;} ctrl;")],
+  ["property.duplicate", top("reg {field {posedge intr;negedge intr;} f;} ctrl;")],
   ["udp.type", "property link {type=signal;component=field;};" + top()],
 ];
 for (const [code, text] of cases)
@@ -125,12 +131,11 @@ test("virtual register size, stride, occupied span and overlap", () => {
   expect(codes(memory("reg {field {} f;} data[2] @1 +=8;"))).toContain("memory.bounds");
   expect(codes(memory("reg {field {} f;} a @0,b @2;"))).toContain("memory.overlap");
 });
-test("virtual fields must have identical access and no software side effects", () => {
-  expect(codes(memory("reg {field {sw=r;} f;} ctrl;"))).toContain("memory.access");
+test("virtual fields must have no software side effects", () => {
   for (const effect of ["onread=rclr", "onwrite=woclr", "rclr", "rset", "woclr", "woset"])
     expect(codes(memory("reg {field {" + effect + ";} f;} ctrl;"))).toContain("memory.sideeffect");
 });
-test("reset selection uses declaration scope first, and uniqueness covers the whole address map", () => {
+test("reset selection uses declaration scope first, then the nearest signal", () => {
   const { map } = valid(
     "signal {field_reset;} global_rst; field F {};" +
       top("signal {field_reset;} local_rst;reg {F f;} ctrl;"),
@@ -138,12 +143,57 @@ test("reset selection uses declaration scope first, and uniqueness covers the wh
   expect(map.find("top.ctrl.f")?.properties.resetsignal).toMatchObject({
     value: { path: [{ name: "global_rst" }] },
   });
+  const nested = valid(
+    top("signal {field_reset;} rst;reg {signal {field_reset;} other;field {} f;} ctrl;"),
+  ).map;
+  expect(nested.find("top.ctrl.f")?.properties.resetsignal).toMatchObject({
+    value: { path: [{ name: "top" }, { name: "ctrl" }, { name: "other" }] },
+  });
   for (const marker of ["field_reset", "cpuif_reset"])
-    expect(
-      codes(
-        top("signal {" + marker + ";} rst;reg {signal {" + marker + ";} other;field {} f;} ctrl;"),
-      ),
-    ).toContain("signal.reset-duplicate");
+    expect(codes(top(`signal {${marker};} a;signal {${marker};} b;${word}`))).toContain(
+      "signal.reset-duplicate",
+    );
+});
+test.each([
+  ["field.accesswidth", top("reg {accesswidth=8;field {} f[9:6];} ctrl;")],
+  ["field.access", top("reg {field {sw=rw;hw=w;} f;} ctrl;")],
+  ["memory.access", memory("reg {field {sw=r;} f;} ctrl;")],
+  ["bridge.shared", top("reg {shared;field {} f;} ctrl;")],
+  [
+    "bridge.shared",
+    top("bridge;addrmap {reg {shared;field {} f;} a;} x;addrmap {" + word + "} y;"),
+  ],
+  ["property.enum", "enum E {A=0;B=1;};" + top("reg {field {reset=E::B;} f;} ctrl;")],
+])("%s is a warning, because public designs depend on it", (code, text) => {
+  const report = compile(text);
+  expect(report.status).toBe("valid");
+  expect(report.diagnostics).toMatchObject([{ code, severity: "warning" }]);
+});
+test.each([
+  ["a signal in a field", "field {signal {} s;} f;"],
+  ["an escaped name that is a reserved word", "field {} \\rw;field {sw=rw;} f;"],
+  ["an output that the field does not enable", "field {} a;field {next=a->anded;} f;"],
+  ["the overflow of a counter", "field {counter;} a;field {next=a->overflow;} f;"],
+  ["the opposite of a write enable", "field {we;hw=w;} a;field {next=a->wel;} f;"],
+  ["a property that is as wide as its field", "field {reset=1;} a[4];field {next=a->reset;} f[4];"],
+  ["a step that is narrower than the counter", "field {} a[2];field {counter;incrvalue=a;} f[4];"],
+  ["an edge and a persistence for one interrupt", "field {nonsticky intr;posedge intr;} f;"],
+  ["a field that turns a default interrupt off", "default posedge intr;field {intr=false;} f;"],
+])("accepts %s", (_, body) => {
+  valid(top(`reg {${body}} ctrl;`));
+});
+test("a later assignment replaces the exclusive properties of an earlier one", () => {
+  const { map } = valid(
+    top("default rclr;reg {field {rset;} a;field {} b;b->onread=ruser;} ctrl;"),
+  );
+  const effects = ["a", "b"].map((name) => {
+    const { rclr, rset, onread } = map.find("top.ctrl." + name)?.properties ?? {};
+    return [rclr, rset, onread].map((p) => (p?.state === "known" ? p.origin : p?.state));
+  });
+  expect(effects).toEqual([
+    ["builtin", "assignment", "unset"],
+    ["builtin", "builtin", "dynamic"],
+  ]);
 });
 test("bridge views can share the same register", () => {
   valid(top("bridge;reg Shared {shared; field {} f;};addrmap View {Shared ctrl;};View a,b;"));

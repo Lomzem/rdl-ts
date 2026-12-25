@@ -1,12 +1,9 @@
 import { builtinProperties } from "./properties.js";
-import { flag, int, member, value, writable, type Session } from "./session.js";
+import { enabled, flag, int, member, value, writable, type Session } from "./session.js";
 import { checkReference } from "./references.js";
 import type { Draft } from "./types.js";
 import { none } from "../source/index.js";
 import { bitLength, type RdlValue } from "../values/index.js";
-function enabled(v?: RdlValue) {
-  return v !== undefined && (v.kind !== "boolean" || v.value);
-}
 function exclusions(run: Session, d: Draft) {
   const a = value(d, "donttest"),
     b = value(d, "dontcompare");
@@ -125,7 +122,11 @@ function field(run: Session, d: Draft) {
   if (flag(d, "singlepulse") && (width !== 1n || int(d, "reset", -1n) !== 0n))
     run.report("field.singlepulse", "singlepulse requires a one-bit field with reset zero.", range);
   if (hw === "w" && canWrite && !drivesWrites(d))
-    run.report("field.access", "Hardware writes require a write enable.", range);
+    run.warn(
+      "field.access",
+      "Hardware writes without a write enable replace every software write.",
+      d.syntax,
+    );
 }
 const differences = new Set("desc name onread onwrite rclr rset sw woclr woset".split(" "));
 function stringify(v?: RdlValue) {
@@ -185,7 +186,7 @@ function bridges(run: Session) {
     let view = d.parent;
     while (view?.parent && !flag(view.parent, "bridge")) view = view.parent;
     if (!view?.parent || view.kind !== "addrmap") {
-      run.report("bridge.invalid", "Shared registers require a bridge view.", d.syntax.range);
+      run.warn("bridge.shared", "Shared registers require a bridge view.", d.syntax);
       continue;
     }
     const views = shared.get(d.declaration) ?? new Set<Draft>();
@@ -194,7 +195,7 @@ function bridges(run: Session) {
   }
   for (const [decl, views] of shared)
     if (views.size < 2)
-      run.report("bridge.invalid", "A shared register must occur in multiple views.", decl.range);
+      run.warn("bridge.shared", "A shared register must occur in multiple views.", decl);
 }
 export function validate(run: Session) {
   bridges(run);
