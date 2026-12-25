@@ -84,7 +84,7 @@ export function isDocumentation(name: string, value: RdlValue) {
  * is the only sign.
  */
 export const isReserved = ({ name }: FieldInstance) =>
-  /^_?(?:rsvd|reserved)(?:_?\d+(?:_\d+)*)?$/iu.test(name);
+  /^_?(?:rsvd|reserved|unused|undefined|unimplemented)(?:_?\d+(?:_\d+)*)?$/iu.test(name);
 function propertyText(
   instance: Instance,
   name: string,

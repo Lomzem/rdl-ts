@@ -18,6 +18,10 @@ const grown = (body: string, other = ""): [string, string] => [
 ];
 
 type Row = [rule: string, before: string, after: string, ...expected: string[]];
+const reservedNames =
+  "rsvd RSVD0 Reserved _reserved_1 reserved_31_8 unused UNUSED_7_4 undefined _undefined2 unimplemented Unimplemented_31_8".split(
+    " ",
+  );
 const effects = ["onread=rclr", "onwrite=woclr", "rclr", "rset", "woclr", "woset", "singlepulse"];
 /** One row for each rule about the class of a change. */
 const classes: Row[] = [
@@ -167,20 +171,36 @@ const classes: Row[] = [
     "removed top.q.old breaking",
   ],
   // Bits of a field that only marks them as reserved.
-  ...["rsvd", "RSVD0", "Reserved", "_reserved_1", "reserved_31_8"].map((name): Row => [
-    `new field on bits of ${name}`,
-    top(reg("q", `field {sw=r;} ${name}[7:0];`)),
-    top(reg("q", `field {} f[0:0]; field {sw=r;} ${name}[7:1];`)),
-    "added top.q.f additive",
-    `top.q.${name} bits 7:0 > 7:1 documentation`,
-  ]),
-  ...["is_reserved", "reserved_region_size", "rsvd_policy"].map((name): Row => [
-    `new field on bits of ${name}, which is a used field`,
-    top(reg("q", `field {} ${name}[7:0];`)),
-    top(reg("q", `field {} f[0:0]; field {} ${name}[7:1];`)),
-    "added top.q.f breaking",
-    `top.q.${name} bits 7:0 > 7:1 breaking`,
-  ]),
+  ...reservedNames.flatMap((name): Row[] => {
+    const marked = top(reg("q", free + `field {sw=r;} ${name}[31:4];`));
+    const gap = top(reg("q", free));
+    return [
+      [
+        `new field on bits of ${name}`,
+        marked,
+        top(reg("q", free + `field {} f[4:4]; field {sw=r;} ${name}[31:5];`)),
+        "added top.q.f additive",
+        `top.q.${name} bits 31:4 > 31:5 documentation`,
+      ],
+      [`${name} that is now a gap`, marked, gap, `removed top.q.${name} documentation`],
+      [`gap that is now ${name}`, gap, marked, `added top.q.${name} documentation`],
+    ];
+  }),
+  [
+    "reserved field with another reserved name",
+    top(reg("q", free + "field {} rsvd[7:4];")),
+    top(reg("q", free + "field {} unused[7:4];")),
+    "top.q.unused? name rsvd > unused documentation",
+  ],
+  ...["is_reserved", "reserved_region_size", "rsvd_policy", "unused_irq", "undefined_op"].map(
+    (name): Row => [
+      `new field on bits of ${name}, which is a used field`,
+      top(reg("q", `field {} ${name}[7:0];`)),
+      top(reg("q", `field {} f[0:0]; field {} ${name}[7:1];`)),
+      "added top.q.f breaking",
+      `top.q.${name} bits 7:0 > 7:1 breaking`,
+    ],
+  ),
   [
     "new field with a reset on reserved bits",
     top(reg("q", "field {} rsvd[7:0];")),
