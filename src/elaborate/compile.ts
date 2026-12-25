@@ -11,7 +11,7 @@ import {
 import type { Instance, SymbolReference } from "../map/index.js";
 import { referencesOf, reportOf } from "./findings.js";
 import { Places } from "./places.js";
-import { Part, partOf, typeName, type KeptItem, type Level } from "./parts.js";
+import { Part, partOf, typeName, type ItemCopy, type Level } from "./parts.js";
 import { startOf, type Attributed, type Segment, type Selection } from "./selection.js";
 import { nothing, Session, identifier, type Context, type Spent } from "./session.js";
 import { externalProperties, register, audit, validateUdps } from "./declarations.js";
@@ -19,7 +19,7 @@ import { build } from "./instantiate.js";
 import { inherit } from "./inherit.js";
 import { firstField, layout } from "./layout.js";
 import { hasManyOverlaps } from "./overlap.js";
-import { outputRoot, outputTop } from "./output.js";
+import { outputRoot, outputTop, type MovedItems } from "./output.js";
 import { validate } from "./validate.js";
 import type { Source } from "./source.js";
 import type { Draft, ElaborateInput } from "./types.js";
@@ -173,14 +173,24 @@ function hasFirstField({ parts }: Plan, { selection }: Earlier) {
 const findingsOf = (self: Part, parts: readonly Part[]) =>
   [self, ...parts].map(({ findings }) => findings);
 /** The items of all statements, in the order of the source. */
-function merge(children: readonly Draft[], parts: readonly Part[]) {
+function merge(children: readonly Draft[], parts: readonly Part[]): readonly (Draft | ItemCopy)[] {
   const known = new Map<Part, Draft[]>();
   for (const child of children) {
     const own = known.get(child.part);
     if (own) own.push(child);
     else known.set(child.part, [child]);
   }
-  return parts.flatMap((part): readonly (Draft | KeptItem)[] => known.get(part) ?? part.items);
+  return parts.flatMap(
+    (from): readonly (Draft | ItemCopy)[] =>
+      known.get(from) ?? from.items.map((item, index) => ({ ...item, from, index })),
+  );
+}
+function withItems(parts: readonly Part[], moved: MovedItems) {
+  if (!moved.size) return parts;
+  return parts.map((part) => {
+    const items = moved.get(part);
+    return items ? part.withItems(items) : part;
+  });
 }
 /**
  * Elaborates a source, or only the statements that an edit affects. If the result has nothing to
@@ -192,7 +202,8 @@ export function compile(input: ElaborateInput, source: Source, earlier?: Earlier
   const { run, roots, selected } = start(input, source, plan, { earlier });
   const { places, self } = run,
     parts = plan.parts.flat();
-  let items: readonly (Draft | KeptItem)[] = [],
+  const movedItems: MovedItems = new Map();
+  let items: readonly (Draft | ItemCopy)[] = [],
     context: Context | undefined;
   run.mergeTop = (d, known) => {
     context = known;
@@ -203,7 +214,7 @@ export function compile(input: ElaborateInput, source: Source, earlier?: Earlier
   for (const d of run.top?.children ?? []) d.part.hasField ||= hasField(d);
   const instances = roots
     .filter(({ present }) => present)
-    .map((d) => (d === run.top ? outputTop(run, d, items, parts) : outputRoot(run, d)));
+    .map((d) => (d === run.top ? outputTop(run, d, items, parts, movedItems) : outputRoot(run, d)));
   run.part = self;
   if (!instances.length && roots.length)
     run.report(
@@ -227,7 +238,14 @@ export function compile(input: ElaborateInput, source: Source, earlier?: Earlier
     selected,
     reusable:
       isIndependent && isUnchanged && context && top
-        ? { segments, parts: plan.parts, top, tops: new Set(self.names), context, spent: run.spent }
+        ? {
+            segments,
+            parts: plan.parts.map((all) => withItems(all, movedItems)),
+            top,
+            tops: new Set(self.names),
+            context,
+            spent: run.spent,
+          }
         : undefined,
   };
 }

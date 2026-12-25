@@ -4,10 +4,16 @@ import type { ExpressionNode } from "../syntax/index.js";
 import { Findings } from "./findings.js";
 import type { Item } from "./allocation.js";
 
-/** An instance of the top after its analysis. A layout can move it. */
+/** An instance of the top after its analysis. */
 export interface KeptItem extends Item {
   /** Absent if the instance is not present. */
-  instance?: Instance;
+  readonly instance?: Instance;
+}
+/** A copy for the layout of one analysis, because other analyses can keep the same item. */
+export interface ItemCopy extends KeptItem {
+  readonly from: Part;
+  /** Its place in the items of the part. */
+  readonly index: number;
 }
 /**
  * What an edit of the statement does. All instances depend on a "fixed" one, such as a default or a
@@ -80,6 +86,11 @@ export class Part {
     /** The part of the same statement in the previous analysis, which stays in use. */
     readonly kept?: Part,
   ) {}
+  /** The same part in a source where its instances have other addresses. */
+  withItems(items: readonly KeptItem[]) {
+    const { id, names, role } = this;
+    return Object.assign(new Part(id, names, role), this, { items });
+  }
   use(id: string) {
     if (id !== this.id) (this.uses ??= new Set()).add(id);
   }

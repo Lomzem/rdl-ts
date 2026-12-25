@@ -1,7 +1,8 @@
 import { freezeNew, none, nullRecord } from "../source/index.js";
 import type { Instance } from "../map/index.js";
 import { flag, int, value, type Session } from "./session.js";
-import type { KeptItem, Part } from "./parts.js";
+import type { Item } from "./allocation.js";
+import type { ItemCopy, KeptItem, Part } from "./parts.js";
 import type { Draft } from "./types.js";
 
 const noNames = Object.freeze(nullRecord<never>());
@@ -23,13 +24,18 @@ function output(run: Session, d: Draft, base = 0n): Instance {
   for (const c of d.children) if (c.present) present.push(output(run, c, address));
   return instance(run, d, address, present, enumsOf(d));
 }
-/** An instance of the top after an edit that can move it. Only an address can change. */
 function moved(old: Instance, distance: bigint): Instance {
   if (!distance || !("address" in old)) return old;
-  const { kind } = old;
-  const children =
-    kind === "reg" ? old.children : Object.freeze(old.children.map((c) => moved(c, distance)));
+  const children = Object.freeze(old.children.map((c) => moved(c, distance)));
   return Object.freeze({ ...old, address: old.address + distance, children });
+}
+/** An instance of the top that did not change, at the place that the layout now gives to it. */
+function placed(old: Instance, { address, occupiedSize }: Item) {
+  if (!("address" in old)) return old;
+  const instance = moved(old, address - old.address);
+  return old.occupiedSize === occupiedSize
+    ? instance
+    : Object.freeze({ ...instance, occupiedSize });
 }
 function keep(d: Draft, instance?: Instance): KeptItem {
   const { name, kind, present, alias, dimensions, size, otherSize, accessWidth, placement } = d;
@@ -46,21 +52,28 @@ export function outputRoot(run: Session, d: Draft): Instance {
   d.part.items = [...d.part.items, keep(d, instance)];
   return instance;
 }
+/** The items of the parts that an edit moved. Other analyses can keep the parts as they were. */
+export type MovedItems = Map<Part, KeptItem[]>;
 /** Gives the instance of the top, and keeps what each statement adds to it for the next edit. */
 export function outputTop(
   run: Session,
   d: Draft,
-  items: readonly (Draft | KeptItem)[],
+  items: readonly (Draft | ItemCopy)[],
   parts: readonly Part[],
+  movedItems: MovedItems,
 ): Instance {
   const children: Instance[] = [];
   const known = new Map<Part, KeptItem[]>();
   for (const item of items) {
     if (!("part" in item)) {
-      const { instance, address } = item;
-      if (!instance) continue;
-      item.instance = moved(instance, "address" in instance ? address - instance.address : 0n);
-      children.push(item.instance);
+      const { from, index, ...copy } = item;
+      if (!copy.instance) continue;
+      const instance = placed(copy.instance, copy);
+      children.push(instance);
+      if (instance === copy.instance) continue;
+      const own = movedItems.get(from) ?? [...from.items];
+      own[index] = { ...copy, instance };
+      movedItems.set(from, own);
       continue;
     }
     const instance = item.present ? output(run, item) : undefined;
