@@ -78,19 +78,16 @@ export function validateUdps(run: Session) {
   }
 }
 function addInstance(run: Session, s: Scope, node: InstanceNode, inline?: ComponentNode) {
-  if (s.declareInstance(node, inline)) run.declare(node.name);
-  else {
-    run.paths.markAmbiguous();
-    run.report("name.duplicate", "Duplicate instance '" + node.name + "'.", identifier(node));
-  }
+  if (s.declareInstance(node, inline)) return;
+  run.paths.markAmbiguous();
+  run.report("name.duplicate", "Duplicate instance '" + node.name + "'.", identifier(node));
 }
 export function register(run: Session, s: Scope, nodes: readonly SyntaxNode[]) {
   for (const node of nodes) {
     if (node.kind === "component" || node.kind === "struct" || node.kind === "enum") {
       const name = node.kind === "component" ? typeName(node) : node.name;
       const anonymous = node.kind === "component" && node.anonymous;
-      if (name && s.declareType(name, node, anonymous)) run.declare(name);
-      else if (name)
+      if (name && !s.declareType(name, node, anonymous))
         run.report("name.duplicate", "Duplicate declaration '" + name + "'.", identifier(node));
     }
     if (node.kind === "component")

@@ -11,7 +11,6 @@ import {
 import type { PreprocessResult, ExpandedUnit } from "../preprocess/index.js";
 import type { PropertyValue, SymbolReference } from "../map/index.js";
 import type { SyntaxNode, ComponentNode } from "../syntax/index.js";
-import { reservedEnumValue } from "../values/index.js";
 import { Drafts } from "./drafts.js";
 import { Scope } from "./scope.js";
 import type { Draft, ElaborateInput, Udp, Binding } from "./types.js";
@@ -77,8 +76,6 @@ export class Session {
   readonly building = new Set<ComponentNode>();
   readonly instantiated = new Set<ComponentNode>();
   readonly repeated = new Set<ComponentNode>();
-  /** Reserved enumerators, such as `rw`, that some declaration hides. */
-  readonly shadowed = new Set<string>();
   /** The value of each assignment that is the same for all instances of a repeated component. */
   readonly constants = new Map<object, PropertyValue>();
   readonly evaluating = new Set<SyntaxNode>();
@@ -105,9 +102,6 @@ export class Session {
       this.units.set(unit.root, unit);
       this.order.set(unit.root, i);
     }
-  }
-  declare(name: string) {
-    if (reservedEnumValue(name)) this.shadowed.add(name);
   }
   provenance(range: SourceRange): SourceProvenance {
     const unit = this.units.get(range.documentId);

@@ -138,9 +138,8 @@ class Evaluator {
             .replace(/\\([\\"ntr])/gu, (_, c: string) => ({ n: "\n", t: "\t", r: "\r" })[c] ?? c),
         });
       case "identifier": {
-        const value =
-          this.ctx.resolve?.(node.name, typeOnly) ??
-          (!node.escaped && reservedEnumValue(node.name));
+        const reserved = node.escaped || typeOnly ? undefined : reservedEnumValue(node.name);
+        const value = reserved ?? this.ctx.resolve?.(node.name, typeOnly);
         return value ? ok(value) : fail("name", `Unknown identifier '${node.name}'.`);
       }
       case "parenthesized":

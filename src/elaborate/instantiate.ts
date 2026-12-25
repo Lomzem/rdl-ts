@@ -33,7 +33,6 @@ function parameters(run: Session, d: Draft, caller: Scope) {
     args.set(a.name, a.value);
   }
   for (const p of params) {
-    run.declare(p.name);
     const arg = args.get(p.name);
     const override = overrides && Object.hasOwn(overrides, p.name) ? overrides[p.name] : undefined;
     const range = override === undefined ? (arg ?? p).range : undefined;
@@ -100,7 +99,6 @@ function instantiate(
   run.building.add(decl);
   const known = run.instantiated.size;
   if (run.instantiated.add(decl).size === known) run.repeated.add(decl);
-  if (!syntax.name) run.declare("top");
   const parent = caller.owner,
     kind = decl.componentKind,
     name = syntax.name ?? "top";

@@ -74,8 +74,7 @@ const no: RdlValue = Object.freeze({ kind: "boolean", value: false });
 /** The value of an expression that is the same in every scope and has the right type. */
 function constantValue(run: Session, type: string, ast: ExpressionNode): RdlValue | undefined {
   if (ast.kind === "identifier") {
-    if (ast.escaped || run.shadowed.has(ast.name) || run.input.limits?.bitWidth !== undefined)
-      return;
+    if (ast.escaped || run.input.limits?.bitWidth !== undefined) return;
     const v = reservedEnumValue(ast.name);
     return v?.enumName === type ? v : undefined;
   }
@@ -90,7 +89,6 @@ function assignConstant(run: Session, d: Draft, node: Assignment, origin: Proper
     rule = builtinProperties[property],
     ast = expression?.ast;
   if (!rule || node.modifier || !d.properties[property] || (expression && !ast)) return false;
-  if (ast?.kind === "identifier" && run.shadowed.has(ast.name)) return false;
   let known = run.constants.get(expression ?? node);
   if (!known) {
     const bare = rule.type.startsWith("boolean") ? yes : undefined;
