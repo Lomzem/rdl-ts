@@ -1,6 +1,13 @@
-import { deepFreeze } from "../source/index.js";
-import { adoptMap, type Analysis, type SymbolReference } from "../map/index.js";
-import { compile, referencesIn, segmentsOf, type Compiled, type Reusable } from "./compile.js";
+import { deepFreeze, none } from "../source/index.js";
+import { adoptMap, type Analysis } from "../map/index.js";
+import {
+  compile,
+  referencesIn,
+  segmentsOf,
+  toolPlacesIn,
+  type Compiled,
+  type Reusable,
+} from "./compile.js";
 import { select } from "./selection.js";
 import { identifier } from "./session.js";
 import { compact, read, type Source } from "./source.js";
@@ -15,13 +22,15 @@ export {
   type PropertyRule,
 } from "./properties.js";
 
-function lazyReferences(input: ElaborateInput, source: Source) {
-  let known: readonly SymbolReference[] | undefined;
+/** A part of an analysis that needs a new elaboration. */
+function lazy<T>(source: Source, compute: () => T) {
+  let known: { readonly value: T } | undefined;
   return () => {
-    if (known) return known;
-    known = referencesIn(input, source);
-    compact(source);
-    return known;
+    if (!known) {
+      known = { value: compute() };
+      compact(source);
+    }
+    return known.value;
   };
 }
 /** Apart from `elaborate`, because the result would keep every variable of one function in memory. */
@@ -36,7 +45,9 @@ function publish(input: ElaborateInput, source: Source, compiled: Compiled): Ana
   if (!roots.length) return Object.freeze({ status: "failed", ...report, gaps });
   const complete = !gaps.length && !diagnostics.some(({ severity }) => severity === "error");
   const map = adoptMap({ complete, roots }, (range) => places.provenance(range));
-  const references = lazyReferences(input, source);
+  const references = lazy(source, () => referencesIn(input, source));
+  const hasPlaces = diagnostics.some(({ toolDifference }) => toolDifference);
+  const toolPlaces = lazy(source, () => (hasPlaces ? toolPlacesIn(input, source, map) : none));
   const common = { map, ...report };
   if (complete)
     return Object.freeze({
@@ -45,6 +56,9 @@ function publish(input: ElaborateInput, source: Source, compiled: Compiled): Ana
       get references() {
         return references();
       },
+      get toolPlaces() {
+        return toolPlaces();
+      },
     });
   return Object.freeze({
     ...common,
@@ -52,6 +66,9 @@ function publish(input: ElaborateInput, source: Source, compiled: Compiled): Ana
     gaps,
     get references() {
       return references();
+    },
+    get toolPlaces() {
+      return toolPlaces();
     },
   });
 }

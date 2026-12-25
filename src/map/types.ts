@@ -101,9 +101,22 @@ interface Report {
   readonly diagnostics: readonly Diagnostic[];
   readonly topSelection?: TopSelection;
 }
+/** An instance with the place that `systemrdl-compiler` gives it, in the form of the map. */
+export type ToolPlace =
+  | {
+      readonly instance: AddressableInstance;
+      readonly address: bigint;
+      readonly stride?: bigint;
+    }
+  | { readonly instance: FieldInstance; readonly lsb: number; readonly msb: number };
 interface WithMap extends Report {
   readonly map: RegisterMap;
   readonly references: readonly SymbolReference[];
+  /**
+   * Each instance with another place in `systemrdl-compiler`, also if only a later element of an
+   * outer array has one. Computed when it is read, and only if a diagnostic has a `toolDifference`.
+   */
+  readonly toolPlaces: readonly ToolPlace[];
 }
 export type Analysis =
   | (WithMap & { readonly status: "valid" })

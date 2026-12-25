@@ -240,7 +240,7 @@ function container(
     if (next > size) size = next;
   }
   const canConflict = !bridge && checkAddresses(run, d, items);
-  const otherSize = compareAddresses(run, allocations, mode, canConflict);
+  const otherSize = compareAddresses(run, d, allocations, { mode, canConflict });
   if (d.kind === "mem") return memory(run, d, d.children.filter(isAddressable), otherSize);
   d.size = size;
   if (otherSize !== size) d.otherSize = otherSize;

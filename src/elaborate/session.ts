@@ -1,9 +1,14 @@
-import { DEFAULT_LIMITS, type DiagnosticSeverity, type SourceRange } from "../source/index.js";
+import {
+  DEFAULT_LIMITS,
+  type DiagnosticSeverity,
+  type SourceRange,
+  type ToolDifference,
+} from "../source/index.js";
 import type { Assigned, RdlValue } from "../map/index.js";
 import type { SyntaxNode, ComponentNode } from "../syntax/index.js";
 import { Drafts } from "./drafts.js";
 import type { Finding } from "./findings.js";
-import type { Item } from "./allocation.js";
+import type { Item, OtherPlace } from "./allocation.js";
 import type { Level, Part } from "./parts.js";
 import type { Places } from "./places.js";
 import { Scope } from "./scope.js";
@@ -146,6 +151,8 @@ export class Session {
   private instances: number;
   private work: number;
   addressOverlaps = 0;
+  /** The places in `systemrdl-compiler` that differ, if a caller asks for them. */
+  otherPlaces?: Map<Item, OtherPlace>;
   private byId?: ReadonlyMap<string, Part>;
   constructor(
     /** Whether this elaborates only some statements, because the others did not change. */
@@ -221,6 +228,11 @@ export class Session {
     this.add({ code: "resource.instances", message, range, gap: true, severity: "error" });
     this.exhausted = true;
     return false;
+  }
+  /** Warns of a value that `systemrdl-compiler` gives in another way. */
+  differ(code: string, message: string, range: SourceRange, toolDifference: ToolDifference) {
+    if (this.spend(COST.message + message.length * COST.character))
+      this.add({ code, message, range, gap: false, severity: "warning", toolDifference });
   }
   warn(code: string, message: string, { range }: { range: SourceRange }) {
     this.report(code, message, range, false, "warning");

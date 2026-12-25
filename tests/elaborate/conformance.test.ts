@@ -532,6 +532,46 @@ describe("independent SystemRDL conformance fixtures", () => {
     ]);
     expect(warnings(`lsb0=false;${first}T y;`)).toEqual([]);
   });
+  test("gives each instance that systemrdl-compiler puts at another place", () => {
+    const places = (text: string) => {
+      const report = analyze(`reg T {field {} f;};${text}`);
+      assert(report.status === "valid");
+      const data = report.diagnostics.map((d) => d.toolDifference);
+      return [
+        data,
+        report.toolPlaces.map(({ instance, ...place }) => {
+          expect(report.map.find(instance.path)).toBe(instance);
+          return [instance.path, place];
+        }),
+      ];
+    };
+    expect(places("addrmap top {T a[2];T b;};")).toEqual([[], []]);
+    expect(
+      places("regfile B {T a[2] += 16;T b;};addrmap top {B x[2];B y @0x80;B z @0x100;T a;};"),
+    ).toEqual([
+      [
+        { path: "top.x.b", what: "offset", own: "0x14", other: "0x20" },
+        { path: "top.x", what: "stride", own: "0x18", other: "0x24" },
+        { path: "top.a", what: "offset", own: "0x118", other: "0x124" },
+      ],
+      [
+        ["top.x", { address: 0n, stride: 0x24n }],
+        ["top.x.a", { address: 0n, stride: 0x10n }],
+        ["top.x.b", { address: 0x20n }],
+        ["top.y.b", { address: 0xa0n }],
+        ["top.z.b", { address: 0x120n }],
+        ["top.a", { address: 0x124n }],
+      ],
+    ]);
+    expect(places("addrmap top {T a[2] += 16;T b @0x14;};")).toEqual([
+      [{ path: "top.b", what: "offset", own: "0x14" }],
+      [],
+    ]);
+    expect(places("addrmap top {reg {field {} a[0:3];} x;regfile {T y[2];} z;};")).toEqual([
+      [{ path: "top.z.y.f", what: "position", own: "[31:31]", other: "[0:0]" }],
+      [["top.z.y.f", { lsb: 0, msb: 0 }]],
+    ]);
+  });
   test("13.4 a nested address map has its own bit order", () => {
     const report = analyze("reg T {field {} f;};addrmap top {msb0;T a;addrmap {T b;} inner;};");
     assert(report.status === "valid");
