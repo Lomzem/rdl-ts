@@ -37,7 +37,7 @@ function wholeLines(text: string, edits: readonly TextEdit[], removals: Readonly
     const group = edits.slice(i, i + 1);
     for (const next of edits.slice(++i)) {
       const last = group.at(-1);
-      if (!last || !removals.has(last) || !removals.has(next)) break;
+      if (!last || !removals.has(last) || !removals.has(next) || next.start < last.end) break;
       if (/\S|\n/.test(text.slice(last.end, next.start))) break;
       group.push(next);
       i++;

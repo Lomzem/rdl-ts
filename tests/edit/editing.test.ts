@@ -804,6 +804,14 @@ test.each(
   );
   expect(text(next)).toBe(file([after]));
 });
+test.each(['addrmap top {\n    name = "x";\n};\n', 'addrmap top { name = "x"; };\n'])(
+  "two removals of one assignment conflict in %s",
+  (source) => {
+    const p = project(source);
+    const command = { kind: "removeProperty", target: target(p, "top"), property: "name" } as const;
+    expect(prepare(p, [command, command])).toMatchObject({ error: { code: "conflicting-edits" } });
+  },
+);
 test("a component can replace the assignment that it is inserted before", () => {
   const p = project('addrmap top {\n    name = "x";\n    reg { field {} f; } a;\n};\n');
   const top = target(p, "top");
