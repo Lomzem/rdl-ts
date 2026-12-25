@@ -79,6 +79,11 @@ export class Part {
   overlaps = 0;
   /** True if it has a field, whose position can set the bit order of the top. */
   hasField = false;
+  /**
+   * True for a malformed statement with several declarations, for example if a `;` is missing. They
+   * can have different roles, so each edit elaborates the statement again.
+   */
+  isMixed = false;
   constructor(
     readonly id: string,
     readonly names: readonly string[],
@@ -111,6 +116,8 @@ export function partOf(
   kept?: Part,
 ) {
   const part = new Part(id, namesOf(nodes), roleOf(nodes, isRoot), kept);
+  part.isMixed = nodes.length > 1 && nodes.some(({ kind }) => kind !== "instance");
+  if (part.isMixed && part.role !== "fixed") part.role = "live";
   for (const node of nodes) {
     const head = node.kind === "assignment" && node.dynamic && headOf(node.targetAst, tops);
     if (head) (part.writes ??= new Set()).add(head);

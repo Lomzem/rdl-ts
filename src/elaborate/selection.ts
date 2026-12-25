@@ -82,6 +82,7 @@ class Finder {
     if (!this.isRootSame()) return;
     this.compare();
     this.takeTop();
+    this.replaceMixed();
     for (;;) {
       while (this.queue.length && this.room > 0) this.spread();
       this.select();
@@ -144,6 +145,10 @@ class Finder {
     this.takeWords(text.slice(base + top.body.end, base + top.length));
     const first = this.kept.at(-1)?.findIndex((part) => part?.hasField) ?? -1;
     if (first >= 0) this.join(this.segments.length - 1, first);
+  }
+  private replaceMixed() {
+    for (const [k, parts] of this.kept.entries())
+      for (const [i, part] of parts.entries()) if (part?.isMixed) this.replace(k, i);
   }
   private takeWords(text: string) {
     for (const name of text.match(word) ?? []) this.wanted.add(name);

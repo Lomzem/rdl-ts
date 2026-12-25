@@ -47,7 +47,7 @@ function keep(d: Draft, instance?: Instance): KeptItem {
 }
 /** Gives a signal of the source, which stays the same instance if no edit affects it. */
 export function outputRoot(run: Session, d: Draft): Instance {
-  const known = d.part.kept?.items.find(({ name }) => name === d.name)?.instance;
+  const known = d.part.kept?.items[d.part.items.length]?.instance;
   const instance = known ?? output(run, d);
   d.part.items = [...d.part.items, keep(d, instance)];
   return instance;

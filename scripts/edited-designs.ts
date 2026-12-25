@@ -133,6 +133,21 @@ const PARAMETERS: readonly Configuration["parameters"][] = [
   { P: "EA::x" },
   { P: "1" },
 ];
+/** Statements without a good end, which join the statement after them. */
+const UNENDED = [
+  "signal {} spare",
+  "signal {cpuif_reset;} spare",
+  "reg Spare {field {reset=zz;} f;}",
+  "reg {field {} f;} spare",
+  "RA spare",
+  'desc="joined"',
+  "alignment=16",
+  "regwidth=64",
+  'top.r1.f->desc="joined"',
+  "default sw=r",
+  "enum Spare {x=1;}",
+];
+const FAULTS = ["", "", "(;", ";}", " x"];
 const JUNK = ["{", "}", ";", '"', "/*", "*/", "//", "= ", " x ", "`", "0x", "\n"];
 /** A design with a random list of edits. Most of its statements have no error. */
 export class EditedDesign extends Random {
@@ -147,8 +162,11 @@ export class EditedDesign extends Random {
   private head: Line;
   private tail: Line;
   private readonly broken: { readonly line: Line; readonly text: string }[] = [];
+  /** Whether malformed statements hold several declarations, which few edits repair. */
+  private readonly isJoined: boolean;
   constructor(seed: number) {
     super(seed);
+    this.isJoined = seed % 11 === 5;
     const all = [...new Set(themes.flat())];
     const extra = Array.from({ length: this.below(3) }, () => this.one(all));
     this.kinds = [...(themes[seed % themes.length] ?? []), ...extra];
@@ -162,6 +180,7 @@ export class EditedDesign extends Random {
     this.tail = this.declaration("tail");
     for (let i = 2 + this.below(6); i > 0; i--) this.top.push(this.statement());
     this.configure();
+    if (this.isJoined) this.join();
   }
   get input(): ProjectInput {
     const { limits, parameters, selected } = this;
@@ -191,7 +210,7 @@ export class EditedDesign extends Random {
       return;
     }
     if (this.chance(40)) return this.configure();
-    const kind = this.below(12),
+    const kind = this.below(this.isJoined && !this.chance(8) ? 7 : 12),
       line = this.statement(),
       place = this.below(top.length + 1);
     if (kind <= 2) top.splice(line.name || this.chance(4) ? place : top.length, 0, line);
@@ -240,6 +259,15 @@ export class EditedDesign extends Random {
       text.slice(0, at) +
       (this.chance(2) ? this.one(JUNK) : "") +
       text.slice(at + this.below(this.chance(4) ? text.length : 3));
+  }
+  private join() {
+    const { root, top } = this,
+      lines = this.chance(4) ? top : root;
+    // A register outside the top would make each analysis a new one.
+    for (const line of root) line.text = line.text.replace(/\} [ab];/, "};");
+    for (let i = 0; i < 4; i++) top.push({ text: `reg {field {} f;} k${i};` });
+    const text = this.one(UNENDED) + this.one(FAULTS);
+    lines.splice(this.below(lines.length), 0, { text });
   }
   /** Puts another statement in a place. The instance keeps its name. */
   private replace(i: number, line: Line) {
