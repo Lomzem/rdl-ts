@@ -18,6 +18,7 @@
     "build": "tsc",
     "verify:formal": "bun scripts/verify-formal.ts",
     "bench": "bun scripts/benchmark.ts",
+    "bench:compare": "bun scripts/compare-benchmark.ts",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.tests.json",
     "test": "bun test",
     "lint": "bun scripts/check-suppressions.ts && oxlint --type-aware src tests scripts",
