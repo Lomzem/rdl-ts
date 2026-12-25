@@ -39,6 +39,10 @@ export interface InstanceSpec {
  * address has the others.
  */
 export type InstancePart = "reset" | "address" | "stride" | "alignment";
+/** The place of a new statement: beside another one, or else after the last one of the parent. */
+export type InsertPlace =
+  | { readonly before?: SyntaxNode; readonly after?: undefined }
+  | { readonly before?: undefined; readonly after: SyntaxNode };
 export type EditCommand =
   | {
       readonly kind: "replaceExpression";
@@ -94,22 +98,18 @@ export type EditCommand =
       readonly name: string;
       readonly partial?: boolean;
     }
-  | {
+  | (InsertPlace & {
       readonly kind: "insertComponent";
       readonly documentId: string;
       readonly parent?: SyntaxNode;
       readonly component: ComponentSpec;
-      readonly before?: SyntaxNode;
-      readonly after?: SyntaxNode;
-    }
-  | {
+    })
+  | (InsertPlace & {
       readonly kind: "insertInstance";
       readonly documentId: string;
       readonly parent?: SyntaxNode;
-      readonly before?: SyntaxNode;
-      readonly after?: SyntaxNode;
       readonly instance: InstanceSpec;
-    }
+    })
   | {
       readonly kind: "createDocument";
       readonly documentId: string;

@@ -140,7 +140,7 @@ export function insertBeside(
   const node = path[parent ? path.indexOf(parent) + 1 : 0];
   const isDirect =
     node === anchor || (node?.kind === "component" && node.instances.some((i) => i === anchor));
-  if (!node || (before && after) || !isDirect || !body.nodes.includes(node))
+  if (!node || !isDirect || !body.nodes.includes(node))
     return failure("invalid-anchor", "Select one direct statement in this body.");
   const statement = statementOf(doc, body, node);
   if (before) return insertBefore(changes, doc, lines, withCommentsBefore(doc, statement));

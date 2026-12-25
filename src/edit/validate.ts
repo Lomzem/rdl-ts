@@ -1,5 +1,6 @@
 import { nullRecord, DEFAULT_LIMITS } from "../source/index.js";
 import { isName, isPropertyName, parseExpression, parseDocument } from "../syntax/index.js";
+import type { SyntaxNode } from "../syntax/index.js";
 import type { ExternalProperty } from "../elaborate/index.js";
 import { declaration } from "./render.js";
 import { isPart } from "./instance.js";
@@ -121,6 +122,10 @@ function copySlot(slot: NonNullable<Slot>) {
   if ("dimension" in slot && Number.isSafeInteger(slot.dimension) && slot.dimension >= 0)
     return { dimension: slot.dimension };
 }
+function placeOf({ before, after }: { before?: SyntaxNode; after?: SyntaxNode }) {
+  if (after === undefined) return { before };
+  return before === undefined ? { after } : undefined;
+}
 export function capture(c: EditCommand): EditCommand | undefined {
   if (!record(c)) return;
   if ("documentId" in c && (typeof c.documentId !== "string" || !c.documentId)) return;
@@ -135,19 +140,17 @@ export function capture(c: EditCommand): EditCommand | undefined {
       return;
     }
     case "insertComponent": {
-      const component = spec(c.component);
-      if (component && component.kind !== "instance") {
-        const { documentId, parent, before, after } = c;
-        return { kind, documentId, parent, before, after, component };
-      }
+      const component = spec(c.component),
+        place = placeOf(c);
+      if (place && component && component.kind !== "instance")
+        return { kind, documentId: c.documentId, parent: c.parent, ...place, component };
       return;
     }
     case "insertInstance": {
-      const instance = spec(c.instance);
-      if (instance?.kind === "instance") {
-        const { documentId, parent, before, after } = c;
-        return { kind, documentId, parent, before, after, instance };
-      }
+      const instance = spec(c.instance),
+        place = placeOf(c);
+      if (place && instance?.kind === "instance")
+        return { kind, documentId: c.documentId, parent: c.parent, ...place, instance };
       return;
     }
     case "declareProperty":

@@ -189,7 +189,11 @@ test("a new statement needs one anchor that is a direct statement of the body", 
   const added = { kind: "insertInstance", documentId, parent, instance: instance("c") } as const;
   expect(edit(project, [{ ...added, before: f }])).toBe("invalid-anchor");
   expect(edit(project, [{ ...added, after: f }])).toBe("invalid-anchor");
-  expect(edit(project, [{ ...added, before: a, after: b }])).toBe("invalid-anchor");
+  const both: unknown = Reflect.apply(prepare, undefined, [
+    project,
+    [{ ...added, before: a, after: b }],
+  ]);
+  expect(both).toMatchObject({ error: { code: "invalid-command" } });
   expect(edit(project, [{ ...added, parent: undefined, after: a }])).toBe("invalid-anchor");
 });
 
