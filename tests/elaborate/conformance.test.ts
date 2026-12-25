@@ -687,3 +687,27 @@ test("5.1.4 resolves an enum parameter override inside a same-named regfile", ()
     value: 1n,
   });
 });
+test.each([
+  ["an address", "Q a @(100000'd1 << 99999);Q b;", "layout.range"],
+  ["a stride", "Q a[2] += (100000'd1 << 99999);", "layout.range"],
+  ["a dimension", "Q a[100000'd1 << 99999];", "layout.range"],
+  ["an array", `Q a${"[2]".repeat(1_000)};`, "address.range"],
+  ["the end of a component", "Q a @0xffff_ffff_ffff_fff0;Q b[8];", "address.range"],
+  ["a memory", "external mem {memwidth=0x8000_0000_0000_0000;mementries=64;} a;", "address.range"],
+])("reports %s that needs more than 64 bits, with a short message", (_, body, code) => {
+  const { diagnostics } = analyze(`reg Q {field {} f;};addrmap top {${body}};`);
+  expect(diagnostics.map((d) => d.code)).toEqual([code]);
+  expect(diagnostics[0]?.message.length).toBeLessThan(100);
+});
+test("accepts a component that ends at the last 64-bit address", () => {
+  const report = analyze("reg Q {field {} f;};addrmap top {Q a @0xffff_ffff_ffff_fffc;};");
+  expect(find(report, "top")).toMatchObject({ size: 1n << 64n });
+});
+test("a tool difference above 64 bits has a short message", () => {
+  const report = analyze(
+    "reg Q {field {} f;};addrmap top {regfile {Q a[1] += (1 << 63);} x[1 << 50];Q b;};",
+  );
+  expect(report.diagnostics.map(({ message }) => message)).toContain(
+    "The offset of 'b' is 0x10000000000000, but systemrdl-compiler gives more than 64 bits.",
+  );
+});

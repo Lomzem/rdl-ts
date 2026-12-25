@@ -23,6 +23,7 @@ import { evaluate, numberOf, toNumber } from "./expressions.js";
 import { convert } from "./structs.js";
 import type { Draft, Setter } from "./types.js";
 import type { Scope } from "./scope.js";
+import { ADDRESS_LIMIT, countOf } from "./allocation.js";
 
 const initialEntries = new Map<ComponentKind, [string, PropertyValue][]>();
 for (const [key, rule] of Object.entries(builtinProperties)) {
@@ -313,11 +314,17 @@ export function bind(run: Session, d: Draft, caller: Scope) {
       { property: "reset", expression: syntax.reset, range: syntax.range },
       "assignment",
     );
+  const dimensions: bigint[] = [];
   for (const dim of syntax.dimensions) {
     const n = numberOf(run, caller, dim);
     if (n === undefined) continue;
     if (!n) run.report("array.dimension", "Dimensions must be positive integers.", dim.range);
-    else d.dimensions = [...d.dimensions, n];
+    else dimensions.push(n);
+  }
+  if (dimensions.length) d.dimensions = dimensions;
+  if (countOf(d) > ADDRESS_LIMIT) {
+    run.report("address.range", "The array has more than 2**64 elements.", syntax.range);
+    d.dimensions = none;
   }
   if (syntax.stride && !d.dimensions.length)
     run.report("array.stride", "A stride requires an array.", syntax.range);

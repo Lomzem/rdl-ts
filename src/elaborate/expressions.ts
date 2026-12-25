@@ -17,6 +17,7 @@ import {
 import { COST, lookup, identifier, instancePath, parameterScope, type Session } from "./session.js";
 import { convert, literal, members } from "./structs.js";
 import type { Scope } from "./scope.js";
+import { ADDRESS_LIMIT } from "./allocation.js";
 
 export function parseOption(run: Session, text: string) {
   const parsed = parseExpression(text, run.input.limits);
@@ -164,7 +165,11 @@ function numberValue(run: Session, s: Scope, e?: ExpressionSyntax) {
 }
 export function numberOf(run: Session, s: Scope, e?: ExpressionSyntax) {
   const v = numberValue(run, s, e);
-  if (v?.kind === "integer") return v.value;
+  if (v?.kind === "integer") {
+    if (v.value < ADDRESS_LIMIT) return v.value;
+    run.report("layout.range", "Expected a number of at most 64 bits.", e?.range);
+    return;
+  }
   if (v) run.report("layout.integer", "Expected an integer.", e?.range);
 }
 interface Selection {

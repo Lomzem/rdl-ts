@@ -10,6 +10,8 @@ export interface Allocation {
   /** The larger of `%=` and the alignment of the container. */
   readonly least: bigint;
 }
+/** The first address that needs more than 64 bits. */
+export const ADDRESS_LIMIT = 1n << 64n;
 export const power = (n: bigint) => n > 0n && (n & (n - 1n)) === 0n;
 export function roundUp(n: bigint) {
   return n <= 1n ? 1n : 1n << BigInt(bitLength(n - 1n));

@@ -1,5 +1,5 @@
 import { int, type Session } from "./session.js";
-import { align, countOf, type Allocation } from "./allocation.js";
+import { ADDRESS_LIMIT, align, countOf, type Allocation } from "./allocation.js";
 import type { Draft } from "./types.js";
 
 /** The first component that a cause moves, and the number of later ones that it also moves. */
@@ -10,7 +10,7 @@ interface Shift {
   readonly other: string;
   later: number;
 }
-const hex = (n: bigint) => (n < 0n ? "-0x" : "0x") + (n < 0n ? -n : n).toString(16);
+const hex = (n: bigint) => (n < ADDRESS_LIMIT ? "0x" + n.toString(16) : "more than 64 bits");
 function warn(run: Session, { child, what, own, other, later }: Shift) {
   const field = child.kind === "field";
   const more = `${later} later ${field ? "field" : "component"}${later > 1 ? "s" : ""}`;
@@ -55,7 +55,7 @@ export function compareAddresses(run: Session, items: readonly Allocation[], mod
     end = next;
   }
   for (const shift of shifts) warn(run, shift);
-  return end;
+  return end < ADDRESS_LIMIT ? end : ADDRESS_LIMIT;
 }
 function* registersOf(d: Draft): Generator<Draft> {
   for (const child of d.children)

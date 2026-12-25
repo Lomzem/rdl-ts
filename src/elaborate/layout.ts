@@ -5,7 +5,7 @@ import { numberOf } from "./expressions.js";
 import { derivedTrue, setProperty, setWidth } from "./assignments.js";
 import { checkFields, checkAddresses } from "./overlap.js";
 import { compareAddresses, comparePositions } from "./tool-differences.js";
-import { type Allocation, align, power, roundUp, spanOf } from "./allocation.js";
+import { type Allocation, ADDRESS_LIMIT, align, power, roundUp, spanOf } from "./allocation.js";
 import type { Draft } from "./types.js";
 const allowed: Record<ComponentKind, ComponentKind[]> = {
   addrmap: ["addrmap", "regfile", "reg", "mem", "signal"],
@@ -133,6 +133,10 @@ function memory(run: Session, d: Draft, registers: Draft[]) {
     run.report("memory.size", "Memory size must be positive.", d.declaration.range);
   const entry = roundUp((width + 7n) / 8n);
   d.size = entry * entries;
+  if (d.size > ADDRESS_LIMIT) {
+    run.report("address.range", "The memory needs addresses of more than 64 bits.", d.syntax.range);
+    d.size = ADDRESS_LIMIT;
+  }
   if (!d.external) run.report("memory.external", "Memories must be external.", d.syntax.range);
   for (const r of registers) {
     if (!r.present) continue;
@@ -185,8 +189,15 @@ function container(run: Session, d: Draft, mode: string, alignment: bigint) {
     }
     const address = numberOf(run, d.scope, syntax.address) ?? (bridge ? 0n : undefined);
     const least = requested !== undefined && requested > alignment ? requested : alignment;
-    allocations.push({ child, address, stride, least });
     child.address = address ?? align(next, child, child.size, child.occupiedSize, mode, least);
+    if (child.address + child.occupiedSize > ADDRESS_LIMIT) {
+      if (child.present)
+        run.report("address.range", "An address needs more than 64 bits.", syntax.range);
+      child.address = 0n;
+      child.occupiedSize = 0n;
+      continue;
+    }
+    allocations.push({ child, address, stride, least });
     if (alignment > 0n && child.address % alignment !== 0n && child.present)
       run.report(
         "address.alignment",
