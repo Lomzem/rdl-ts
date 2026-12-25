@@ -1,6 +1,8 @@
 import type { ExternalProperty } from "./types.js";
 import { nullRecord, deepFreeze, type ComponentKind } from "../source/index.js";
+import { parseExpression } from "../syntax/index.js";
 import {
+  collectExpressionReferences,
   integerValue as integer,
   reservedEnumValue as reservedEnum,
   type RdlValue,
@@ -48,7 +50,7 @@ add("addressing", "addressingtype", ["addrmap"], false, reservedEnum("regalign")
 add("bigendian littleendian", "boolean", ["addrmap"], true, false);
 add("rsvdset rsvdsetX msb0 lsb0 bridge", "boolean", ["addrmap"], false, false);
 add("mementries", "longint unsigned", ["mem"], false, integer(1n));
-add("memwidth", "longint unsigned", ["mem"], false, integer(32n));
+add("memwidth", "longint unsigned", ["mem"], false);
 add("sw", "accesstype", ["field", "mem"], true, reservedEnum("rw"));
 add("hw", "accesstype", ["field"], false, reservedEnum("rw"));
 add("fieldwidth", "longint unsigned", ["field"], false, integer(1n));
@@ -76,6 +78,18 @@ add("onread", "onreadtype", ["field"]);
 add("onwrite", "onwritetype", ["field"]);
 add("precedence", "precedencetype", ["field"], true, reservedEnum("sw"));
 add("encode", "enumtype", ["field"]);
+/** Names of one property (Table 19), the one that the other is an alias of first. */
+const synonyms = new Map(
+  ["incrsaturate saturate", "incrthreshold threshold"].flatMap((names) => {
+    const known = names.split(" ");
+    return known.map((name) => [name, known]);
+  }),
+);
+/** All names of the property that has this name. */
+export const synonymsOf = (name: string): readonly string[] => synonyms.get(name) ?? [name];
+/** The value of `onread` or `onwrite` that a boolean property such as `rclr` stands for. */
+export const sideEffectOf = (name: string) =>
+  rules[name]?.type === "boolean" ? reservedEnum(name) : undefined;
 for (const group of [
   "activehigh activelow",
   "sync async",
@@ -87,9 +101,11 @@ for (const group of [
   "enable mask",
   "haltenable haltmask",
   "counter intr",
-  "sticky stickybit",
+  // An assignment of `nonsticky intr` is in two groups. It is no property.
+  "nonsticky sticky stickybit",
   "incrvalue incrwidth",
   "decrvalue decrwidth",
+  ...new Set([...synonyms.values()].map((names) => names.join(" "))),
   "swwe swwel",
   "onread rclr rset",
   "onwrite woclr woset",
@@ -100,6 +116,31 @@ for (const group of [
     if (rule) rules[name] = { ...rule, group };
   }
 export const builtinProperties: Readonly<Record<string, PropertyRule>> = deepFreeze(rules);
+const propertyTypes = new Set([
+  "number",
+  "bit",
+  "bit unsigned",
+  "longint",
+  "longint unsigned",
+  "string",
+  "boolean",
+  "ref",
+  "addrmap",
+  "regfile",
+  "reg",
+  "field",
+  "mem",
+]);
+/** Expects the element type of an array. */
+export const isBuiltinPropertyType = (type: string) => propertyTypes.has(type);
+/** The enumerations and structures that a property declaration names. */
+export function userTypesOf({ type, default: initial }: ExternalProperty): ReadonlySet<string> {
+  const parsed = initial === undefined ? undefined : parseExpression(initial);
+  const references = parsed?.ok ? collectExpressionReferences(parsed.value) : [];
+  const named = references.filter(({ kind }) => kind === "type").map(({ name }) => name);
+  const names = [type.replace(/\[\]$/, ""), ...named];
+  return new Set(names.filter((name) => !isBuiltinPropertyType(name)));
+}
 export function isDynamicallyAssignable(
   name: string,
   kind: ComponentKind,

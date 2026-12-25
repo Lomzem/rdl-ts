@@ -1,5 +1,6 @@
-import { builtin, flag, type Session } from "./session.js";
+import { builtin, flag, pathTo, type Session } from "./session.js";
 import { derivedTrue, setProperty } from "./assignments.js";
+import { settleRivals } from "./rivals.js";
 import type { Draft } from "./types.js";
 
 type Signals = Map<Draft | undefined, Draft>;
@@ -15,24 +16,19 @@ function resetSignal(d: Draft, signals: Signals) {
   return signals.get(undefined);
 }
 function collect(run: Session, marker: string) {
-  const domains = new Set<Draft | undefined>(),
-    signals: Signals = new Map();
+  const signals: Signals = new Map();
   for (const d of run.paths.values()) {
-    if (d.kind !== "signal" || !flag(d, marker) || !flag(d, "ispresent")) continue;
-    let domain = d.parent;
-    while (domain && domain.kind !== "addrmap") domain = domain.parent;
-    if (domains.has(domain))
-      run.report(
-        "signal.reset-duplicate",
-        "Duplicate " + marker + " in address map domain.",
-        d.syntax.range,
-      );
-    domains.add(domain);
+    if (d.kind !== "signal" || !flag(d, marker) || !d.present) continue;
+    if (signals.has(d.parent))
+      run.report("signal.reset-duplicate", `Duplicate ${marker} in one body.`, d.syntax.range);
     signals.set(d.parent, d);
   }
   return signals;
 }
 export function inherit(run: Session) {
+  for (const d of run.paths.values())
+    d.present = flag(d, "ispresent") && d.parent?.present !== false;
+  settleRivals(run);
   const signals = collect(run, "field_reset");
   collect(run, "cpuif_reset");
   for (const d of run.paths.values()) {
@@ -48,19 +44,9 @@ export function inherit(run: Session) {
       setProperty(d, "resetsignal", {
         state: "known",
         origin: "default",
-        value: { kind: "reference", path: reset.path.split(".").map((name) => ({ name })) },
+        value: { kind: "reference", path: pathTo(run, reset.parent, reset.name) },
       });
-    if (flag(d, "intr")) {
-      d.interruptType ??= "level";
-      if (d.nonsticky && (flag(d, "sticky") || flag(d, "stickybit")))
-        run.report(
-          "interrupt.sticky",
-          "nonsticky conflicts with sticky or stickybit.",
-          d.syntax.range,
-        );
-      if (!d.nonsticky && !flag(d, "sticky") && builtin(d, "stickybit"))
-        setProperty(d, "stickybit", derivedTrue);
-    } else if (d.interruptType || d.nonsticky)
-      run.report("interrupt.modifier", "Interrupt modifiers require intr=true.", d.syntax.range);
+    if (flag(d, "intr") && !d.nonsticky && !flag(d, "sticky") && builtin(d, "stickybit"))
+      setProperty(d, "stickybit", derivedTrue);
   }
 }

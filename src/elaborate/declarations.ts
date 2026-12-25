@@ -2,15 +2,26 @@ import type {
   SyntaxNode,
   AssignmentNode,
   ComponentNode,
+  ExpressionNode,
   InstanceNode,
   PropertyDeclarationNode,
   StructNode,
 } from "../syntax/index.js";
 import { collectExpressionReferences } from "../values/index.js";
-import { componentKinds, identifier, lookup, typeName, type Session } from "./session.js";
+import {
+  componentKinds,
+  COST,
+  hasUnknownParameter,
+  identifier,
+  lookup,
+  parameterScope,
+  typeName,
+  type Session,
+} from "./session.js";
+import { reportRivals } from "./rivals.js";
 import type { Udp } from "./types.js";
-import type { Scope } from "./scope.js";
-import { builtinProperties } from "./properties.js";
+import { slotOf, type Scope } from "./scope.js";
+import { builtinProperties, isBuiltinPropertyType } from "./properties.js";
 import { evaluate, parseOption, enumeration } from "./expressions.js";
 import { checkStruct, checkType, convert } from "./structs.js";
 
@@ -36,11 +47,12 @@ function registerUdp(run: Session, s: Scope, node: PropertyDeclarationNode) {
   for (const c of node.components)
     if (!componentKinds.has(c) && c !== "all" && c !== "constraint")
       run.report("udp.component", "Invalid component '" + c + "'.", node.range);
+  const components = [...componentKinds, "all"].filter((kind) => node.components.includes(kind));
   addUdp(run, {
     typeRange: node.typeRange,
     name: node.name,
     type: node.propertyType,
-    components: node.components,
+    components,
     default: node.defaultExpression?.ast,
     constraint: node.constraint,
     range: identifier(node),
@@ -59,21 +71,7 @@ export function validateUdps(run: Session) {
   for (const p of run.udps.values()) {
     const type = p.type.replace(/\[\]$/u, ""),
       decl = lookup(p.scope, type)?.node;
-    if (
-      (!componentKinds.has(type) || type === "signal") &&
-      ![
-        "number",
-        "bit",
-        "bit unsigned",
-        "longint",
-        "longint unsigned",
-        "string",
-        "boolean",
-        "ref",
-      ].includes(type) &&
-      decl?.kind !== "enum" &&
-      decl?.kind !== "struct"
-    )
+    if (!isBuiltinPropertyType(type) && decl?.kind !== "enum" && decl?.kind !== "struct")
       run.report("udp.type", "Unknown property type '" + type + "'.", p.range);
     if (decl && p.typeRange) run.use(type, identifier(decl), p.typeRange);
     if (p.constraint && (p.constraint !== "componentwidth" || !["number", "bit"].includes(p.type)))
@@ -82,32 +80,30 @@ export function validateUdps(run: Session) {
     if (v) convert(run, p.scope, p.type, v, p.range);
   }
 }
-function addInstance(run: Session, s: Scope, node: InstanceNode) {
-  if (s.declareInstance(node)) run.declare(node.name);
-  else {
-    run.paths.markAmbiguous();
-    run.report("name.duplicate", "Duplicate instance '" + node.name + "'.", identifier(node));
-  }
+function addInstance(run: Session, s: Scope, node: InstanceNode, inline?: ComponentNode) {
+  if (s.declareInstance(node, inline)) return;
+  run.paths.markAmbiguous();
+  run.report("name.duplicate", "Duplicate instance '" + node.name + "'.", identifier(node));
 }
 export function register(run: Session, s: Scope, nodes: readonly SyntaxNode[]) {
   for (const node of nodes) {
     if (node.kind === "component" || node.kind === "struct" || node.kind === "enum") {
       const name = node.kind === "component" ? typeName(node) : node.name;
       const anonymous = node.kind === "component" && node.anonymous;
-      if (name && s.declareType(name, node, anonymous)) run.declare(name);
-      else if (name)
+      if (name && !s.declareType(name, node, anonymous))
         run.report("name.duplicate", "Duplicate declaration '" + name + "'.", identifier(node));
     }
-    if (node.kind === "component") for (const inst of node.instances) addInstance(run, s, inst);
+    if (node.kind === "component")
+      for (const inst of node.instances) addInstance(run, s, inst, node);
     if (node.kind === "instance") addInstance(run, s, node);
     if (node.kind === "assignment" && node.default) {
-      if (s.defaults.has(node.property))
+      run.spend(s.defaults.size * COST.scope);
+      if (!s.setDefault(node))
         run.report(
           "property.duplicate-default",
           "Duplicate default for '" + node.property + "'.",
           node.range,
         );
-      s.setDefault(node);
     }
     if (node.kind === "constraint")
       run.report(
@@ -146,6 +142,20 @@ export function instancesOf(node: SyntaxNode): readonly InstanceNode[] {
   if (node.kind === "instance") return [node];
   return node.kind === "component" ? node.instances : [];
 }
+/** Whether an expression needs a parameter that has no value without an instance. */
+function isUnknown(run: Session, s: Scope, ast: ExpressionNode) {
+  const length = ast.range.end - ast.range.start;
+  if (!run.spend((length * COST.step) / 4)) return true;
+  return collectExpressionReferences(ast).some(({ kind, name }) => {
+    if (!run.spend(s.depth * COST.scope)) return true;
+    if (kind === "identifier") {
+      const scope = parameterScope(run, s, name, ast.range);
+      if (scope) return scope.parameters.get(name) === undefined;
+    }
+    const type = kind === "identifier" || kind === "type" ? lookup(s, name) : undefined;
+    return type?.node.kind === "enum" && hasUnknownParameter(type.scope);
+  });
+}
 function auditUninstantiated(
   run: Session,
   s: Scope,
@@ -170,13 +180,7 @@ function auditUninstantiated(
   if (!node.default && !rule.components.some((c) => c === "all" || c === component.componentKind))
     run.report("property.component", "Invalid property '" + node.property + "'.", node.range);
   const ast = node.expression?.ast;
-  if (!ast) return;
-  const parameters = new Set(component.parameters.map((p) => p.name));
-  if (
-    parameters.size &&
-    collectExpressionReferences(ast).some((r) => r.kind === "identifier" && parameters.has(r.name))
-  )
-    return;
+  if (!ast || isUnknown(run, s, ast)) return;
   const v = evaluate(run, s, ast, true, rule.type);
   if (v) convert(run, udp?.scope ?? s, rule.type, v, node.range, s);
 }
@@ -188,10 +192,11 @@ export function audit(
 ) {
   let done: Set<StructNode> | undefined;
   const assigned = new Set<string>();
+  reportRivals(run, nodes);
   for (const node of nodes) {
     if (node.kind === "component") checkParameters(run, s, node);
     if (node.kind === "struct") checkStruct(run, s, node, (done ??= new Set()));
-    if (node.kind === "enum" && (!unused || !unused.parameters.length)) enumeration(run, s, node);
+    if (node.kind === "enum" && (!unused || !hasUnknownParameter(s))) enumeration(run, s, node);
     if (node.kind === "instance") {
       const decl = lookup(s, node.typeName);
       if (decl) run.use(node.typeName, identifier(decl.node), node.typeRange);
@@ -206,7 +211,7 @@ export function audit(
     }
     if (node.kind !== "assignment") continue;
     if (!node.default) {
-      const key = node.target ? node.target + "->" + node.property : node.property;
+      const key = (node.target ? node.target + "->" : "") + slotOf(node);
       if (assigned.has(key))
         run.report(
           "property.duplicate",

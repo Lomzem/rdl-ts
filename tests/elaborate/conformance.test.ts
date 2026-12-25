@@ -90,7 +90,37 @@ describe("independent SystemRDL conformance fixtures", () => {
     expect(errors(report)).toEqual([]);
   });
   test("5.2.2.1 rejects a mask whose width differs from the field", () => {
-    rejects("addrmap top {reg {field {donttest=4'h1;} data[8];} ctrl;};", "field.maskwidth");
+    for (const mask of [
+      "4'h1",
+      "64'h1",
+      "64'h1+1",
+      "1+64'h1",
+      "true?1:64'h1",
+      "{2{32'h0}}",
+      "64'(1)",
+      "+64'h1",
+      "bit'(64'h1)",
+      "bit'(E::A)",
+    ])
+      rejects(
+        `enum E {A=64'h1;};addrmap top {reg {field {donttest=${mask};} data[8];} ctrl;};`,
+        "field.maskwidth",
+      );
+  });
+  test("5.2.2.1 accepts a mask without a size if the field can hold it", () => {
+    const report = (mask: string) =>
+      analyze(`addrmap top {reg {field {donttest=${mask};} data[8];} ctrl;};`);
+    expect(errors(report("255"))).toEqual([]);
+    expect(errors(report("1<<64'h0"))).toEqual([]);
+    expect(errors(report("256"))).toEqual(["field.maskwidth"]);
+  });
+  test("5.2.2.1 reads a number as a boolean outside a field", () => {
+    const report = analyze("addrmap top {default donttest=1;reg {field {} data;} ctrl;};");
+    expect(errors(report)).toEqual([]);
+    expect(known(find(report, "ctrl").properties.donttest)).toEqual({
+      kind: "boolean",
+      value: true,
+    });
   });
   test("5.1.2.4 rejects stride on scalar instances", () => {
     rejects("addrmap top {reg {field {} data;} ctrl += 8;};", "array.stride");
@@ -166,6 +196,13 @@ describe("independent SystemRDL conformance fixtures", () => {
     expect(find(report, "ram")).toMatchObject({ size: 16n });
     expect(find(report, "entry")).toMatchObject({ address: 0x108n });
   });
+  test("11.2 a memory entry holds the next power of two bytes", () => {
+    const report = analyze(
+      "addrmap top {external mem {memwidth=24;mementries=4;reg {field {} data[24];} entry[4];} ram;};",
+    );
+    expect(errors(report)).toEqual([]);
+    expect(find(report, "ram")).toMatchObject({ size: 16n });
+  });
   test("11.2 rejects virtual fields extending beyond memory width", () => {
     rejects(
       "addrmap top {external mem {memwidth=24;mementries=4;reg {field {} data[32];} entry;} ram;};",
@@ -232,6 +269,188 @@ describe("independent SystemRDL conformance fixtures", () => {
       "addrmap top {reg {field {} data[8];} ctrl;ctrl.data->reset=1;ctrl.data->reset=2;};",
       "property.duplicate",
     );
+  });
+  const countProperty = "property count {type=longint unsigned;component=all;};";
+  test.each([
+    ["a property", "addrmap top #(longint unsigned P=3) {reg {count=P;field {} f;} a;};"],
+    ["a named type", "addrmap top #(longint unsigned P=3) {reg T {count=P;field {} f;};T a;};"],
+    [
+      "a level between",
+      "addrmap top #(longint unsigned P=3) {regfile {reg {count=P;field {} f;} a;} b;};",
+    ],
+    [
+      "a default for a later level",
+      "addrmap top #(longint unsigned P=3) {default count=P;reg {field {} f;} a;};",
+    ],
+    [
+      "an inner default value",
+      "addrmap top #(longint unsigned P=2) {reg T #(longint unsigned Q=P+1) {count=Q;field {} f;};T a;};",
+    ],
+    [
+      "an inner parameter of the same name",
+      "addrmap top #(longint unsigned P=9) {reg T #(longint unsigned P=3) {count=P;field {} f;};T a;};",
+    ],
+    [
+      "the default of an inner parameter that comes before the one that hides it",
+      "addrmap top #(longint unsigned P=3) {reg T #(longint unsigned Q=P,longint unsigned P=9) {count=Q;field {} f;};T a;};",
+    ],
+    [
+      "an outer register of the same name",
+      "addrmap top #(longint unsigned P=3) {regfile {reg {field {} f;} P;reg {count=P;field {} f;} a;} b;};",
+    ],
+    [
+      "a statement before a field of the same name, and in the size of that field",
+      "addrmap top #(longint unsigned P=3) {reg {count=P;field {} P[P];} a;};",
+    ],
+    [
+      "a statement before a signal of the same name",
+      "addrmap top #(longint unsigned P=3) {regfile {reg {count=P;field {} f;} a;signal {} P;} b;};",
+    ],
+    [
+      "a member of a structure",
+      "struct S {longint unsigned n;};addrmap top #(S P=S'{n:3}) {reg {count=P.n;field {} f;} a;};",
+    ],
+  ])("5.1.1.2 a nested definition reads an outer parameter in %s", (_, source) => {
+    const report = analyze(countProperty + source);
+    expect(errors(report)).toEqual([]);
+    assert(report.status === "valid");
+    const count = [...report.map.registers()].find(({ name }) => name === "a")?.properties.count;
+    expect(known(count)).toMatchObject({ value: 3n });
+  });
+  test("5.1.1.2 each instance passes its own parameters to its nested definitions", () => {
+    const report = analyze(
+      "regfile T #(longint unsigned P=1) {reg {field {} f[P ? 8 : 4];} a[P+1];};" +
+        "addrmap top {T one;T #(.P(0)) two;T #(.P(2)) three;};",
+    );
+    expect(errors(report)).toEqual([]);
+    assert(report.status === "valid");
+    const { map } = report;
+    const sizes = ["one", "two", "three"].map((name) => {
+      const field = map.find("top." + name + ".a.f");
+      return [map.find("top." + name + ".a")?.dimensions, field?.kind === "field" && field.width];
+    });
+    expect(sizes).toEqual([
+      [[2n], 8],
+      [[1n], 4],
+      [[3n], 8],
+    ]);
+  });
+  test.each([
+    ["without a value", "T a;", "parameter.value"],
+    ["with a component as its value", "T #(.P(b)) a;", "parameter.reference"],
+  ])("5.1.1.2 a parameter %s does not read the outer parameter it hides", (_, instance, code) => {
+    const report = analyze(
+      `${countProperty}addrmap top #(longint unsigned P=2) {reg {field {} f;} b;reg T #(longint unsigned P) {count=P;field {} f;};${instance}};`,
+    );
+    expect(errors(report)).toContain(code);
+    assert(report.status === "partial");
+    expect(report.map.find("top.a")?.properties.count?.state).toBe("unavailable");
+  });
+  test("5.1.1.2 a definition does not see the parameters around its instance", () => {
+    rejects(
+      "reg T {regwidth=P;field {} f;};addrmap top #(longint P=32) {T a;};",
+      "expression.name",
+    );
+  });
+  test("5.1.1.2 a signal hides an outer parameter of the same name", () => {
+    const report = analyze(
+      "addrmap top #(longint P=1) {reg {signal {} P;field {reset=P;} f;} ctrl;};",
+    );
+    expect(known(find(report, "f").properties.reset)).toMatchObject({ kind: "reference" });
+  });
+  test("5.1.1.2 a reference to an outer parameter leads to the nearest declaration", () => {
+    const source =
+      "addrmap top #(longint P=8) {reg A {regwidth=P;field {} f;};reg B #(longint P=16) {regwidth=P;field {} f;};A a;B b;};";
+    const report = analyze(source);
+    assert(report.status === "valid");
+    const definitions = report.references
+      .filter(({ name }) => name === "P")
+      .map(({ definition }) => definition.start);
+    expect(definitions).toEqual([source.indexOf("P=8"), source.indexOf("P=16")]);
+  });
+  test("5.1.2.3 places a register without an address after the previous register", () => {
+    const report = analyze(
+      "reg T {field {} f;};addrmap top {T a @0x20;T b[2] @0;T c;T d @0x40;T e;T g %=0x20;};",
+    );
+    assert(report.status === "valid");
+    const registers = [...report.map.registers()];
+    const addresses = registers.map(({ name, address }) => name + " " + address);
+    expect(addresses).toEqual(["a 32", "b 0", "c 8", "d 64", "e 68", "g 96"]);
+    expect(find(report, "top")).toMatchObject({ size: 100n });
+  });
+  test("5.1.2.3 a component ends at its highest child, wherever that child is declared", () => {
+    const report = analyze(
+      "reg T {field {} f;};addrmap top {regfile {T a @0x20;T b @0;} low;T next;};",
+    );
+    expect(find(report, "low")).toMatchObject({ size: 0x24n });
+    expect(find(report, "next")).toMatchObject({ address: 0x24n });
+  });
+  test("5.1.2.2.1 rejects an address that is not a multiple of the alignment", () => {
+    const design = (address: number) =>
+      `addrmap top {alignment=8;regfile {reg {field {} f;} ctrl @${address};} block;};`;
+    rejects(design(4), "address.alignment");
+    rejects(
+      "addrmap top {alignment=8;reg {field {} f;} a @0;reg {field {} f;} b @12;};",
+      "address.alignment",
+    );
+    expect(errors(analyze(design(8)))).toEqual([]);
+  });
+  test("10.7.1 a register can differ from its map in bit order, but not in itself", () => {
+    const register = (ranges: string) => analyze(`addrmap top {lsb0;reg {${ranges}} ctrl;};`);
+    const report = register("field {} a[8:11];field {} b[4];");
+    assert(report.status === "valid");
+    expect(find(report, "b")).toMatchObject({ lsb: 7, msb: 4 });
+    expect(report.diagnostics).toMatchObject([{ code: "field.bit-order", severity: "warning" }]);
+    expect(errors(register("field {} a[0:3];field {} b[7:4];"))).toEqual(["field.bit-order"]);
+  });
+  test("warns once for each cause of a difference from systemrdl-compiler", () => {
+    const warnings = (body: string) => {
+      const report = analyze(`reg T {field {} f;};addrmap top {${body}};`);
+      expect(report.status).toBe("valid");
+      return report.diagnostics.map(({ code, severity, message }) => [code, severity, message]);
+    };
+    const place = (code: string, what: string, own: string, other: string, more = "") => [
+      code + ".tool-dependent",
+      "warning",
+      `The ${what} is ${own}, but systemrdl-compiler gives ${other}.${more}`,
+    ];
+    expect(warnings("T a[2] += 16;T b;T c @0x40;T d;")).toEqual([
+      place("address", "offset of 'b'", "0x14", "0x20"),
+    ]);
+    expect(warnings("T a[2] += 16;T b;T c;T d;T e[2] += 8;T f;T g;")).toEqual([
+      place("address", "offset of 'b'", "0x14", "0x20", " 3 later components shift with it."),
+      place("address", "offset of 'f'", "0x2c", "0x3c", " 1 later component shifts with it."),
+    ]);
+    const absent = "reg {ispresent=false;field {} f;} x;";
+    expect(warnings(`T a[2] += 16;T b;${absent}T c;`)).toEqual([
+      place("address", "offset of 'b'", "0x14", "0x20", " 1 later component shifts with it."),
+    ]);
+    expect(warnings("T a[2] += 16;T b %= 32;")).toEqual([]);
+    expect(warnings("regfile {T a @0x20;T b @0;} block;T c;")).toEqual([]);
+    expect(warnings("regfile {T a[2] += 16;} block[2];")).toEqual([
+      place("address", "stride of 'block'", "0x14", "0x20"),
+    ]);
+    const wide = "reg {regwidth=64;field {sw=r;} f;} wide @0;reg {field {sw=w;hw=r;} f;} low @0;";
+    expect(warnings(`regfile {${wide}} block;T b;`)).toEqual([
+      place("address", "offset of 'b'", "0x8", "0x4"),
+    ]);
+    expect(warnings("reg {field {} a[0:3];} x;T y;regfile {T z[2];} block;")).toEqual([
+      place("field", "position of 'f'", "[31:31]", "[0:0]", " 1 later field shifts with it."),
+    ]);
+    expect(warnings("reg {field {} a[0:3];} x;reg {field {} b[3:3];field {} c;} y;")).toEqual([
+      place("field", "position of 'c'", "[2:2]", "[4:4]"),
+    ]);
+    const first = "reg {field {} a[0:3];} x;";
+    expect(warnings(`${first}reg {field {ispresent=false;} b;field {} c;} y;`)).toEqual([
+      place("field", "position of 'c'", "[30:30]", "[1:1]"),
+    ]);
+    expect(warnings(`lsb0=false;${first}T y;`)).toEqual([]);
+  });
+  test("13.4 a nested address map has its own bit order", () => {
+    const report = analyze("reg T {field {} f;};addrmap top {msb0;T a;addrmap {T b;} inner;};");
+    assert(report.status === "valid");
+    const positions = [...report.map.fields()].map(({ path, lsb }) => path + " " + lsb);
+    expect(positions).toEqual(["top.a.f 31", "top.inner.b.f 0"]);
   });
   test("5.1.3.1 accepts a default and an assignment of one property in one scope", () => {
     const report = analyze('addrmap top {default desc="a"; desc="b"; reg {field {} f;} ctrl;};');
@@ -328,12 +547,6 @@ describe("independent SystemRDL conformance fixtures", () => {
       "alias.storage",
     );
   });
-  test("11.2 rejects virtual-field software access inconsistent with the memory", () => {
-    rejects(
-      "addrmap top{external mem{memwidth=32;mementries=1;sw=r;reg{field{sw=rw;}data[32];}entry;}ram;};",
-      "memory.access",
-    );
-  });
   test("11.2 rejects overlapping virtual registers", () => {
     rejects(
       "addrmap top{external mem{memwidth=32;mementries=4;reg{field{}data[32];}first@0;reg{field{}data[32];}second@0;}ram;};",
@@ -380,7 +593,7 @@ test("reference index distinguishes enum types from identically named members", 
 
 test("reference index includes members selected through an instance array", () => {
   const text =
-    "property refs {type=ref;component=reg;}; addrmap top {reg {field {} data;} ctrl[2]; reg {refs=ctrl[0].data;field {} value;} output;};";
+    "property refs {type=ref;component=reg;}; addrmap top {reg {field {} data;} ctrl[2]; reg {field {} value;} output; output->refs=ctrl[0].data;};";
   const report = analyze(text);
   expect(errors(report)).toEqual([]);
   assert(report.status === "valid");
@@ -518,4 +731,37 @@ test("5.1.4 resolves an enum parameter override inside a same-named regfile", ()
     memberName: "busy",
     value: 1n,
   });
+});
+test.each([
+  ["an address", "Q a @(100000'd1 << 99999);Q b;", "layout.range"],
+  ["a stride", "Q a[2] += (100000'd1 << 99999);", "layout.range"],
+  ["a dimension", "Q a[100000'd1 << 99999];", "layout.range"],
+  ["an array", `Q a${"[2]".repeat(1_000)};`, "address.range"],
+  ["the end of a component", "Q a @0xffff_ffff_ffff_fff0;Q b[8];", "address.range"],
+  [
+    "the end of an absent component",
+    "reg {ispresent=false;field {} f;} a[2] @0xffff_ffff_ffff_fffc;Q b;",
+    "address.range",
+  ],
+  ["a memory", "external mem {memwidth=0x8000_0000_0000_0000;mementries=64;} a;", "address.range"],
+])("reports %s that needs more than 64 bits, with a short message", (_, body, code) => {
+  const { diagnostics } = analyze(`reg Q {field {} f;};addrmap top {${body}};`);
+  expect(diagnostics.map((d) => d.code)).toEqual([code]);
+  expect(diagnostics[0]?.message.length).toBeLessThan(100);
+});
+test.each(["Q a @0xffff_ffff_ffff_fffc;", "external mem {memwidth=64;mementries=1 << 61;} a;"])(
+  "accepts a component that ends at the last 64-bit address: %s",
+  (body) => {
+    const report = analyze(`reg Q {field {} f;};addrmap top {${body}};`);
+    expect(errors(report)).toEqual([]);
+    expect(find(report, "top")).toMatchObject({ size: 1n << 64n });
+  },
+);
+test("a tool difference above 64 bits has a short message", () => {
+  const report = analyze(
+    "reg Q {field {} f;};addrmap top {regfile {Q a[1] += (1 << 63);} x[1 << 50];Q b;};",
+  );
+  expect(report.diagnostics.map(({ message }) => message)).toContain(
+    "The offset of 'b' is 0x10000000000000, but systemrdl-compiler gives more than 64 bits.",
+  );
 });

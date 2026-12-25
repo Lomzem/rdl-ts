@@ -1,6 +1,6 @@
 import type { FieldInstance, Instance, PropertyValue } from "../map/index.js";
 import type { BitRange, Difference, Impact } from "./types.js";
-import { isDocumentation, isReserved } from "./content.js";
+import { isDocumentation, isReserved, readEffects, writeEffects } from "./content.js";
 
 const order: readonly Impact[] = [
   "documentation",
@@ -47,9 +47,8 @@ function accessOf(property: PropertyValue | undefined) {
   if (property?.state === "known" && property.value.kind === "enum")
     return accesses[property.value.memberName];
 }
-const readEffects = ["onread", "rclr", "rset"];
-const writeEffects = ["onwrite", "woclr", "woset", "singlepulse"];
-const effects = [...readEffects, ...writeEffects];
+const allWriteEffects = [...writeEffects, "singlepulse"];
+const effects = [...readEffects, ...allWriteEffects];
 /** Properties that change what a software access does, or which bits it reaches. */
 const softwareProperties = new Set([...effects, "bigendian", "littleendian", "msb0", "lsb0"]);
 function isUnavailable({ properties }: Instance, names: readonly string[]) {
@@ -71,7 +70,10 @@ function softwareImpact(a: Access | undefined, b: Access | undefined, instance: 
   if (!a || !b || isReduced(a, b)) return "breaking";
   const gainsWrite = !a.write && b.write > 0;
   if (gainsWrite && isWriteOnce(b)) return "breaking";
-  const gained = [...(!a.read && b.read ? readEffects : []), ...(gainsWrite ? writeEffects : [])];
+  const gained = [
+    ...(!a.read && b.read ? readEffects : []),
+    ...(gainsWrite ? allWriteEffects : []),
+  ];
   if (hasEffect(instance, gained)) return "breaking";
   return isUnavailable(instance, gained) ? "unknown" : "behaviour";
 }

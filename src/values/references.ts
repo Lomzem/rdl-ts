@@ -22,7 +22,9 @@ export function collectExpressionReferences(expr: ExpressionNode): readonly Expr
           refs.push({ kind: "identifier", name: node.name, range: node.range });
         break;
       case "select":
-        pending.push(node.base);
+        if (node.operator === "::" && node.base.kind === "identifier")
+          refs.push({ kind: "type", name: node.base.name, range: node.base.range });
+        else pending.push(node.base);
         refs.push({
           kind: node.operator === "->" ? "property" : "member",
           name: node.name,

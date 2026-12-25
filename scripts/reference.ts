@@ -1,21 +1,43 @@
 import { readFileSync } from "node:fs";
-import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
-import { compile, type Instance } from "../src/index.js";
-function recordsFrom(text: string) {
-  const parsed: unknown = JSON.parse(text);
-  assert(Array.isArray(parsed));
-  const rows: unknown[] = parsed;
-  return rows.map((row) => {
-    assert(row && typeof row === "object" && "path" in row && typeof row.path === "string");
-    const record: Record<string, string> = { path: row.path };
-    const entries: [string, unknown][] = Object.entries(row);
-    for (const [key, value] of entries) {
-      assert(typeof value === "string");
-      record[key] = value;
-    }
-    return record;
-  });
+import { addressDesigns, edgeDesigns } from "./address-designs.js";
+import { parameterDesigns } from "./parameter-designs.js";
+import { rivalDesigns } from "./rival-designs.js";
+import { mapDifference, rivalFault, runReference } from "./comparison.js";
+import { apply, compile, literal, openSource, prepare } from "../src/index.js";
+function edited(text: string) {
+  const opened = openSource(text);
+  assert(opened.ok);
+  const analysis = opened.value.analyze("default");
+  assert(analysis.ok && analysis.value.status === "valid");
+  const { map } = analysis.value;
+  const ctrl = map.find("top.ctrl"),
+    status = map.find("top.status");
+  assert(ctrl && status && opened.value.documents[0]);
+  const candidate = prepare(opened.value, [
+    {
+      kind: "declareProperty",
+      documentId: opened.value.documents[0].id,
+      property: { name: "owner", type: "string[]", components: ["reg"], origin: "editor" },
+    },
+    {
+      kind: "setInstanceProperty",
+      target: ctrl,
+      property: "owner",
+      expression: literal(["SDI", 'a "b" \\ c\n\td\\']),
+    },
+    { kind: "removeInstanceProperty", target: status, property: "desc" },
+  ]);
+  assert(candidate.ok);
+  const saved = apply(opened.value, candidate.value);
+  assert(saved.ok && saved.value.documents[0]);
+  return saved.value.documents[0].text;
+}
+/** The reference gives larger addresses without an error. */
+function expectTooLarge(text: string) {
+  const { status, diagnostics } = compile(text, { top: "top" });
+  const codes = new Set(diagnostics.map(({ code }) => code));
+  assert(status === "partial" && codes.size === 1 && codes.has("address.range"), text);
 }
 function* designs() {
   for (const name of ["basic", "udp", "parameters", "arrays"])
@@ -47,7 +69,7 @@ function* designs() {
       };
       Param #(.W(${width}),.V(${2 ** width - 1})) ctrl;`,
     );
-  yield design("nested-scope", `reg Param #(longint V=1) {field {reset=V;} data;}; Param ctrl;`);
+  yield design("outer-parameter", `reg Param #(longint V=1) {field {reset=V;} data;}; Param ctrl;`);
   yield design(
     "enum",
     `enum State {idle=0;active=3;};
@@ -75,6 +97,22 @@ function* designs() {
       property p {type=state;component=field;};
       addrmap top { reg { field { p = state::busy; } data; } state; };`,
   };
+  yield {
+    name: "edited",
+    text: edited(design("", 'Word ctrl; Word status; status->desc = "old";').text),
+  };
+  yield design(
+    "backward",
+    "Word a @0x20;Word b[2] @0;Word c;regfile {Word d @0x40;Word e @0;Word f;} g;Word h;",
+  );
+  yield design(
+    "public-designs",
+    `enum mode {off=0;on=1;};signal {field_reset;activehigh;} near;
+    reg {signal {field_reset;activelow;} own;field {} \\rw;field {counter;hw=na;} count[4]=mode::on;
+      field {sw=r;hw=w;} full;full->next=count->overflow;field {} step[2];count->incrvalue=step;} a;
+    reg {accesswidth=8;default sw=rw;default hw=r;field {} wide[16];field {sw=r;hw=w;} last;last->next=wide->anded;} b;
+    reg {shared;field {signal {} s;hw=w;} f;} c;`,
+  );
   yield design("alias", "Word primary;alias primary Word mirror @0x20;");
   for (const order of ["msb0", "lsb0"])
     yield design(
@@ -83,85 +121,31 @@ function* designs() {
       reg {regwidth=64;field {sw=rw;hw=r;} flag; field {sw=rw;hw=r;} payload[37];} packed;`,
     );
 }
-const python = process.env.RDL_REFERENCE_PYTHON ?? "python3";
-for (const { name, text } of designs()) {
-  const reference = spawnSync(python, ["scripts/reference.py"], { encoding: "utf8", input: text });
-  if (reference.error) throw new Error(`Reference compiler failed: ${reference.error.message}`);
-  if (reference.status !== 0)
-    throw new Error(`Reference compiler failed for ${name}: ${reference.stderr}`);
-
-  const report = compile(text, { top: "top" });
-  const expected = recordsFrom(reference.stdout);
-  if (name === "nested-scope") {
-    assert.equal(expected.find((row) => row.path === "top.ctrl.data")?.reset, "1");
-    assert.equal(report.status, "partial");
-    assert.deepEqual(
-      report.diagnostics.map((d) => d.code),
-      ["expression.name"],
-    );
-    console.log(
-      "Confirmed difference: nested definitions cannot inherit parameters (SystemRDL 2.0 §5.1.1.2 d)",
-    );
-    continue;
-  }
+const edges = [...edgeDesigns(100)];
+for (const { text } of edges.filter(({ fits }) => !fits)) expectTooLarge(text);
+const rivals = [...rivalDesigns()];
+const all = [
+  ...designs(),
+  ...parameterDesigns(300),
+  ...addressDesigns(300),
+  ...edges.filter(({ fits }) => fits),
+];
+const results = runReference([...all, ...rivals].map(({ text }) => text));
+for (const [i, { name, text }] of all.entries()) {
+  const report = compile(text, { top: "top" }),
+    expected = results[i];
   assert(report.status === "valid", JSON.stringify(report.diagnostics));
-  const records: Record<string, string>[] = [];
-  for (const node of report.map.walk()) {
-    records.push(describe(node));
-  }
-  const byPath = (a: Record<string, string>, b: Record<string, string>) =>
-    (a.path ?? "").localeCompare(b.path ?? "");
-  records.sort(byPath);
-  expected.sort(byPath);
-  if (name === "arrays") {
-    const ours = records.find((record) => record.path === "top");
-    const theirs = expected.find((record) => record.path === "top");
-    assert.equal(
-      ours?.size,
-      "84",
-      "SystemRDL 2.0 section 5.1.2.5 excludes trailing stride padding",
-    );
-    assert.equal(theirs?.size, "96", "Pinned compiler trailing stride padding");
-    assert.deepEqual(ours, { ...theirs, size: "84" });
-    assert.deepEqual(
-      records.filter((record) => record.path !== "top"),
-      expected.filter((record) => record.path !== "top"),
-      name,
-    );
-  } else {
-    assert.deepEqual(records, expected, name);
-  }
+  assert(expected?.accepted, JSON.stringify(expected));
+  assert.equal(mapDifference(report, expected.records, text), undefined, `${name}\n${text}`);
   console.log(`Compiler comparison passed: ${name}`);
 }
-
-function describe(node: Instance) {
-  const record: Record<string, string> = { path: node.path };
-  if ("address" in node) {
-    record.address = String(node.address);
-    record.size = String(node.size);
-    if (node.dimensions.length) {
-      record.dimensions = node.dimensions.join(",");
-      record.stride = String(node.stride);
-    }
-  }
-  if (node.kind === "reg") {
-    record.virtual = String(node.virtual);
-    if (node.aliasTarget) record.aliasTarget = node.aliasTarget;
-  }
-  if (node.kind === "field") {
-    const encoding = node.properties.encode;
-    if (encoding?.state === "known" && encoding.value.kind === "enumType")
-      record.encode = encoding.value.members.map((m) => m.name + "=" + m.value).join(",");
-    record.lsb = String(node.lsb);
-    record.msb = String(node.msb);
-  }
-  if (node.properties.flag_p?.state === "unset") record.flag_p = "unset";
-  const udp = node.properties.p;
-  if (udp?.state === "known" && udp.value.kind === "enum") record.p = udp.value.memberName;
-  for (const prop of ["reset", "owner", "count"]) {
-    const p = node.properties[prop];
-    if (p?.state === "known" && (p.value.kind === "integer" || p.value.kind === "string"))
-      record[prop] = String(p.value.value);
-  }
-  return record;
+let crashes = 0;
+for (const [i, { text, exclusive }] of rivals.entries()) {
+  const expected = results[all.length + i];
+  assert(expected);
+  if ("crashed" in expected) crashes++;
+  else
+    assert.equal(rivalFault(compile(text, { top: "top" }), expected, exclusive), undefined, text);
 }
+console.log(`Compiler comparison passed: ${rivals.length} designs with rivals`);
+console.log(`Left out, because the reference crashed: ${crashes}`);

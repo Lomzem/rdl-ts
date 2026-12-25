@@ -1,4 +1,4 @@
-import type { SourceRange } from "../source/index.js";
+import { freezeNew, named, type SourceRange } from "../source/index.js";
 import {
   parseExpression,
   type ExpressionNode,
@@ -8,13 +8,26 @@ import {
 import {
   evaluateExpression,
   integerValue,
+  isReservedEnumType,
   smallDecimal,
+  reservedEnumValue,
   type RdlValue,
   type EnumMemberValue,
 } from "../values/index.js";
-import { COST, lookup, identifier, instancePath, type Session } from "./session.js";
+import {
+  COST,
+  lookup,
+  identifier,
+  parameterScope,
+  pathTo,
+  placeOf,
+  type Session,
+} from "./session.js";
+import type { Draft } from "./types.js";
 import { convert, literal, members } from "./structs.js";
+import type { EnumDefinition } from "../map/index.js";
 import type { Scope } from "./scope.js";
+import { ADDRESS_LIMIT } from "./allocation.js";
 
 export function parseOption(run: Session, text: string) {
   const parsed = parseExpression(text, run.input.limits);
@@ -45,7 +58,8 @@ export function enumeration(run: Session, s: Scope, node: EnumNode) {
     run.report("expression.cycle", "Circular or deeply nested enumeration.", node.range);
     return;
   }
-  if (!run.spend(node.members.length * COST.value, node.range)) return;
+  const properties = node.members.reduce((sum, m) => sum + m.properties.length, 0);
+  if (!run.spend((node.members.length + properties) * COST.value, node.range)) return;
   run.evaluating.add(node);
   let next = 0n;
   const items: EnumMemberValue[] = [],
@@ -55,7 +69,7 @@ export function enumeration(run: Session, s: Scope, node: EnumNode) {
     if (names.has(m.name))
       run.report("enum.duplicate-name", "Duplicate enumerator '" + m.name + "'.", m.range);
     names.add(m.name);
-    const v = m.value ? evaluate(run, s, m.value.ast) : integerValue(next);
+    const v = m.value ? numberValue(run, s, m.value) : integerValue(next);
     if (v?.kind !== "integer") {
       if (v) run.report("enum.type", "Expected an integer.", m.range);
       continue;
@@ -64,7 +78,12 @@ export function enumeration(run: Session, s: Scope, node: EnumNode) {
       run.report("enum.duplicate-value", "Enumeration values must be unique.", m.range);
     seen.add(v.value);
     next = v.value + 1n;
-    items.push({ name: m.name, value: v.value, width: v.width });
+    items.push({
+      name: m.name,
+      value: v.value,
+      width: v.width,
+      ...(v.sized && { sized: true }),
+    });
   }
   const result = { name: node.name, members: items, source: run.provenance(node.range) };
   s.setEnum(result);
@@ -72,17 +91,26 @@ export function enumeration(run: Session, s: Scope, node: EnumNode) {
   run.evaluating.delete(node);
   return result;
 }
+const enumTypes = new WeakMap<EnumDefinition, RdlValue>();
+/** Gives one value for each definition, because the comparison of two long lists takes long. */
+function enumType(definition: EnumDefinition) {
+  let known = enumTypes.get(definition);
+  if (!known) {
+    const { name, members: list } = definition;
+    known = freezeNew<RdlValue>({ kind: "enumType", name, members: list });
+    enumTypes.set(definition, known);
+  }
+  return known;
+}
 function resolve(run: Session, s: Scope, name: string, typeOnly: boolean): RdlValue | undefined {
   if (!typeOnly) {
-    const parameter = s.parameters.get(name);
-    if (parameter) return parameter;
-    const path = instancePath(s, name);
-    if (path) return { kind: "reference", path: path.split(".").map((key) => ({ name: key })) };
+    const place = placeOf(s, name);
+    if (place) return { kind: "reference", path: pathTo(run, place.outer, name) };
   }
   const found = lookup(s, name, typeOnly);
   if (found?.node.kind === "enum") {
     const def = enumeration(run, found.scope, found.node);
-    if (def) return { kind: "enumType", name, members: def.members };
+    if (def) return enumType(def);
   }
 }
 export function evaluate(
@@ -96,6 +124,7 @@ export function evaluate(
   const decimal = ast.kind === "number" ? smallDecimal(ast.raw, run.input.limits) : undefined;
   if (decimal) return decimal;
   if (ast.kind === "number" || ast.kind === "boolean" || ast.kind === "string") {
+    if (ast.kind !== "boolean" && !run.spend(ast.raw.length * COST.character)) return;
     const constant = evaluateExpression(ast, run.input);
     if (constant.ok) return constant.value;
   }
@@ -111,20 +140,29 @@ function evaluateInScope(
 ) {
   const typeOnly = expected === "enumtype" && ast.kind === "identifier";
   if (physical) indexExpression(run, s, ast, 0, typeOnly);
-  let runtime = false;
+  let runtime = false,
+    unset: string | undefined;
   const result = evaluateExpression(ast, {
     limits: run.input.limits,
     spend: (steps, bits) => run.spend(steps * COST.step + bits * COST.bit),
     resolve: (name, qualifier = false) => {
-      const v = resolve(run, s, name, qualifier || typeOnly);
+      if (!run.spend(s.depth * COST.scope)) return;
+      const owner = qualifier || typeOnly ? undefined : parameterScope(run, s, name, ast.range);
+      const v = owner ? owner.parameters.get(name) : resolve(run, s, name, qualifier || typeOnly);
+      if (owner && !v) unset = name;
       runtime ||= v?.kind === "reference";
       return v;
     },
     struct: (name, fields) => literal(run, s, name, fields, physical ? ast.range : undefined),
+    readsNumber: (v) => void toNumber(run, "longint", v, physical ? ast.range : undefined),
     hasMember: (name, key) => members(run, s, name).has(key),
   });
   if (result.ok) return result.value;
   const { message, range } = result.error;
+  if (unset !== undefined) {
+    run.report("parameter.value", `Parameter '${unset}' has no value.`, range);
+    return;
+  }
   const code =
     runtime && result.error.code === "expression.type"
       ? "expression.nonconstant"
@@ -137,13 +175,35 @@ function evaluateInScope(
     runtimeReference || code === "expression.resource",
   );
 }
-export function numberOf(run: Session, s: Scope, e?: ExpressionSyntax) {
+/** Replaces an enumerator by its number if the type needs a number. */
+export function toNumber(run: Session, type: string, v: RdlValue, range?: SourceRange) {
+  if (v.kind !== "enum" || isReservedEnumType(v.enumName)) return v;
+  if (!/^(?:boolean|bit|longint)\b/u.test(type)) return v;
+  run.report(
+    "property.enum",
+    `'${v.memberName}' needs a cast to a number.`,
+    range,
+    false,
+    "warning",
+  );
+  return integerValue(v.value, v.width, v.sized);
+}
+function numberValue(run: Session, s: Scope, e?: ExpressionSyntax) {
   const v = evaluate(run, s, e?.ast);
-  if (v?.kind === "integer") return v.value;
+  return v && toNumber(run, "longint", v, e?.range);
+}
+export function numberOf(run: Session, s: Scope, e?: ExpressionSyntax) {
+  const v = numberValue(run, s, e);
+  if (v?.kind === "integer") {
+    if (v.value < ADDRESS_LIMIT) return v.value;
+    run.report("layout.range", "Expected a number of at most 64 bits.", e?.range);
+    return;
+  }
   if (v) run.report("layout.integer", "Expected an integer.", e?.range);
 }
 interface Selection {
-  path?: string;
+  /** Has no draft if no instance exists yet. */
+  instance?: { readonly draft?: Draft };
   type?: string;
 }
 function indexName(
@@ -153,17 +213,19 @@ function indexName(
   range: SourceRange,
   typeOnly = false,
 ): Selection {
+  if (!run.spend(s.depth * COST.scope)) return {};
   if (!typeOnly) {
-    const p = s.owner?.declaration.parameters.find((item) => item.name === name);
+    const { owner } = parameterScope(run, s, name, range) ?? s;
+    const p = owner && named(owner.declaration.parameters, name);
     if (p) {
       run.use(name, p.nameRange ?? p.range, range);
       return { type: p.type.replace(/\[\]$/u, "") };
     }
-    const path = instancePath(s, name);
-    if (path) {
-      const actual = run.paths.get(path);
-      if (actual) run.use(name, identifier(actual.syntax), range);
-      return { path };
+    const place = placeOf(s, name);
+    if (place) {
+      const draft = run.paths.child(place.outer, name);
+      if (draft) run.use(name, identifier(draft.syntax), range);
+      return { instance: { draft } };
     }
   }
   const found = lookup(s, name, typeOnly);
@@ -177,10 +239,11 @@ export function indexExpression(
   depth = 0,
   typeOnly = false,
 ): Selection {
-  if (depth > 256) return {};
+  if (depth > 256 || !run.spend(COST.step)) return {};
   const visit = (child: ExpressionNode) => indexExpression(run, s, child, depth + 1);
   switch (ast.kind) {
     case "identifier":
+      if (!ast.escaped && !typeOnly && reservedEnumValue(ast.name)) return {};
       return indexName(run, s, ast.name, ast.range, typeOnly);
     case "parenthesized":
       return indexExpression(run, s, ast.expression, depth + 1, typeOnly);
@@ -191,18 +254,16 @@ export function indexExpression(
         if (udp?.range) run.use(ast.name, udp.range, ast.nameRange);
         break;
       }
-      if (base.path) {
-        const path = base.path + "." + ast.name,
-          target = run.paths.get(path);
-        if (target) run.reference(ast.name, identifier(target.syntax), ast.nameRange);
-        return { path };
+      if (base.instance) {
+        const outer = base.instance.draft;
+        const draft = outer && run.paths.child(outer, ast.name);
+        if (draft) run.reference(ast.name, identifier(draft.syntax), ast.nameRange);
+        return { instance: { draft } };
       }
       const type = base.type ?? "",
         node = lookup(s, type, ast.operator === "::")?.node;
       const m =
-        node?.kind === "enum"
-          ? node.members.find((item) => item.name === ast.name)
-          : members(run, s, type).get(ast.name);
+        node?.kind === "enum" ? named(node.members, ast.name) : members(run, s, type).get(ast.name);
       if (m) run.reference(ast.name, identifier(m), ast.nameRange);
       if (m?.kind === "structMember") return { type: m.memberType };
       break;

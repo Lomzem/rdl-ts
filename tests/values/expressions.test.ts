@@ -15,6 +15,7 @@ test("exact unsigned arithmetic and expression widths", () => {
     kind: "integer",
     value: 0xffffffffffffffffn,
     width: 64,
+    sized: true,
   });
   expect(value("8'hff + 8'h01")).toEqual({ kind: "integer", value: 0n, width: 8 });
   expect(value("-8'h01")).toEqual({ kind: "integer", value: 255n, width: 8 });

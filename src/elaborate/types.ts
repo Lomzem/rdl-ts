@@ -1,6 +1,7 @@
 import type { ComponentKind, Limits, SourceProvenance, SourceRange } from "../source/index.js";
 import type { SourceFile, IncludeBinding } from "../preprocess/index.js";
 import type {
+  AssignmentNode,
   ComponentNode,
   EnumNode,
   StructNode,
@@ -48,6 +49,12 @@ export interface Binding {
   node: Declaration;
   scope: Scope;
 }
+/** What an assignment needs to take effect. The reset of an instance has no node of its own. */
+export type Assignment = Pick<AssignmentNode, "property" | "range" | "expression" | "modifier">;
+export interface Write {
+  readonly node: Assignment;
+  readonly value: PropertyValue & { readonly state: "known" };
+}
 export interface Draft {
   path: string;
   name: string;
@@ -67,16 +74,27 @@ export interface Draft {
   bound: number;
   /** True if the component has nothing left to bind and no dynamic assignments. */
   settled: boolean;
+  /** The positions from the source, if it gives a range. */
   plainRange?: { readonly left: bigint; readonly right: bigint };
+  /** False if `ispresent` is false here or in an outer instance. Known after `inherit`. */
+  present: boolean;
   external: boolean;
+  /** What a regfile with a storage keyword makes of `external` for everything in it (12.2 f). */
+  imposed?: boolean;
   alias?: string;
   primary?: Draft;
   interruptType?: FieldInstance["interruptType"];
   nonsticky?: boolean;
+  /** The one of `sticky` and `stickybit` that the source sets for `systemrdl-compiler`. */
+  otherStickiness?: string;
+  /** The assignments to properties with rivals, in the order in which they take effect. */
+  writes?: Write[];
   dimensions: readonly bigint[];
   address: bigint;
   size: bigint;
   occupiedSize: bigint;
+  /** The size that `systemrdl-compiler` gives, if it differs. */
+  otherSize?: bigint;
   stride?: bigint;
   lsb: bigint;
   msb: bigint;

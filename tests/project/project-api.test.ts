@@ -161,7 +161,8 @@ test("every object that an analysis or a parse exposes is frozen", () => {
         regwidth = WIDTH;
         tag = pair'{low: 1, access: rw};
         field { sw = rw; encode = mode; hidden; } a[3:0] = 2;
-        field { next = a; ispresent = true; } b[4];
+        field { ispresent = true; } b[4];
+        b->next = a;
       };
       word \`WORDS;
       words->desc = "Words";
