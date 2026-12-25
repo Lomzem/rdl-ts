@@ -5,7 +5,7 @@ import { failure, sameRange, type Changes, type Outcome } from "./changes.js";
 import { assign, override, editDeclaration } from "./properties.js";
 import { rename } from "./rename.js";
 import { render } from "./render.js";
-import { checkDeclared, declare } from "./declare.js";
+import { declare, use } from "./declare.js";
 import type { EditCommand } from "./types.js";
 type Command<K extends EditCommand["kind"]> = Extract<EditCommand, { kind: K }>;
 
@@ -19,6 +19,7 @@ function create(changes: Changes, c: Command<"createDocument">): Outcome {
   }
   const text = (c.components ?? []).map((item) => render(item).join("\n")).join("\n\n");
   changes.updatedText.set(c.documentId, text ? text + "\n" : "");
+  for (const component of c.components ?? []) use(changes, c.documentId, 0, component);
   return ok(undefined);
 }
 function insert(
@@ -52,8 +53,8 @@ function insert(
   if (parsed.diagnostics.length || parsed.nodes.length !== 1)
     return failure("invalid-component", "Invalid component or instance.");
   const offset = (parent ?? before)?.range.start ?? doc.text.length;
-  const usable = checkDeclared(changes, doc.id, offset, spec);
-  return usable.ok ? changes.insert(doc, lines, parent, before?.range.start) : usable;
+  use(changes, doc.id, offset, spec);
+  return changes.insert(doc, lines, parent, before?.range.start);
 }
 function slot(node: SyntaxNode, key: Command<"replaceExpression">["slot"]) {
   if (!key || key === "expression") {

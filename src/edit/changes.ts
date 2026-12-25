@@ -92,6 +92,7 @@ export class Changes {
   readonly documents: Map<string, SourceDocument>;
   readonly updatedText = new Map<string, string>();
   readonly declared = new Map<string, { property: ExternalProperty; place: Place }>();
+  readonly uses: { readonly name: string; readonly place: Place }[] = [];
   readonly configurations;
   constructor(
     readonly project: Project,

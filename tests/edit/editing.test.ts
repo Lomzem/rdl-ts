@@ -671,54 +671,6 @@ const group = (type: string, extra: Partial<ExternalProperty> = {}): ExternalPro
   origin: "editor",
   ...extra,
 });
-const use = (value: string) => `addrmap top { reg { group = ${value}; field {} f; } a; };\n`;
-test.each([
-  ["a comment", "// keep\r\n" + use('"x"'), "string", ""],
-  ["an include guard", "`ifndef G\n`define G\n" + use('"x"') + "`endif\n", "string", ""],
-  ["an inactive block", "`ifdef OFF\nreg R { field {} f; };\n`endif\n" + use('"x"'), "string", ""],
-  [
-    "a conditional type",
-    "`ifndef OFF\nenum E { x=0; };\n`else\nenum E { x=1; };\n`endif\n" + use("E::x"),
-    "E",
-    "",
-  ],
-  ["a generated type", "`define MAKE(n) enum n { x=0; }\n`MAKE(E);\n" + use("E::x"), "E", ""],
-  [
-    "an include that uses it",
-    '`include "part"\naddrmap top { R a; };\n',
-    "string",
-    'reg R { group = "x"; field {} f; };\n',
-  ],
-  [
-    "an include that declares its type",
-    '`include "part"\n' + use("E::x"),
-    "E",
-    "enum E { x=0; };\n",
-  ],
-])("a declaration in a file with %s is valid at every use", (_, main, type, part) => {
-  const p = unwrap(
-    open({
-      files: [
-        { id: "outer", text: '`include "main"\n`include "main"\n' },
-        { id: "main", text: main },
-        { id: "part", text: part },
-      ],
-      configurations: [
-        {
-          id: "default",
-          roots: [main.startsWith("`ifndef G") ? "outer" : "main"],
-          includes: [
-            { from: "outer", request: "main", to: "main" },
-            { from: "main", request: "part", to: "part" },
-          ],
-        },
-      ],
-    }),
-  );
-  const command = { kind: "declareProperty", documentId: "main", property: group(type) } as const;
-  const next = unwrap(apply(p, unwrap(prepare(p, [command]))));
-  expect(instance(next, "top.a").properties.group).toMatchObject({ state: "known" });
-});
 test("one edit replaces a property and sets the new one on bodies and instances", () => {
   const p = project(
     "property old { type = string; component = reg; };\n" +

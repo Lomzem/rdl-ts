@@ -2,6 +2,7 @@ import { deepFreeze, nullRecord, ok, type Result } from "../source/index.js";
 import { openWithCache, readProjectState, ReadingOrder, type Project } from "../project/index.js";
 import type { Analysis } from "../map/index.js";
 import { Changes, failure, type Outcome } from "./changes.js";
+import { checkUses } from "./declare.js";
 import { execute } from "./commands.js";
 import { capture, list, record } from "./validate.js";
 import { checkBindings } from "./rename.js";
@@ -49,11 +50,21 @@ export function prepare(
   if (!before.ok) return before;
   const order = new ReadingOrder(state.input, state.parsed);
   const changes = new Changes(project, order, [...before.value.values()]);
-  let rename = false,
-    complete = false;
+  const captured: EditCommand[] = [];
   for (const input of commands) {
     const c = capture(input);
     if (!c) return failure("invalid-command", "Malformed edit command or expression.");
+    captured.push(c);
+  }
+  const declares = ({ kind }: EditCommand) =>
+    kind === "declareProperty" || kind === "editPropertyDeclaration";
+  let rename = false,
+    complete = false;
+  // The order of the commands has no meaning, and a use needs to know the new declarations.
+  for (const c of [
+    ...captured.filter(declares),
+    ...captured.filter((command) => !declares(command)),
+  ]) {
     const result = execute(changes, c);
     if (!result.ok) return result;
     if (c.kind === "rename") {
@@ -61,6 +72,8 @@ export function prepare(
       complete ||= !c.partial;
     }
   }
+  const usable = checkUses(changes);
+  if (!usable.ok) return usable;
   const edits = changes.finish();
   if (!edits.ok) return edits;
   const files = project

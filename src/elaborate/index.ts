@@ -12,7 +12,7 @@ import type { ElaborateInput, Draft } from "./types.js";
 export type { ElaborateInput, Configuration, ExternalProperty } from "./types.js";
 export {
   builtinProperties,
-  isBuiltinPropertyType,
+  userTypesOf,
   isDynamicallyAssignable,
   type PropertyRule,
 } from "./properties.js";

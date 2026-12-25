@@ -1,6 +1,8 @@
 import type { ExternalProperty } from "./types.js";
 import { nullRecord, deepFreeze, type ComponentKind } from "../source/index.js";
+import { parseExpression } from "../syntax/index.js";
 import {
+  collectExpressionReferences,
   integerValue as integer,
   reservedEnumValue as reservedEnum,
   type RdlValue,
@@ -117,6 +119,14 @@ const propertyTypes = new Set([
 ]);
 /** Expects the element type of an array. */
 export const isBuiltinPropertyType = (type: string) => propertyTypes.has(type);
+/** The enumerations and structures that a property declaration names. */
+export function userTypesOf({ type, default: initial }: ExternalProperty): ReadonlySet<string> {
+  const parsed = initial === undefined ? undefined : parseExpression(initial);
+  const references = parsed?.ok ? collectExpressionReferences(parsed.value) : [];
+  const named = references.filter(({ kind }) => kind === "type").map(({ name }) => name);
+  const names = [type.replace(/\[\]$/, ""), ...named];
+  return new Set(names.filter((name) => !isBuiltinPropertyType(name)));
+}
 export function isDynamicallyAssignable(
   name: string,
   kind: ComponentKind,

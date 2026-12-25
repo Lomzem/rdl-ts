@@ -91,6 +91,18 @@ test.each<[string, Files, ExternalProperty]>([
     owner("E"),
   ],
   [
+    "a long run of NUL characters",
+    { main: `// ${"\0".repeat(80_000)}\n${enumeration}${top}` },
+    owner("E"),
+  ],
+  [
+    "a struct default that holds an array",
+    { main: "struct S { longint items[]; };\n" + top },
+    owner("S", "S'{items: '{1, 2}}"),
+  ],
+  ["an array default in parentheses", { main: top }, owner("string[]", '(\'{"a"})')],
+  ["a choice of array defaults", { main: top }, owner("string[]", 'true ? \'{"a"} : \'{"b"}')],
+  [
     "a type from a macro that only the default needs",
     { main: make + "`MAKE(E);\n" + top },
     owner("number", "8'(E::x)"),
@@ -98,11 +110,56 @@ test.each<[string, Files, ExternalProperty]>([
 ])("a property declared in a file with %s is usable in the same edit", (_, files, property) => {
   const project = load(files);
   expect(isValid(project)).toEqual([true]);
-  const value = property.type === "E" ? "E::x" : "1";
+  const value = property.type === "E" ? "E::x" : (property.default ?? "");
   const next = unwrap(
     apply(project, unwrap(prepare(project, [declare(property), use(project, value)]))),
   );
   expect(instance(next, "top.a").properties.owner).toMatchObject({ state: "known" });
+});
+test.each(['`include "types"', '`include "types"\n`define LAST', "enum E { x = 0; };"])(
+  "a declaration can follow a last line without an end: %s",
+  (main) => {
+    const files = { outer: '`include "main"\n' + top, main, types: enumeration };
+    const project = load(files, [{}], "outer");
+    const commands = [use(project, "E::x"), declare(owner("E"))];
+    const next = unwrap(apply(project, unwrap(prepare(project, commands))));
+    expect(instance(next, "top.a").properties.owner).toMatchObject({ state: "known" });
+  },
+);
+test("a declaration needs no more expanded text than the source", () => {
+  const main = enumeration + top;
+  const configurations = [{ id: "c0", roots: ["main"] }];
+  const files = [{ id: "main", text: main }];
+  const project = unwrap(
+    open({ files, configurations, limits: { expandedCharacters: main.length } }),
+  );
+  const candidate = unwrap(prepare(project, [declare(owner("E"))], { mode: "sourceOnly" }));
+  expect(candidate.edits.map((e) => e.start)).toEqual([enumeration.length]);
+});
+// An expansion or a search of the source for each command exceeds the time limit of a test.
+test("one batch declares a property and uses it in thousands of components", () => {
+  const ids = Array.from({ length: 3_000 }, (_, i) => i);
+  const text = "some text ".repeat(20);
+  const types = ids.map((i) => `reg r${i} { field { desc = "${text}"; } f; };\n`).join("");
+  const instances = ids.map((i) => `r${i} i${i};\n`).join("");
+  const project = load({ main: types + "addrmap top {\n" + instances + "};\n" });
+  const property = { property: "owner", expression: '"x"' };
+  const analysis = unwrap(project.analyze("c0"));
+  assert(analysis.status === "valid");
+  const nodes = project.documents[0]?.nodes.slice(0, ids.length) ?? [];
+  const commands: EditCommand[][] = [
+    nodes.map((target) => ({ kind: "setProperty", target, ...property })),
+    Array.from(analysis.map.registers(), (target) => {
+      return { kind: "setInstanceProperty", target, ...property };
+    }),
+  ];
+  for (const uses of commands) {
+    expect(uses.length).toBe(ids.length);
+    const candidate = unwrap(prepare(project, [declare(owner("string")), ...uses]));
+    const next = unwrap(apply(project, candidate));
+    for (const path of ["top.i0", "top.i2999"])
+      expect(instance(next, path).properties.owner).toMatchObject({ state: "known" });
+  }
 });
 test("a property without a usable place in the document is a typed error", () => {
   const project = load({ main: '`include "part"\n' + top, part: "`ifdef A\n`endif\n" }, [{}, {}]);
@@ -117,9 +174,35 @@ test("a property without a usable place in the document is a typed error", () =>
   });
   const late = load({ main: top + enumeration });
   expect(prepare(late, [declare(owner("E"))]).ok).toBe(true);
-  expect(prepare(late, [declare(owner("E")), use(late, "E::x")])).toMatchObject({
+  const document = {
+    kind: "createDocument",
+    documentId: "new",
+    roots: ["c1"],
+    components: [{ kind: "reg", name: "N", properties: { owner: "1" }, children: [] }],
+  } as const;
+  const apart = unwrap(
+    open({
+      files: [
+        { id: "main", text: "" },
+        { id: "other", text: "" },
+      ],
+      configurations: [
+        { id: "c0", roots: ["main"] },
+        { id: "c1", roots: ["other"] },
+      ],
+    }),
+  );
+  for (const commands of [
+    [declare(owner("E")), use(late, "E::x")],
+    [use(late, "E::x"), declare(owner("E"))],
+  ])
+    expect(prepare(late, commands)).toMatchObject({
+      error: { code: "used-before-declaration" },
+    });
+  expect(prepare(apart, [document, declare(owner("number"))])).toMatchObject({
     error: { code: "used-before-declaration" },
   });
+  expect(prepare(apart, [document, declare(owner("number"), "other")]).ok).toBe(true);
   const component = {
     kind: "reg",
     name: "R",
@@ -134,6 +217,19 @@ test("a property without a usable place in the document is a typed error", () =>
   expect(prepare(late, [declare(owner("E")), insert]).ok).toBe(true);
 });
 
+test("a file that is only read in a macro argument has no place before a use", () => {
+  const outer = '`define DROP(x)\n`DROP(\n`include "main"\n)\n' + top;
+  const project = load({ outer, main: "signal {} s;\n" }, [{}], "outer");
+  expect(prepare(project, [declare(owner("number")), use(project, "1")])).toMatchObject({
+    error: { code: "used-before-declaration" },
+  });
+});
+test("a property for all components can be set on an instance", () => {
+  const project = load({ main: "property owner { type = number; component = all; };\n" + top });
+  const next = unwrap(apply(project, unwrap(prepare(project, [use(project, "1")]))));
+  expect(instance(next, "top.a").properties.owner).toMatchObject({ state: "known" });
+});
+
 const line = fc.constantFrom(
   enumeration,
   "`MAKE(E);\n",
@@ -143,6 +239,7 @@ const line = fc.constantFrom(
   "reg R { field {} f; };\n",
   "signal {} s;\n",
   "`define X\n",
+  "// note\n",
   "",
 );
 const { block } = fc.letrec<{ block: string }>((tie) => ({
@@ -201,7 +298,7 @@ function firstWorkingLine(files: Files, read: Read, id: string, type: string) {
   const root = readers.includes(true) ? undefined : id;
   const starts = [0, ...Array.from(text.matchAll(/\n/g), (m) => m.index + 1)];
   return starts.find((offset) => {
-    if (text.startsWith("`define", offset)) return false;
+    if (/^(?:`define|\/\/)/.test(text.slice(offset, offset + 7))) return false;
     if (!attempt(offset, declaration, root).every(Boolean)) return false;
     const duplicate = attempt(offset, declaration + declaration, root).map((valid) => !valid);
     return duplicate.every((found, i) => found || (root === undefined && !readers[i]));

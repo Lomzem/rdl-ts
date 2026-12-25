@@ -8,7 +8,7 @@ import {
   type ExternalProperty,
 } from "../elaborate/index.js";
 import type { EditCommand } from "./types.js";
-import { checkDeclared } from "./declare.js";
+import { use } from "./declare.js";
 import { attributes } from "./render.js";
 import { failure, type Changes, type Outcome } from "./changes.js";
 
@@ -74,8 +74,7 @@ export function assign(
     return a
       ? changes.removeStatement(a.range)
       : failure("missing-target", "No explicit assignment here.");
-  const usable = checkDeclared(changes, doc.id, node.range.start, property);
-  if (!usable.ok) return usable;
+  use(changes, doc.id, node.range.start, property);
   const value = command.expression;
   const suffix = value === undefined ? "" : " = " + value;
   if (!a)
