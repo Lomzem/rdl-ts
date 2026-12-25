@@ -30,6 +30,7 @@ export function parse(
   parser.input = follower ? [...input, follower] : input;
   parser.readItem = readItem;
   parser.messages.left = most;
+  parser.messages.expected.clear();
   const cst = parser[rule]();
   parser.readItem = undefined;
   const { errors } = parser;
