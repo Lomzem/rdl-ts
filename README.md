@@ -30,11 +30,21 @@ if (analysis.status === "valid") {
 
 A partial analysis has a map and coverage gaps. A failed analysis has no map. JSON includes the map's `complete` flag and stores integers of type `bigint` as strings. C and Markdown exports require a complete map.
 
+Addresses, sizes, dimensions, and integer property values are of type `bigint`. Widths and bit positions are of type `number`.
+
+The `range` of a diagnostic gives offsets in the text. `project.locate(range)` gives the line and the column, which both start at 0. If the parser needs one symbol, the diagnostic has it as `expected`. If a syntax error can be the reason for another error, that error has the range of the syntax error as `cause`.
+
 `RegisterMap.walk()`, `registers()`, and `fields()` iterate over declarations without expanding arrays. Use `find(path)` for an indexed element and `at(address)` for all address hits. Use `parentOf(instance)` and `effectiveProperty(instance, name)` to inspect an instance. `source(instance)`, `definition(instance)`, and `propertySource(instance, name)` give its places in the source. A map returns `undefined` for an instance of another map.
 
 `structuredClone` can copy `map.roots`, for example to send them from a Worker, and `createMap({ complete, roots })` makes a map of the copy. The copy has no places in the source, so ask the original map for them.
 
-A warning with a code that ends in `.tool-dependent` shows where another tool can give another result. For example, the name of an anonymous component, which is a type in SystemRDL 2.0 (5.1.1), counts only if no type has that name of its own.
+A warning with a code that ends in `.tool-dependent` shows where another tool can give another result. For example, the name of an anonymous component, which is a type in SystemRDL 2.0 (5.1.1), counts only if no type has that name of its own. The codes are:
+
+- `address.tool-dependent`: an address or a size, or a design that `systemrdl-compiler` refuses because of one. There is one exception without a warning: the size of a component that ends with an array whose stride is larger than its element, if no address changes with it.
+- `alias.tool-dependent`: an alias that `systemrdl-compiler` refuses.
+- `field.tool-dependent`: the bits of a field.
+- `property.tool-dependent`: the value of a property, or a property that `systemrdl-compiler` refuses beside another one.
+- `type.tool-dependent`: a type name that an anonymous component also has.
 
 ## Analyze a text again after each change
 
