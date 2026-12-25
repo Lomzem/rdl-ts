@@ -110,7 +110,8 @@ export class Reader extends ExpressionReader {
     const first = this.next;
     if (this.failed.has(first)) return false;
     const read = this.item(into);
-    if (!read) this.failed.add(first);
+    // The end of a malformed statement says nothing about the statement after it.
+    if (!read && first < this.limit) this.failed.add(first);
     return read;
   }
   private item(into: SyntaxNode[]): boolean {

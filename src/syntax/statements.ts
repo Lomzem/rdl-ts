@@ -201,9 +201,14 @@ export class StatementReader extends Reader {
       if (kinds[i] === SEMI || kinds[i] === CLOSE) return;
     }
   }
-  private tooDeep(first: number, last: number) {
-    const { depthLimit } = this.reading;
-    const index = nestingDepth(this.tokens, first, last, this.level, depthLimit);
+  /** The first token between two others that exceeds the nesting limit. */
+  private deepAt(first: number, last: number) {
+    return nestingDepth(this.tokens, first, last, this.level, this.reading.depthLimit);
+  }
+  /** Only the tokens of a statement can block the source, so that its result needs no others. */
+  private blocks(first: number, last: number) {
+    const { depthLimit } = this.reading,
+      index = this.deepAt(first, last);
     if (index === undefined) return false;
     this.blocked = true;
     this.diagnostics.push(depthDiagnostic(this.tokens, this.place, index, depthLimit));
@@ -219,8 +224,7 @@ export class StatementReader extends Reader {
       skipped = 0;
     this.diagnostics = mark < this.marks.length ? this.takeMarks(this.end(last)) : [];
     this.issues = this.diagnostics.length ? new Issues(this.diagnostics) : noIssues;
-    if (this.tooDeep(first, last)) ({ last, skipped } = this.extent(first));
-    else if (this.read(nodes)) {
+    if (this.deepAt(first, last) === undefined && this.read(nodes)) {
       last = this.next - 1;
       settled = !this.isOpaque(first);
     } else {
@@ -228,7 +232,7 @@ export class StatementReader extends Reader {
       if (last + 1 >= this.limit) this.exhausted = true;
       this.mark = mark;
       this.diagnostics = this.takeMarks(this.end(last));
-      nodes = this.recover(first, last);
+      nodes = this.blocks(first, last) ? [] : this.recover(first, last);
     }
     this.next = this.stopped ? this.limit : last + 1;
     const { diagnostics, dependent } = this,
@@ -323,7 +327,7 @@ export class StatementReader extends Reader {
   private container(first: number, kind: ComponentKind, frame: Frame): Statement {
     const { mark } = this;
     this.diagnostics = this.takeMarks(this.tokens.starts[frame.open] ?? 0);
-    if (this.tooDeep(first, frame.open)) {
+    if (this.deepAt(first, frame.open) !== undefined) {
       this.mark = mark;
       return this.simple(first);
     }
@@ -352,6 +356,7 @@ export class StatementReader extends Reader {
       nodes = [frame.faulty ? this.finish({ ...node, recovered: true }) : node];
     else {
       last = this.trailerEnd(close);
+      if (frame.deep) frame.deep = this.blocks(close, last);
       for (const d of this.takeMarks(this.end(last))) diagnostics.push(d);
       // The end of the file already stopped a statement in the body, which reports it.
       const errors = frame.cut ? [...diagnostics] : diagnostics;
@@ -383,7 +388,7 @@ export class StatementReader extends Reader {
   protected override tail(close: number): Place {
     const { frame } = this;
     if (frame?.close !== close) return this.place;
-    if (this.tooDeep(close, this.lineEnd(close + 1))) {
+    if (this.deepAt(close, this.lineEnd(close + 1)) !== undefined) {
       frame.deep = true;
       this.limit = close + 1;
     }
