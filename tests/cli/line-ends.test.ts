@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { rmSync } from "node:fs";
+import { rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { Repository } from "./repository.js";
 
@@ -43,3 +43,33 @@ test.each(["core.autocrlf=false", "core.autocrlf=true", "core.autocrlf=input", "
   },
   slow,
 );
+test("line ends with --relative in a folder are the same as without the driver", () => {
+  const repository = new Repository();
+  repository.tool("setup");
+  rmSync(join(repository.bin, "rdl-diff"));
+  for (const [ends, content] of Object.entries(contents))
+    repository.write(`sub/${ends}.rdl`, content);
+  repository.commit();
+  for (const [ends, content] of Object.entries(contents))
+    repository.write(`sub/${ends}.rdl`, content.replace("reset=0", "reset=1"));
+  for (const setting of ["core.autocrlf=false", "core.autocrlf=true", "core.autocrlf=input"]) {
+    const diff = (flag: string) =>
+      repository.shell(
+        `cd sub && git -c ${setting} -c core.safecrlf=false diff --relative ${flag}`,
+      );
+    expect(diff("").out).toContain("--- a/crlf.rdl");
+    expect(diff("").out).toBe(diff("--no-ext-diff").out);
+  }
+});
+test("a link to a name with CR is the same as without the driver", () => {
+  const repository = new Repository();
+  repository.tool("setup");
+  const link = join(repository.root, "link.rdl");
+  symlinkSync("old\r\nname", link);
+  repository.commit();
+  rmSync(link);
+  symlinkSync("new\r\nname", link);
+  const native = repository.git("diff", "--no-ext-diff");
+  expect(native).toContain("+new\r\n");
+  expect(repository.git("diff")).toBe(native);
+});

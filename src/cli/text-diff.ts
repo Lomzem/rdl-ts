@@ -35,8 +35,9 @@ const textDiff = (gate: string) =>
     `GIT_INDEX_FILE=$d/own o update-index --add -- "$1" &&`,
     `GIT_INDEX_FILE=$d/own git --literal-pathspecs ls-files -s -- "$1" | cut -d " " -f 2; };`,
     `b() { case $2 in *[!0]*) echo "$2"; return;; esac;`,
-    `if [ "$1" = "$3" ] && grep -q "$(printf "\\r")" -- "$1"; then i "$1"; else o hash-object -w -- "$1"; fi; };`,
-    `x=$(b "$2" "$3" "$1") && y=$(b "$5" "$6" "$8") || return;`,
+    // Git gives the target of a link as a file in a temporary folder, which has no entry in an index.
+    `case $1 in /*) ;; *) if grep -q "$(printf "\\r")" -- "$1"; then i "$1"; return; fi;; esac; o hash-object -w -- "$1"; };`,
+    `x=$(b "$2" "$3") && y=$(b "$5" "$6") || return;`,
     `c=; r=-M01%;`,
     `case $9 in "similarity index "?%?"copy from "*|"similarity index "??%?"copy from "*|"similarity index "???%?"copy from "*) c=1; r="-C01% --find-copies-harder";; esac;`,
     `{ [ "$x" = . ] || printf "%s %s\\ta/%s\\0" "$4" "$x" "$1";`,
