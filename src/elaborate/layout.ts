@@ -1,9 +1,11 @@
 import type { ComponentKind } from "../source/index.js";
-import { bitLength, integerValue } from "../values/index.js";
+import { integerValue } from "../values/index.js";
 import { builtin, flag, int, member, writable, type Session } from "./session.js";
 import { numberOf } from "./expressions.js";
 import { derivedTrue, setProperty, setWidth } from "./assignments.js";
 import { checkFields, checkAddresses } from "./overlap.js";
+import { compareAddresses, comparePositions } from "./tool-differences.js";
+import { type Allocation, align, power, roundUp, spanOf } from "./allocation.js";
 import type { Draft } from "./types.js";
 const allowed: Record<ComponentKind, ComponentKind[]> = {
   addrmap: ["addrmap", "regfile", "reg", "mem", "signal"],
@@ -15,11 +17,6 @@ const allowed: Record<ComponentKind, ComponentKind[]> = {
 };
 const isField = (d: Draft) => d.kind === "field";
 const isAddressable = (d: Draft) => d.kind !== "field" && d.kind !== "signal";
-const product = (a: bigint, b: bigint) => a * b;
-const power = (n: bigint) => n > 0n && (n & (n - 1n)) === 0n;
-function ceiling(n: bigint) {
-  return n <= 1n ? 1n : 1n << BigInt(bitLength(n - 1n));
-}
 function firstField(d: Draft): Draft | undefined {
   for (const child of d.children) {
     if (child.kind === "field") return child;
@@ -28,32 +25,50 @@ function firstField(d: Draft): Draft | undefined {
     if (found) return found;
   }
 }
-function bitOrder(run: Session, d: Draft, inherited: boolean) {
-  if (!builtin(d, "msb0") || !builtin(d, "lsb0")) return flag(d, "msb0");
+/** `inferred` is true if no property sets the order. */
+function bitOrder(run: Session, d: Draft) {
+  if (!builtin(d, "msb0")) return { msb0: flag(d, "msb0"), inferred: false };
+  if (!builtin(d, "lsb0")) return { msb0: !flag(d, "lsb0"), inferred: false };
   const first = firstField(d),
     syntax = first?.syntax;
   const range = syntax?.kind === "instance" ? syntax.bitRange : undefined;
+  let msb0 = false;
   if (first?.parent && range) {
     const left = numberOf(run, first.parent.scope, range.msb),
       right = numberOf(run, first.parent.scope, range.lsb);
-    if (left !== undefined && right !== undefined && left !== right) inherited = left < right;
+    if (left !== undefined && right !== undefined && left !== right) msb0 = left < right;
   }
-  setProperty(d, inherited ? "msb0" : "lsb0", derivedTrue);
-  return inherited;
+  return { msb0, inferred: true };
 }
-function fieldRange(run: Session, d: Draft, f: Draft) {
+/** Puts the positions that the source gives into `plainRange`. */
+function readRange(run: Session, d: Draft, f: Draft) {
   const range = f.syntax.kind === "instance" ? f.syntax.bitRange : undefined;
-  const left = range && numberOf(run, d.scope, range.msb);
-  return { left, right: range && numberOf(run, d.scope, range.lsb) };
+  if (!range || f.plainRange) return;
+  const left = numberOf(run, d.scope, range.msb),
+    right = numberOf(run, d.scope, range.lsb);
+  if (left !== undefined && right !== undefined) f.plainRange = { left, right };
+}
+/** The bit order that explicit ranges give to a register, or else that of its address map. */
+function registerOrder(run: Session, d: Draft, fields: readonly Draft[], map: boolean) {
+  let own: boolean | undefined;
+  for (const { plainRange, syntax } of fields) {
+    if (!plainRange || plainRange.left === plainRange.right) continue;
+    const msb0 = plainRange.left < plainRange.right;
+    if (own !== undefined && own !== msb0)
+      run.report("field.bit-order", "A register cannot use both bit orders.", syntax.range);
+    own ??= msb0;
+  }
+  if (own === undefined) return map;
+  if (own !== map)
+    run.warn("field.bit-order", "The register and its address map differ in bit order.", d.syntax);
+  return own;
 }
 function position(run: Session, d: Draft, f: Draft, next: bigint, msb0: boolean) {
-  const { left, right } = f.plainRange ?? fieldRange(run, d, f);
   const width = int(f, "fieldwidth", 1n);
-  if (left !== undefined && right !== undefined) {
+  if (f.plainRange) {
+    const { left, right } = f.plainRange;
     f.msb = left;
     f.lsb = right;
-    if (left !== right && left < right !== msb0)
-      run.report("field.bit-order", "Explicit range conflicts with bit order.", f.syntax.range);
     setWidth(run, f, (left > right ? left - right : right - left) + 1n);
   } else {
     f.lsb = next;
@@ -77,7 +92,7 @@ function position(run: Session, d: Draft, f: Draft, next: bigint, msb0: boolean)
     );
   return msb0 ? low - 1n : high + 1n;
 }
-function registerLayout(run: Session, d: Draft, msb0: boolean) {
+function registerLayout(run: Session, d: Draft, map: boolean) {
   const width = int(d, "regwidth", 32n),
     access = int(d, "accesswidth", width);
   if (!power(width) || width < 8n)
@@ -100,6 +115,8 @@ function registerLayout(run: Session, d: Draft, msb0: boolean) {
     });
   d.size = width / 8n;
   const fields = d.children.filter(isField);
+  for (const field of fields) readRange(run, d, field);
+  const msb0 = registerOrder(run, d, fields, map);
   let next = msb0 ? width - 1n : 0n;
   for (const field of fields) next = position(run, d, field, next, msb0);
   checkFields(run, fields);
@@ -111,11 +128,12 @@ function memory(run: Session, d: Draft, registers: Draft[]) {
     entries = int(d, "mementries");
   if (width < 1n || entries < 1n)
     run.report("memory.size", "Memory size must be positive.", d.declaration.range);
-  d.size = ((width + 7n) / 8n) * entries;
+  const entry = roundUp((width + 7n) / 8n);
+  d.size = entry * entries;
   if (!d.external) run.report("memory.external", "Memories must be external.", d.syntax.range);
   for (const r of registers) {
-    if (int(r, "regwidth") > width)
-      run.report("memory.regwidth", "Virtual register exceeds memory width.", r.syntax.range);
+    if (r.size > entry)
+      run.report("memory.regwidth", "Virtual register exceeds a memory entry.", r.syntax.range);
     if (r.address + r.occupiedSize > d.size)
       run.report("memory.bounds", "Virtual register exceeds memory capacity.", r.syntax.range);
     for (const f of r.children) {
@@ -141,52 +159,58 @@ function memory(run: Session, d: Draft, registers: Draft[]) {
     }
   }
 }
-function boundary(child: Draft, mode: string) {
-  if (mode === "compact") return child.kind === "reg" ? int(child, "accesswidth") / 8n : 1n;
-  if (mode === "fullalign" && child.dimensions.length) return ceiling(child.occupiedSize);
-  return ceiling(child.size);
-}
 function container(run: Session, d: Draft, mode: string, alignment: bigint) {
   const items = d.children.filter(isAddressable);
-  let next = 0n,
-    size = 0n;
   const virtual = d.kind === "mem",
     bridge = flag(d, "bridge");
+  const allocations: Allocation[] = [];
+  let next = 0n,
+    size = 0n;
   for (const child of items) {
     const syntax = child.syntax;
     if (syntax.kind !== "instance") continue;
-    const count = child.dimensions.length ? child.dimensions.reduce(product) : 1n;
-    const stride = numberOf(run, d.scope, syntax.stride) ?? child.size;
-    if (stride < child.size)
+    const stride = numberOf(run, d.scope, syntax.stride);
+    if (stride !== undefined && stride < child.size)
       run.report(
         virtual ? "memory.stride" : "array.stride",
         "Stride is smaller than the element size.",
         syntax.range,
       );
-    if (child.dimensions.length) child.stride = stride;
-    child.occupiedSize = (count - 1n) * stride + child.size;
-    let align = virtual ? 1n : boundary(child, mode);
-    if (!virtual && alignment > align) align = alignment;
-    const requested = numberOf(run, d.scope, syntax.alignment);
-    if (requested !== undefined) {
-      if (!power(requested))
-        run.report("layout.alignment", "Expected a power of two.", syntax.range);
-      else align = requested;
+    if (child.dimensions.length) child.stride = stride ?? child.size;
+    child.occupiedSize = spanOf(child, child.size, child.stride);
+    let requested = numberOf(run, d.scope, syntax.alignment);
+    if (requested !== undefined && !power(requested)) {
+      run.report("layout.alignment", "Expected a power of two.", syntax.range);
+      requested = undefined;
     }
-    const implicit = align > 0n ? ((next + align - 1n) / align) * align : next;
-    child.address = numberOf(run, d.scope, syntax.address) ?? (bridge ? 0n : implicit);
+    const address = numberOf(run, d.scope, syntax.address) ?? (bridge ? 0n : undefined);
+    const least = requested !== undefined && requested > alignment ? requested : alignment;
+    allocations.push({ child, address, stride, least });
+    child.address = address ?? align(next, child, child.size, child.occupiedSize, mode, least);
+    if (alignment > 0n && child.address % alignment !== 0n)
+      run.report(
+        "address.alignment",
+        "Address must be a multiple of the alignment of its container.",
+        syntax.range,
+      );
     next = child.address + child.occupiedSize;
     if (next > size) size = next;
   }
+  const otherSize = compareAddresses(run, allocations, mode);
   if (!bridge) checkAddresses(run, d, items);
   if (virtual) return memory(run, d, items);
   d.size = size;
+  if (otherSize !== size) d.otherSize = otherSize;
   if (!items.length)
     run.report("component.empty", "Expected addressable components.", d.declaration.range);
 }
 export function layout(run: Session, d: Draft, msb0 = false, mode = "regalign", alignment = 1n) {
+  let inferred = false;
   if (d.kind === "addrmap") {
-    msb0 = bitOrder(run, d, msb0);
+    ({ msb0, inferred } = bitOrder(run, d));
+    if (builtin(d, "msb0") && (msb0 || builtin(d, "lsb0")))
+      setProperty(d, msb0 ? "msb0" : "lsb0", derivedTrue);
+    alignment = 1n;
     mode = member(d, "addressing");
   }
   alignment = int(d, "alignment", alignment);
@@ -205,6 +229,7 @@ export function layout(run: Session, d: Draft, msb0 = false, mode = "regalign", 
       );
     layout(run, child, msb0, mode, alignment);
   }
+  if (msb0 && inferred) comparePositions(run, d);
   if (d.kind === "reg") registerLayout(run, d, msb0);
   if (d.kind === "addrmap" || d.kind === "regfile" || d.kind === "mem")
     container(run, d, mode, alignment);

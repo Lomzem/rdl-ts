@@ -35,8 +35,9 @@ function design(items: Spec[], valid: boolean) {
     declarations += `reg ${type} {regwidth=${size * 8};field {sw=${sw};} data;};\n`;
     const array = count === 1 ? "" : `[${count}]`;
     const aligned = item.offset === null;
+    const boundary = Math.max(size, alignment);
     const start = aligned
-      ? Math.ceil(previous / alignment) * alignment
+      ? Math.ceil(previous / boundary) * boundary
       : (item.offset ?? 0) + (valid ? end : 0);
     const step = count === 1 ? "" : " += " + stride;
     const placement = aligned ? step + " %= " + alignment : "@ " + start + step;
@@ -85,8 +86,9 @@ test("address diagnostics identify every illegal pair, excluding aliases and com
       const { text, regions } = design(inputs, valid);
       const report = compile(text);
       if (valid) assert(report.status === "valid", text);
+      const known = new Set(["address.overlap", "alias.target", "address.tool-dependent"]);
       assert(
-        report.diagnostics.every((d) => d.code === "address.overlap" || d.code === "alias.target"),
+        report.diagnostics.every((d) => known.has(d.code)),
         text,
       );
       const actual: string[] = [];

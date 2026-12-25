@@ -166,6 +166,13 @@ describe("independent SystemRDL conformance fixtures", () => {
     expect(find(report, "ram")).toMatchObject({ size: 16n });
     expect(find(report, "entry")).toMatchObject({ address: 0x108n });
   });
+  test("11.2 a memory entry holds the next power of two bytes", () => {
+    const report = analyze(
+      "addrmap top {external mem {memwidth=24;mementries=4;reg {field {} data[24];} entry[4];} ram;};",
+    );
+    expect(errors(report)).toEqual([]);
+    expect(find(report, "ram")).toMatchObject({ size: 16n });
+  });
   test("11.2 rejects virtual fields extending beyond memory width", () => {
     rejects(
       "addrmap top {external mem {memwidth=24;mementries=4;reg {field {} data[32];} entry;} ram;};",
@@ -347,6 +354,58 @@ describe("independent SystemRDL conformance fixtures", () => {
     );
     expect(find(report, "low")).toMatchObject({ size: 0x24n });
     expect(find(report, "next")).toMatchObject({ address: 0x24n });
+  });
+  test("5.1.2.2.1 rejects an address that is not a multiple of the alignment", () => {
+    const design = (address: number) =>
+      `addrmap top {alignment=8;regfile {reg {field {} f;} ctrl @${address};} block;};`;
+    rejects(design(4), "address.alignment");
+    expect(errors(analyze(design(8)))).toEqual([]);
+  });
+  test("10.7.1 a register can differ from its map in bit order, but not in itself", () => {
+    const register = (ranges: string) => analyze(`addrmap top {lsb0;reg {${ranges}} ctrl;};`);
+    const report = register("field {} a[8:11];field {} b[4];");
+    assert(report.status === "valid");
+    expect(find(report, "b")).toMatchObject({ lsb: 7, msb: 4 });
+    expect(report.diagnostics).toMatchObject([{ code: "field.bit-order", severity: "warning" }]);
+    expect(errors(register("field {} a[0:3];field {} b[7:4];"))).toEqual(["field.bit-order"]);
+  });
+  test("warns once for each cause of a difference from systemrdl-compiler", () => {
+    const warnings = (body: string) => {
+      const report = analyze(`reg T {field {} f;};addrmap top {${body}};`);
+      expect(report.status).toBe("valid");
+      return report.diagnostics.map(({ code, severity, message }) => [code, severity, message]);
+    };
+    const place = (code: string, what: string, own: string, other: string, more = "") => [
+      code + ".tool-dependent",
+      "warning",
+      `The ${what} is ${own}, but systemrdl-compiler gives ${other}.${more}`,
+    ];
+    expect(warnings("T a[2] += 16;T b;T c @0x40;T d;")).toEqual([
+      place("address", "offset of 'b'", "0x14", "0x20"),
+    ]);
+    expect(warnings("T a[2] += 16;T b;T c;T d;T e[2] += 8;T f;T g;")).toEqual([
+      place("address", "offset of 'b'", "0x14", "0x20", " 3 later components shift with it."),
+      place("address", "offset of 'f'", "0x2c", "0x3c", " 1 later component shifts with it."),
+    ]);
+    expect(warnings("T a[2] += 16;T b %= 32;")).toEqual([]);
+    expect(warnings("regfile {T a @0x20;T b @0;} block;T c;")).toEqual([]);
+    expect(warnings("regfile {T a[2] += 16;} block[2];")).toEqual([
+      place("address", "stride of 'block'", "0x14", "0x20"),
+    ]);
+    const wide = "reg {regwidth=64;field {sw=r;} f;} wide @0;reg {field {sw=w;hw=r;} f;} low @0;";
+    expect(warnings(`regfile {${wide}} block;T b;`)).toEqual([
+      place("address", "offset of 'b'", "0x8", "0x4"),
+    ]);
+    expect(warnings("reg {field {} a[0:3];} x;T y;regfile {T z[2];} block;")).toEqual([
+      place("field", "position of 'f'", "[31:31]", "[0:0]", " 1 later field shifts with it."),
+    ]);
+    expect(warnings("lsb0=false;reg {field {} a[0:3];} x;T y;")).toEqual([]);
+  });
+  test("13.4 a nested address map has its own bit order", () => {
+    const report = analyze("reg T {field {} f;};addrmap top {msb0;T a;addrmap {T b;} inner;};");
+    assert(report.status === "valid");
+    const positions = [...report.map.fields()].map(({ path, lsb }) => path + " " + lsb);
+    expect(positions).toEqual(["top.a.f 31", "top.inner.b.f 0"]);
   });
   test("5.1.3.1 accepts a default and an assignment of one property in one scope", () => {
     const report = analyze('addrmap top {default desc="a"; desc="b"; reg {field {} f;} ctrl;};');

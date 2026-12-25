@@ -67,6 +67,7 @@ export interface Draft {
   bound: number;
   /** True if the component has nothing left to bind and no dynamic assignments. */
   settled: boolean;
+  /** The positions from the source, if it gives a range. */
   plainRange?: { readonly left: bigint; readonly right: bigint };
   external: boolean;
   alias?: string;
@@ -77,6 +78,8 @@ export interface Draft {
   address: bigint;
   size: bigint;
   occupiedSize: bigint;
+  /** The size that `systemrdl-compiler` gives, if it differs. */
+  otherSize?: bigint;
   stride?: bigint;
   lsb: bigint;
   msb: bigint;

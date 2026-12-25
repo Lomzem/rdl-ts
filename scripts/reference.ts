@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
+import { addressDesigns } from "./address-designs.js";
 import { parameterDesigns } from "./parameter-designs.js";
 import { apply, compile, literal, openSource, prepare, type Instance } from "../src/index.js";
 function listFrom(value: unknown): unknown[] {
@@ -122,7 +123,7 @@ function* designs() {
     );
 }
 const python = process.env.RDL_REFERENCE_PYTHON ?? "python3";
-const all = [...designs(), ...parameterDesigns(300)];
+const all = [...designs(), ...parameterDesigns(300), ...addressDesigns(300)];
 const reference = spawnSync(python, ["scripts/reference.py"], {
   encoding: "utf8",
   input: JSON.stringify(all.map(({ text }) => text)),
@@ -137,34 +138,75 @@ for (const [i, { name, text }] of all.entries()) {
   const expected = recordsFrom(results[i]);
   assert(report.status === "valid", JSON.stringify(report.diagnostics));
   const records: Record<string, string>[] = [];
-  for (const node of report.map.walk()) {
-    records.push(describe(node));
-  }
+  for (const node of report.map.walk()) records.push(describe(node));
   const byPath = (a: Record<string, string>, b: Record<string, string>) =>
     (a.path ?? "").localeCompare(b.path ?? "");
   records.sort(byPath);
   expected.sort(byPath);
-  if (name === "arrays") {
-    const ours = records.find((record) => record.path === "top");
-    const theirs = expected.find((record) => record.path === "top");
-    assert.equal(
-      ours?.size,
-      "84",
-      "SystemRDL 2.0 section 5.1.2.5 excludes trailing stride padding",
-    );
-    assert.equal(theirs?.size, "96", "Pinned compiler trailing stride padding");
-    assert.deepEqual(ours, { ...theirs, size: "84" });
-    assert.deepEqual(
-      records.filter((record) => record.path !== "top"),
-      expected.filter((record) => record.path !== "top"),
-      name,
-    );
-  } else {
-    assert.deepEqual(records, expected, name);
-  }
+  // Only an array with gaps or a bridge can have another size, which is not a fault.
+  const sizes = !/\+=|bridge/.test(text);
+  assert.deepEqual(
+    records.map((record) => withoutPlace(record, sizes)),
+    expected.map((record) => withoutPlace(record, sizes)),
+    name,
+  );
+  const warned = report.diagnostics.flatMap(({ code, message }) => {
+    const [, what, child, later = "0"] =
+      /^The (\w+) of '(\w+)' .*?gives \S+\.(?: (\d+) later .*)?$/.exec(message) ?? [];
+    return code.endsWith(".tool-dependent") ? `${what} of ${child}, then ${later}` : [];
+  });
+  assert.deepEqual(
+    new Set(warned),
+    new Set(causesOf(report.map.roots, expected)),
+    `${name}: each cause of another place needs one warning\n${text}`,
+  );
   console.log(`Compiler comparison passed: ${name}`);
 }
 
+function withoutPlace(record: Record<string, string>, size: boolean) {
+  const kept = { ...record };
+  for (const key of ["address", "stride", "lsb", "msb", ...(size ? [] : ["size"])])
+    delete kept[key];
+  return kept;
+}
+interface Cause {
+  readonly place: string;
+  later: number;
+}
+/**
+ * The causes of the places that differ. In one body, components at the same distance from the
+ * reference share a cause. All fields of an address map share one, which is its bit order.
+ */
+function causesOf(roots: readonly Instance[], expected: readonly Record<string, string>[]) {
+  const other = new Map(expected.map((record) => [record.path, record]));
+  const causes: Cause[] = [];
+  const add = (place: string) => {
+    const cause = { place, later: 0 };
+    causes.push(cause);
+    return cause;
+  };
+  function visit(children: readonly Instance[], outer: bigint, map: { cause?: Cause }) {
+    let shift = { distance: 0n, cause: add("") };
+    for (const node of children) {
+      const there = other.get(node.path);
+      assert(there);
+      if (node.kind === "field" && `${node.lsb} ${node.msb}` !== `${there.lsb} ${there.msb}`) {
+        if (map.cause) map.cause.later++;
+        else map.cause = add(`position of ${node.name}`);
+      }
+      if (!("address" in node)) continue;
+      const moved = BigInt(there.address ?? 0) - node.address,
+        distance = moved - outer;
+      if (distance === shift.distance) shift.cause.later++;
+      else shift = { distance, cause: add(distance ? `offset of ${node.name}` : "") };
+      if (node.dimensions.length && String(node.stride) !== there.stride)
+        add(`stride of ${node.name}`);
+      visit(node.children, moved, node.kind === "addrmap" ? {} : map);
+    }
+  }
+  visit(roots, 0n, {});
+  return causes.flatMap(({ place, later }) => (place ? `${place}, then ${later}` : []));
+}
 function describe(node: Instance) {
   const record: Record<string, string> = { path: node.path };
   if ("address" in node) {
