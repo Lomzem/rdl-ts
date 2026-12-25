@@ -331,6 +331,16 @@ describe("independent SystemRDL conformance fixtures", () => {
       .map(({ definition }) => definition.start);
     expect(definitions).toEqual([source.indexOf("P=8"), source.indexOf("P=16")]);
   });
+  test("5.1.2.3 places a register without an address after the previous register", () => {
+    const report = analyze(
+      "reg T {field {} f;};addrmap top {T a @0x20;T b[2] @0;T c;T d @0x40;T e;T g %=0x20;};",
+    );
+    assert(report.status === "valid");
+    const registers = [...report.map.registers()];
+    const addresses = registers.map(({ name, address }) => name + " " + address);
+    expect(addresses).toEqual(["a 32", "b 0", "c 8", "d 64", "e 68", "g 96"]);
+    expect(find(report, "top")).toMatchObject({ size: 100n });
+  });
   test("5.1.3.1 accepts a default and an assignment of one property in one scope", () => {
     const report = analyze('addrmap top {default desc="a"; desc="b"; reg {field {} f;} ctrl;};');
     expect(errors(report)).toEqual([]);

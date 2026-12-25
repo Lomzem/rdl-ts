@@ -109,6 +109,10 @@ function* designs() {
     name: "edited",
     text: edited(design("", 'Word ctrl; Word status; status->desc = "old";').text),
   };
+  yield design(
+    "backward",
+    "Word a @0x20;Word b[2] @0;Word c;regfile {Word d @0x40;Word e @0;Word f;} g;Word h;",
+  );
   yield design("alias", "Word primary;alias primary Word mirror @0x20;");
   for (const order of ["msb0", "lsb0"])
     yield design(
