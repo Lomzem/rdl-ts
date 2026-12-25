@@ -148,7 +148,8 @@ function boundary(child: Draft, mode: string) {
 }
 function container(run: Session, d: Draft, mode: string, alignment: bigint) {
   const items = d.children.filter(isAddressable);
-  let next = 0n;
+  let next = 0n,
+    size = 0n;
   const virtual = d.kind === "mem",
     bridge = flag(d, "bridge");
   for (const child of items) {
@@ -174,12 +175,12 @@ function container(run: Session, d: Draft, mode: string, alignment: bigint) {
     }
     const implicit = align > 0n ? ((next + align - 1n) / align) * align : next;
     child.address = numberOf(run, d.scope, syntax.address) ?? (bridge ? 0n : implicit);
-    const end = child.address + child.occupiedSize;
-    if (end > next) next = end;
+    next = child.address + child.occupiedSize;
+    if (next > size) size = next;
   }
   if (!bridge) checkAddresses(run, d, items);
   if (virtual) return memory(run, d, items);
-  d.size = next;
+  d.size = size;
   if (!items.length)
     run.report("component.empty", "Expected addressable components.", d.declaration.range);
 }

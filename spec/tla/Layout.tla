@@ -7,13 +7,16 @@ Finished == s.phase = "done"
 Result(v) == [phase |-> "done", vector |-> v]
 
 Init == s = [phase |-> "start"]
-\* A one-byte register precedes two 32-bit registers with 8-bit access.
+\* A one-byte register precedes two 32-bit registers with 8-bit access. Another register can come
+\* before both, at address 64. It has no effect, because only the previous instance counts.
 Container ==
     /\ s.phase = "start"
-    /\ \E mode \in {"compact","regalign","fullalign"}, cursor \in 1..9:
+    /\ \E mode \in {"compact","regalign","fullalign"}, cursor \in 1..9, first \in BOOLEAN:
         LET align == CASE mode = "compact" -> 1 [] mode = "fullalign" -> 8 [] OTHER -> 4
-            addr == IF Mutant = "Alignment" THEN cursor ELSE ((cursor+align-1) \div align)*align
-        IN s' = Result([kind |-> "align", mode |-> mode, cursor |-> cursor, address |-> addr])
+            from == IF first /\ Mutant = "Previous" THEN 65 ELSE cursor
+            addr == IF Mutant = "Alignment" THEN from ELSE ((from+align-1) \div align)*align
+        IN s' = Result([kind |-> "align", mode |-> mode, cursor |-> cursor, first |-> first,
+                        address |-> addr])
 Position ==
     /\ s.phase = "start"
     /\ \E lo \in 5..9, width \in 1..5:
@@ -60,7 +63,8 @@ Next == Container \/ Position \/ Memory \/ CheckAddresses \/ Sweep \/ Report \/ 
 
 Alignment == Finished /\ V.kind = "align" =>
     LET unit == CASE V.mode="compact" -> 1 [] V.mode="regalign" -> 4 [] OTHER -> 8
-    IN V.address % unit = 0 /\ V.address >= V.cursor /\ V.address < V.cursor+unit
+    IN V.address % unit = 0
+Previous == Finished /\ V.kind = "align" => V.address \in V.cursor..V.cursor+7
 Subword == Finished /\ V.kind = "field" => V.error = (V.lo < 8 /\ V.high >= 8)
 MemoryBounds == Finished /\ V.kind = "memory" => V.error = (V.base+V.stride+4 > 12)
 Clash(x,y) == x = y \/ x = "rw" \/ y = "rw"

@@ -366,7 +366,9 @@ test("Layout: alignment, subword boundaries, virtual spans and exact overlap pai
         top(
           "addressing=" +
             v.mode +
-            ";reg {regwidth=8;field{} f;} pre @" +
+            ";" +
+            (v.first ? "reg {field{} f;} first @64;" : "") +
+            "reg {regwidth=8;field{} f;} pre @" +
             (v.cursor - 1) +
             ";reg {accesswidth=8;field{} f;} data[2];",
         ),
