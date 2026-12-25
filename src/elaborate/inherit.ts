@@ -1,5 +1,6 @@
 import { builtin, flag, pathTo, type Session } from "./session.js";
 import { derivedTrue, setProperty } from "./assignments.js";
+import { NONSTICKY } from "./rivals.js";
 import type { Draft } from "./types.js";
 
 type Signals = Map<Draft | undefined, Draft>;
@@ -45,7 +46,8 @@ export function inherit(run: Session) {
       });
     if (flag(d, "intr")) {
       d.interruptType ??= "level";
-      if (d.nonsticky && (flag(d, "sticky") || flag(d, "stickybit")))
+      const byDefault = d.setters?.get(NONSTICKY)?.origin === "default";
+      if (d.nonsticky && byDefault && (flag(d, "sticky") || flag(d, "stickybit")))
         run.report(
           "interrupt.sticky",
           "nonsticky conflicts with sticky or stickybit.",

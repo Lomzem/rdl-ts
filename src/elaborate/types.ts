@@ -1,6 +1,7 @@
 import type { ComponentKind, Limits, SourceProvenance, SourceRange } from "../source/index.js";
 import type { SourceFile, IncludeBinding } from "../preprocess/index.js";
 import type {
+  AssignmentNode,
   ComponentNode,
   EnumNode,
   StructNode,
@@ -52,6 +53,12 @@ export interface Setter {
   readonly origin: PropertyOrigin;
   readonly body: Scope;
 }
+/** A default that `systemrdl-compiler` replaces by another one of its exclusive group. */
+export interface Dispute {
+  readonly setter: Setter;
+  readonly node: AssignmentNode;
+  readonly other: AssignmentNode;
+}
 export interface Draft {
   path: string;
   name: string;
@@ -84,6 +91,7 @@ export interface Draft {
   nonsticky?: boolean;
   /** Where the latest assignment to each property with rivals is. */
   setters?: Map<string, Setter>;
+  disputes?: readonly Dispute[];
   dimensions: readonly bigint[];
   address: bigint;
   size: bigint;

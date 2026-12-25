@@ -1,6 +1,7 @@
 import { builtinProperties } from "./properties.js";
 import { enabled, flag, int, member, value, writable, type Session } from "./session.js";
 import { checkReference } from "./references.js";
+import { warnDisputes } from "./rivals.js";
 import type { Draft } from "./types.js";
 import { none } from "../source/index.js";
 import { bitLength, isSized, type RdlValue } from "../values/index.js";
@@ -57,7 +58,7 @@ function properties(run: Session, d: Draft) {
       udp = run.udps.get(name),
       v = p.value,
       group = rule?.group;
-    if (group && group !== "donttest dontcompare" && p.origin !== "builtin" && enabled(v)) {
+    if (group && group !== "donttest dontcompare" && p.origin === "default" && enabled(v)) {
       if (groups?.has(group))
         run.report(
           "property.exclusive",
@@ -211,4 +212,5 @@ export function validate(run: Session) {
     if (d.kind === "field") field(run, d);
     if (d.alias) alias(run, d);
   }
+  warnDisputes(run);
 }

@@ -13,6 +13,7 @@ import { builtinProperties } from "./properties.js";
 import { builtin, COST, enabled, identifier, placeOf, value, type Session } from "./session.js";
 import { evaluate, numberOf, toNumber } from "./expressions.js";
 import { convert } from "./structs.js";
+import { disputesOf, NONSTICKY, reportRivals, rivalName, rivalsOf } from "./rivals.js";
 import type { Draft, Setter } from "./types.js";
 import type { Scope } from "./scope.js";
 import { ADDRESS_LIMIT, countOf } from "./allocation.js";
@@ -57,32 +58,23 @@ export function setProperty(d: Draft, name: string, value: PropertyValue) {
   if (value.state === "known") freezeNew(value.value);
   d.properties[name] = Object.freeze(value);
 }
-const NONSTICKY = "nonsticky";
-/** The other properties of each exclusive group. */
-const rivals = new Map<string, readonly string[]>();
-for (const [name, { group }] of Object.entries(builtinProperties))
-  if (group && group !== "donttest dontcompare")
-    rivals.set(
-      name,
-      group.split(" ").filter((other) => other !== name),
-    );
-const stickiness = ["sticky", "stickybit", NONSTICKY];
-for (const name of stickiness)
-  rivals.set(
-    name,
-    stickiness.filter((other) => other !== name),
-  );
 /**
  * Replaces the rivals of a property that another body set, or the same body in another way. Bodies
  * take effect from the outside in for defaults, and then from the inside out.
  */
-function replaceRivals(d: Draft, name: string, setter: Setter) {
-  const others = rivals.get(name);
+function replaceRivals(run: Session, d: Draft, node: Assignment, setter: Setter) {
+  const name = rivalName(node);
+  const others = rivalsOf(name);
   if (!others) return;
   const setters = (d.setters ??= new Map<string, Setter>());
+  let conflict: string | undefined;
   for (const rival of others) {
     const other = setters.get(rival);
-    if (!other || (other.body === setter.body && other.origin === setter.origin)) continue;
+    if (!other) continue;
+    if (other.body === setter.body && other.origin === setter.origin) {
+      conflict ??= rival;
+      continue;
+    }
     setters.delete(rival);
     if (rival === NONSTICKY) {
       d.nonsticky = false;
@@ -92,15 +84,17 @@ function replaceRivals(d: Draft, name: string, setter: Setter) {
     d.assigned = d.assigned.filter((assigned) => assigned !== rival);
   }
   setters.set(name, setter);
+  if (conflict && setter.origin !== "default") reportRivals(run, name, conflict, node.range);
 }
 function setAssigned(
+  run: Session,
   d: Draft,
-  name: string,
+  node: Assignment,
   value: PropertyValue & { state: "known" },
   body: Scope,
 ) {
-  replaceRivals(d, name, { origin: value.origin, body });
-  setProperty(d, name, value);
+  replaceRivals(run, d, node, { origin: value.origin, body });
+  setProperty(d, node.property, value);
 }
 export const derivedTrue: PropertyValue = deepFreeze({
   state: "known",
@@ -149,7 +143,7 @@ function assignConstant(
     known = { state: "known", origin, value: v, provenance: run.provenance(node.range) };
     if (run.repeated.has(d.declaration)) run.constants.set(expression ?? node, known);
   }
-  setAssigned(d, property, known, s);
+  setAssigned(run, d, node, known, s);
   return true;
 }
 export function assign(
@@ -198,15 +192,14 @@ export function assign(
   if (node.modifier) {
     if (name !== "intr" || !enabled(v))
       run.report("interrupt.modifier", "Interrupt modifiers require intr=true.", node.range);
-    else if (node.modifier === NONSTICKY) {
-      replaceRivals(d, NONSTICKY, { origin, body });
-      d.nonsticky = true;
-    } else d.interruptType = node.modifier;
+    else if (node.modifier === NONSTICKY) d.nonsticky = true;
+    else d.interruptType = node.modifier;
   }
   if (v)
     setAssigned(
+      run,
       d,
-      name,
+      node,
       { state: "known", origin, value: v, provenance: run.provenance(node.range) },
       body,
     );
@@ -268,11 +261,14 @@ export function setWidth(run: Session, d: Draft, width: bigint) {
   });
 }
 /** Applies the outermost defaults first. */
-function inheritDefaults(run: Session, d: Draft, s?: Scope) {
-  if (!s) return;
-  inheritDefaults(run, d, s.parent);
-  if (s.defaults.size)
-    for (const entry of s.defaults.values()) assign(run, d, entry.scope, entry.node, "default");
+function inheritDefaults(run: Session, d: Draft) {
+  let outer: Scope[] | undefined;
+  for (let s = d.scope.parent; s; s = s.parent) if (s.defaults.size) (outer ??= []).push(s);
+  if (!outer) return;
+  outer.reverse();
+  for (const { defaults } of outer)
+    for (const entry of defaults.values()) assign(run, d, entry.scope, entry.node, "default");
+  if (outer.length > 2 && d.setters) d.disputes = disputesOf(d, outer);
 }
 /** Does the part of `bind` that needs no other instance. */
 export function bindConstants(run: Session, d: Draft) {
@@ -294,7 +290,7 @@ export function bindConstants(run: Session, d: Draft) {
     !(d.kind === "signal" && syntax.bitRange);
 }
 export function bind(run: Session, d: Draft, caller: Scope) {
-  inheritDefaults(run, d, d.scope.parent);
+  inheritDefaults(run, d);
   for (const node of d.declaration.body.slice(d.bound))
     if (node.kind === "assignment" && !node.default && !node.dynamic)
       assign(run, d, d.scope, node, "assignment");

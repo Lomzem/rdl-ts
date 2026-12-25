@@ -115,7 +115,7 @@ test.each(["reset=9; we=true; wel=true;", "wel=true; we=true; reset=9;"])(
   "the order of the assignments %s does not change the order of the errors",
   (assignments) => {
     const report = analyze("addrmap top { reg { field { " + assignments + " } f; } a; };");
-    expect(report.diagnostics.map((d) => d.code)).toEqual(["field.reset", "property.exclusive"]);
+    expect(report.diagnostics.map((d) => d.code)).toEqual(["property.exclusive", "field.reset"]);
   },
 );
 test("dynamic assignments override lexical defaults and source assignments", () => {

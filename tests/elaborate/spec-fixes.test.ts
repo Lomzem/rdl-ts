@@ -320,8 +320,46 @@ test.each([
   "reg {default rset;default rclr;field {} f;} r0;",
   "reg {field {} f;f->rclr;f->rset;} r0;",
   "reg {field {rclr;rset;} f;} r0;",
+  "reg {field {rclr;rset;} f;f->onread=ruser;} r0;",
+  "reg {field {rclr;rset=false;} f;} r0;",
+  "reg {field {rclr;rset;ispresent=false;} f;field {} g;} r0;",
+  "reg {field {nonsticky intr;sticky=false;} f;} r0;",
+  `field unused {rclr;rset=false;};${word}`,
+  `reg unused {field {} f;f->rclr;f->rset;};${word}`,
 ])("two exclusive properties in one body are an error: %s", (body) => {
   expect(codes(top(body))).toEqual(["property.exclusive"]);
+});
+const nestedDefaults = (outer: string, middle: string, inner: string, own = "") =>
+  top(
+    `default ${outer};regfile {default ${middle};reg {default ${inner};field {${own}} f[4];field {} g;} r0;} g[2];`,
+  );
+test("alternating defaults give one warning for the default that decides", () => {
+  const text = nestedDefaults("rclr", "rset", "rclr");
+  const { status, diagnostics } = compile(text);
+  expect(status).toBe("valid");
+  expect(diagnostics.map(({ code, message }) => [code, message])).toEqual([
+    [
+      "property.tool-dependent",
+      "The nearest default of 'f' sets 'rclr', but systemrdl-compiler uses the default of 'rset'. " +
+        "1 later instance differs with it.",
+    ],
+  ]);
+  const { start, end } = diagnostics[0]?.range ?? {};
+  expect(text.slice(start, end)).toBe("default rclr;");
+  expect(start).toBe(text.lastIndexOf("default rclr;"));
+});
+test.each([
+  ["we", "wel", "we", 1],
+  ["sticky", "nonsticky intr", "sticky", 1],
+  ["rclr", "rset", "rset", 0],
+  ["rclr", "onread=rclr", "rclr", 0],
+  ["rset=false", "rclr=false", "rset=false", 0],
+])("defaults of %s, then %s, then %s give %d warnings", (outer, middle, inner, expected) => {
+  const found = compile(nestedDefaults(outer, middle, inner, "hw=w;")).diagnostics;
+  expect(found.filter(({ code }) => code === "property.tool-dependent")).toHaveLength(expected);
+});
+test("an own property leaves no difference between alternating defaults", () => {
+  valid(top("default rclr;regfile {default rset;reg {default rclr;field {rset;} f;} r0;} g;"));
 });
 test.each([
   ["default stickybit;", "intr;", true],
