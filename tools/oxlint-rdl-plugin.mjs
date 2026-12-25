@@ -12,6 +12,7 @@ const ALLOWED_DEPS = {
   project: ["source", "preprocess", "syntax", "values", "map", "elaborate"],
   edit: ["source", "syntax", "map", "elaborate", "project"],
   export: ["source", "map"],
+  compare: ["source", "map", "elaborate"],
 };
 
 function featureBoundary(context) {
