@@ -9,6 +9,12 @@ interface Interval {
 function compare(a: Interval, b: Interval) {
   return Number(a.start - b.start);
 }
+/** What software can do with a field that it can only read or only write. */
+function directionOf(field: Draft) {
+  const sw = member(field, "sw"),
+    direction = sw === "w1" ? "w" : sw;
+  return direction === "r" || direction === "w" ? direction : undefined;
+}
 /** True if each item starts after the one before it. Such items need no search for overlaps. */
 function ascending(items: readonly Draft[], fields: boolean) {
   let last: Draft | undefined;
@@ -36,8 +42,7 @@ export function checkFields(run: Session, fields: readonly Draft[]) {
   }));
   const longest = new Map<string, Interval>();
   for (const current of intervals.sort(compare)) {
-    const sw = member(current.item, "sw"),
-      group = sw === "r" || sw === "w" ? sw : "other";
+    const group = directionOf(current.item) ?? "other";
     for (const [access, prior] of longest) {
       if (access !== group && access !== "other" && group !== "other") continue;
       if (prior.end > current.start) {
@@ -57,10 +62,8 @@ function registerAccess(item: Draft) {
   let access: "r" | "w" | undefined;
   for (const field of item.children) {
     if (field.kind !== "field" || !flag(field, "ispresent")) continue;
-    const sw = member(field, "sw");
-    const direction = sw === "w1" ? "w" : sw;
-    if (direction !== "r" && direction !== "w") return;
-    if (access && access !== direction) return;
+    const direction = directionOf(field);
+    if (!direction || (access && access !== direction)) return;
     access = direction;
   }
   return access;

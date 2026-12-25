@@ -349,3 +349,9 @@ test.each([
   expect(report.status).toBe("valid");
   expect(report.diagnostics).toMatchObject([{ code: "property.enum", severity: "warning" }]);
 });
+test("10.1 a read-only field can overlap a field that software writes once", () => {
+  valid(top("reg {field {sw=r;hw=w;} a[3:0];field {sw=w1;hw=r;} b[3:0];} ctrl;"));
+  expect(codes(top("reg {field {sw=w;hw=r;} a[3:0];field {sw=w1;hw=r;} b[3:0];} ctrl;"))).toContain(
+    "field.overlap",
+  );
+});
