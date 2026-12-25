@@ -189,8 +189,10 @@ export function assign(
     );
   const body = s;
   if (assignConstant(run, d, body, node, origin)) return;
+  // Only a field can have a mask (table 6).
+  const type = d.kind !== "field" && rule.type === "boolean|bit" ? "boolean" : rule.type;
   let v: RdlValue | undefined;
-  if (node.expression) v = evaluate(run, s, node.expression.ast, true, rule.type);
+  if (node.expression) v = evaluate(run, s, node.expression.ast, true, type);
   else if (b) {
     if (b.type.includes("boolean")) v = { kind: "boolean", value: true };
     else run.report("property.value", "Property '" + name + "' requires a value.", node.range);
@@ -199,8 +201,8 @@ export function assign(
     s = udp.scope;
     v = evaluate(run, s, udp.default, !!udp.range);
   }
-  if (v && node.expression) v = toNumber(run, rule.type, v, node.expression.range);
-  if (v) v = convert(run, udp?.scope ?? s, rule.type, v, node.expression?.range ?? node.range, s);
+  if (v && node.expression) v = toNumber(run, type, v, node.expression.range);
+  if (v) v = convert(run, udp?.scope ?? s, type, v, node.expression?.range ?? node.range, s);
   if (node.modifier) {
     if (name !== "intr" || !enabled(v))
       run.report("interrupt.modifier", "Interrupt modifiers require intr=true.", node.range);

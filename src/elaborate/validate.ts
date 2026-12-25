@@ -7,11 +7,11 @@ import { bitLength, type RdlValue } from "../values/index.js";
 function exclusions(run: Session, d: Draft) {
   const a = value(d, "donttest"),
     b = value(d, "dontcompare");
+  const width = int(d, "fieldwidth");
   for (const mask of [a, b]) {
-    if (mask?.kind !== "integer") continue;
-    if (d.kind !== "field")
-      run.report("property.type", "Non-field exclusions require booleans.", d.syntax.range);
-    else if (BigInt(mask.width ?? 0) !== int(d, "fieldwidth"))
+    if (mask?.kind !== "integer" || BigInt(mask.width ?? 0) === width) continue;
+    // A number without a size has 64 bits.
+    if (mask.width !== 64 || exceeds(mask.value, width))
       run.report("field.maskwidth", "Mask must match field width.", d.syntax.range);
   }
   if (!enabled(a) || !enabled(b)) return;

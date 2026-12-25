@@ -92,6 +92,20 @@ describe("independent SystemRDL conformance fixtures", () => {
   test("5.2.2.1 rejects a mask whose width differs from the field", () => {
     rejects("addrmap top {reg {field {donttest=4'h1;} data[8];} ctrl;};", "field.maskwidth");
   });
+  test("5.2.2.1 accepts a mask without a size if the field can hold it", () => {
+    const report = (mask: number) =>
+      analyze(`addrmap top {reg {field {donttest=${mask};} data[8];} ctrl;};`);
+    expect(errors(report(255))).toEqual([]);
+    expect(errors(report(256))).toEqual(["field.maskwidth"]);
+  });
+  test("5.2.2.1 reads a number as a boolean outside a field", () => {
+    const report = analyze("addrmap top {default donttest=1;reg {field {} data;} ctrl;};");
+    expect(errors(report)).toEqual([]);
+    expect(known(find(report, "ctrl").properties.donttest)).toEqual({
+      kind: "boolean",
+      value: true,
+    });
+  });
   test("5.1.2.4 rejects stride on scalar instances", () => {
     rejects("addrmap top {reg {field {} data;} ctrl += 8;};", "array.stride");
   });
