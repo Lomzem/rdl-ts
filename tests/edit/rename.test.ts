@@ -322,6 +322,32 @@ test("a reserved word cannot be a new name", () => {
   }
 });
 
+test.each([
+  ["enumMember", "enum E {a; b;};"],
+  ["structMember", "struct S {longint a; longint b;};"],
+  ["property", "property a {type=bit;component=reg;};property b {type=bit;component=reg;};"],
+  ["instance", "regfile U {reg {field {} f;} a, b;};"],
+] as const)("a new name is refused if it repeats that of another %s", (kind, unused) => {
+  const project = opened(unused + plain, "top"),
+    target = nodesOf(project).find((n) => n.kind === kind && "name" in n && n.name === "a");
+  assert(target);
+  const result = prepare(project, [{ kind: "rename", target, name: "b" }]);
+  expect(result).toMatchObject({ error: { code: "rename-capture" } });
+});
+
+test("a path in an unused component goes through the last type that is declared before it", () => {
+  const source = (outer: string, inner: string) =>
+    `reg A {field {} ${outer};};addrmap Unused {A x; reg A {field {} ${inner};} y; ` +
+    `x.${outer}->desc="1"; y.${inner}->desc="2";};${plain}`;
+  const project = opened(source("f", "f"), "top");
+  const fields = [...walkSyntax(project.documents[0]?.nodes ?? [])].filter(
+    (n) => n.kind === "instance" && n.name === "f",
+  );
+  assert(fields[0] && fields[1]);
+  expect(renamed(project, fields[0])).toEqual({ ok: true, value: source("changed", "f") });
+  expect(renamed(project, fields[1])).toEqual({ ok: true, value: source("f", "changed") });
+});
+
 /** A map without the names of its instances. A reference is the place of its target in the map. */
 function shapeOf(map: RegisterMap) {
   const all = [...map.walk()];

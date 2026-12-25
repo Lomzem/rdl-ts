@@ -72,10 +72,18 @@ export class Scopes {
     if (!types.some(test)) return "no";
     return isCertain ? "yes" : "maybe";
   }
-  /** Whether the same body has another type, instance or parameter with the name of a declaration. */
+  /** Whether another declaration of the same body has the name of this one. */
   isRepeated(node: SyntaxNode): boolean {
     const { documentId, start } = node.range;
     if (!("name" in node) || !node.name) return false;
+    const { kind, name } = node;
+    if (kind === "property" || kind === "enumMember" || kind === "structMember") {
+      const document = this.documents.get(documentId),
+        path = document ? pathAt(document, start) : [],
+        siblings = path.at(path.indexOf(node) - 1)?.children ?? [];
+      const all = kind === "property" ? (document?.nodes ?? []) : siblings;
+      return all.some((n) => n !== node && n.kind === kind && n.name === name);
+    }
     const level = this.levelsAt(node.range).find((l) => l === "root" || l.range.start < start);
     if (!level || !this.isWhole(level)) return false;
     const isInstance = node.kind === "instance";
