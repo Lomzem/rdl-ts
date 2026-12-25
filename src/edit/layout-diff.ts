@@ -48,7 +48,7 @@ const locate = ({ kind }: Instance, { documentId, start }: SourceRange) =>
 function relocate(shifts: Shifts, instance: Instance, range: SourceRange) {
   const { shift, edit } = shifts.at(range);
   const kept = !edit || edit.start > range.start;
-  const renamed = edit?.start === range.start && /^\w+$/.test(edit.text);
+  const renamed = edit?.start === range.start && /^\\?\w+$/.test(edit.text);
   if (kept || renamed) return locate(instance, { ...range, start: range.start + shift });
 }
 export function compare(configurationId: string, from: Side, to: Side, shifts: Shifts) {

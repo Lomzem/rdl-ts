@@ -322,6 +322,49 @@ test("a reserved word cannot be a new name", () => {
   }
 });
 
+test("a new name can have an escape, so that a rename can go back", () => {
+  const source = (name: string) =>
+    `reg R {field {} ${name};${name}->desc="1";};addrmap Unused #(longint N) {R a;a.${name}->desc="1";};` +
+    `addrmap top {R a;a.${name}->desc="2";};`;
+  const text = (name: string, next: string) => {
+    const project = opened(source(name), "top"),
+      target = nodesOf(project).find((n) => n.kind === "instance");
+    assert(target);
+    const candidate = prepare(project, [{ kind: "rename", target, name: next }]);
+    assert(candidate.ok);
+    const changes = candidate.value.layoutChanges.map(({ path, before, after }) => [
+      path,
+      !!before && !!after,
+    ]);
+    expect(changes).toEqual([[`top.a.${next.replace("\\", "")}`, true]]);
+    const saved = apply(project, candidate.value);
+    assert(saved.ok);
+    return saved.value.serialize()[0]?.text;
+  };
+  expect(text("\\rw", "f")).toBe(source("f"));
+  expect(text("f", "\\rw")).toBe(source("\\rw"));
+  const other = opened(`reg A {field {} f;};addrmap Unused {A x;x.b->desc="1";};${plain}`, "top");
+  const field = nodesOf(other).find((n) => n.kind === "instance");
+  assert(field);
+  expect(prepare(other, [{ kind: "rename", target: field, name: "\\b" }])).toMatchObject({
+    error: { code: "rename-capture" },
+  });
+  const project = opened(source("\\rw"), "top");
+  const parent = project.documents[0]?.nodes[2];
+  for (const name of ["\\reg", "\\a"]) {
+    const added = prepare(project, [
+      {
+        kind: "insertInstance",
+        documentId: "main.rdl",
+        parent,
+        instance: { kind: "instance", type: "R", name },
+      },
+    ]);
+    if (name === "\\reg") expect(added).toMatchObject({ value: { edits: [{}] } });
+    else assert(added.ok && added.value.analyses.default?.status !== "valid");
+  }
+});
+
 test.each([
   ["enumMember", "enum E {a; b;};"],
   ["structMember", "struct S {longint a; longint b;};"],

@@ -109,7 +109,7 @@ export function rename(changes: Changes, c: Extract<EditCommand, { kind: "rename
     const added = changes.add(place, c.name);
     if (!added.ok) return added;
   }
-  changes.renames.push({ name: c.name, definition: range, unused: unused.yes });
+  changes.renames.push({ name: c.name.replace("\\", ""), definition: range, unused: unused.yes });
   return ok(undefined);
 }
 const captured = (range: SourceRange) =>
