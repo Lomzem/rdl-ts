@@ -31,15 +31,15 @@ export const startOf = ({ base, starts }: Segment, i: number) => base + (starts[
 const FEW = 20;
 const word = /[A-Za-z_]\w*/g;
 /** Finds each place where a name can stand. A digit before a name does not join it. */
-function* placesOf(text: string, names: ReadonlySet<string>): Generator<[string, number]> {
+function* placesOf(text: string, names: ReadonlySet<string>): Generator<number> {
   if (names.size > FEW) {
-    for (const { 0: name, index } of text.matchAll(word)) if (names.has(name)) yield [name, index];
+    for (const { 0: name, index } of text.matchAll(word)) if (names.has(name)) yield index;
     return;
   }
   for (const name of names)
     for (let i = text.indexOf(name); i >= 0; i = text.indexOf(name, i + 1))
       if (!/[A-Za-z_]/.test(text.charAt(i - 1)) && !/\w/.test(text.charAt(i + name.length)))
-        yield [name, i];
+        yield i;
 }
 /** The statement around an offset, or -1 for the text between two statements. */
 function indexAt(segment: Segment, offset: number) {
@@ -60,9 +60,8 @@ class Finder {
   private queue: string[] = [];
   /** The names in the text of the statements to elaborate. */
   private readonly wanted = new Set<string>();
-  /** The names of the statements to elaborate. */
+  /** The names of the kept statements to elaborate. */
   private readonly present = new Set<string>();
-  private readonly configured: ReadonlySet<string>;
   /** The types that lost an instance. */
   private readonly types = new Set<string>();
   /** The number of statements that can still join the selection. */
@@ -73,9 +72,8 @@ class Finder {
     configuration: string,
   ) {
     this.room = segments.reduce((sum, { items }) => sum + items.length, 400) / 4;
-    this.configured = new Set(configuration.match(word));
-    for (const name of [...this.configured, ...old.tops]) this.wanted.add(name);
-    for (const name of old.tops) this.present.add(name);
+    this.takeWords(configuration);
+    for (const name of old.tops) this.wanted.add(name);
     this.live = segments.map(() => new Set());
     this.kept = old.parts.map((parts) => [...parts]);
   }
@@ -160,11 +158,10 @@ class Finder {
     this.takeWords(segment.unit.outline.text.slice(start, start + item.length));
   }
   private affect(name: string) {
-    if (this.affected.has(name)) return;
+    // An instance can lack its name.
+    if (!name || this.affected.has(name)) return;
     this.affected.add(name);
-    this.present.add(name);
     this.queue.push(name);
-    if (this.configured.has(name)) this.giveUp();
   }
   /** Notes that a statement is new, or no longer valid as it was. */
   private change(k: number, { role, names, writes, uses }: Part) {
@@ -173,8 +170,7 @@ class Finder {
     for (const name of writes ?? []) this.affect(name);
     for (const id of uses ?? []) this.types.add(id);
     if (role !== "live") return;
-    // It changes the top, and it can repeat another assignment of the top.
-    for (const name of this.old.tops) this.affect(name);
+    // It can repeat another assignment of the top.
     for (const [i, part] of this.kept[k]?.entries() ?? [])
       if (part?.role === "live") this.replace(k, i);
   }
@@ -201,26 +197,30 @@ class Finder {
       found = this.segments.map(() => new Set<number>());
     let count = 0;
     this.queue = [];
-    const { top, tops } = this.old,
+    const { top } = this.old,
       last = this.segments.length - 1,
       body = this.segments[last];
-    const note = (k: number, i: number) => {
+    const add = (k: number, i: number) => {
       if (!this.kept[k]?.[i] || found[k]?.has(i)) return;
       found[k]?.add(i);
       if (++count > this.room) this.giveUp();
     };
+    const note = (k: number, segment: Segment, i: number, offset: number) => {
+      // A statement can follow a brace that belongs to nothing.
+      const isFirst = offset === startOf(segment, i);
+      if (isFirst || !isInstanceName(segment.unit.outline.text, offset)) add(k, i);
+    };
     for (const [k, segment] of this.segments.entries()) {
       for (const [i, part] of this.kept[k]?.entries() ?? [])
-        if (part && this.isNamed(segment, i, part, names)) note(k, i);
+        if (part && this.isNamed(segment, i, part, names)) add(k, i);
       if (!segment.isRoot) continue;
       const { text } = segment.unit.outline;
-      for (const [name, offset] of placesOf(text, names)) {
+      for (const offset of placesOf(text, names)) {
         if (this.room <= 0) return;
-        if (isInstanceName(text, offset)) continue;
         const i = indexAt(segment, offset);
-        if (segment.items[i]?.id !== top.id) note(k, i);
-        else if (body && this.isInBody(offset)) note(last, indexAt(body, offset));
-        else if (!tops.has(name)) this.giveUp();
+        const inTop = segment.items[i]?.id === top.id;
+        if (!inTop) note(k, segment, i, offset);
+        else if (body && this.isInBody(offset)) note(last, body, indexAt(body, offset), offset);
       }
     }
     for (const [k, indices] of found.entries()) for (const i of indices) this.replace(k, i);
