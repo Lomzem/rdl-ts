@@ -1,11 +1,10 @@
-import { afterAll, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import assert from "node:assert/strict";
 import { chmodSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import * as fc from "fast-check";
-import { removeFolders, Repository } from "./repository.js";
+import { Repository } from "./repository.js";
 
-afterAll(removeFolders);
 const slow = 60_000;
 const design = (reset: number) =>
   `addrmap top {\n  reg {\n    field { reset=${reset}; } f[7:0];\n  } a;\n};\n`;
@@ -157,7 +156,6 @@ test.each(programs)(
         repository.commit();
         fill(repository, after);
         expectPatch(repository);
-        removeFolders();
       }),
       { seed: 9101, numRuns: 8 },
     );

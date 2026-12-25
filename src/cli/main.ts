@@ -6,8 +6,7 @@ import { join } from "node:path";
 import { err, ok, type Result } from "../source/index.js";
 import { parseArguments, usage, type Command } from "./args.js";
 import { showFileDiff, startTextDiff, wantsColor } from "./git.js";
-import { paint, plain, printable } from "./layout.js";
-import { complain } from "./message.js";
+import { complain, paint, plain, printable } from "./layout.js";
 import type { Outcome, Request } from "./protocol.js";
 import { compareRegisters } from "./registers.js";
 import { setup, undo } from "./setup.js";
@@ -67,19 +66,22 @@ function timeLimit() {
   const seconds = Number(process.env.RDL_DIFF_TIMEOUT);
   return seconds > 0 ? seconds : 10;
 }
-async function gitDriver({ change, parts }: Extract<Command, { kind: "driver" }>): Promise<Status> {
+const notCompared: Outcome = { kind: "identical" };
+async function gitDriver({
+  change,
+  withText,
+}: Extract<Command, { kind: "driver" }>): Promise<Status> {
   const { args, title, before, after, areFiles, isTextPath } = change;
   if (!isTextPath) return fail(`${title} is not compared, because its name is not UTF-8`);
-  const request = { before, after, includes: false, width: columns(), full: !parts.text };
-  const showText = parts.text ? startTextDiff(args) : undefined;
+  const request = { before, after, includes: false, width: columns(), full: !withText };
+  const showText = withText ? startTextDiff(args) : undefined;
   const [color, outcome] = await Promise.all([
     wantsColor(),
-    parts.registers && areFiles ? compareRegisters(request, timeLimit()) : skipped,
+    areFiles ? compareRegisters(request, timeLimit()) : notCompared,
   ]);
   await writeOutcome(outcome, title, color);
   return !showText || (await showText()) ? status.fine : fail("git shows no text diff");
 }
-const skipped: Outcome = { kind: "identical" };
 /** Another program cannot read a pipe such as `<(git show HEAD:a.rdl)` a second time. */
 async function readable(path: string, name: string): Promise<Result<string, string>> {
   if (!existsSync(path)) return err(`${path} does not exist`);
@@ -92,7 +94,7 @@ async function readable(path: string, name: string): Promise<Result<string, stri
 }
 const existing = (path: string) => (path === "/dev/null" ? undefined : path);
 async function compareFiles(command: Extract<Command, { kind: "files" }>): Promise<Status> {
-  const { parts, exitCode } = command;
+  const { withText, exitCode } = command;
   const before = await readable(command.before, "old.rdl");
   if (!before.ok) return fail(before.error);
   const after = await readable(command.after, "new.rdl");
@@ -102,20 +104,12 @@ async function compareFiles(command: Extract<Command, { kind: "files" }>): Promi
     after: existing(after.value),
     includes: true,
     width: columns(),
-    full: !parts.text,
+    full: !withText,
   };
-  const [color, outcome] = await Promise.all([
-    wantsColor(),
-    parts.registers ? compareRegisters(request) : skipped,
-  ]);
+  const [color, outcome] = await Promise.all([wantsColor(), compareRegisters(request)]);
   if (exitCode) closedStatus = statusOf(outcome);
-  await writeOutcome(
-    outcome,
-    `${command.before} → ${command.after}`,
-    color,
-    parts.text ? "\n" : "",
-  );
-  if (parts.text && !(await showFileDiff(before.value, after.value)))
+  await writeOutcome(outcome, `${command.before} → ${command.after}`, color, withText ? "\n" : "");
+  if (withText && !(await showFileDiff(before.value, after.value)))
     return fail("git shows no text diff");
   return closedStatus;
 }

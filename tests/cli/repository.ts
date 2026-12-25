@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
-  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -17,29 +16,39 @@ const build = spawnSync(process.execPath, [
   resolve(import.meta.dirname, "../../scripts/build-cli.ts"),
 ]);
 assert.equal(build.status, 0, String(build.stderr));
-const folders: string[] = [];
-export function removeFolders() {
-  for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
-}
-export function temporaryFolder() {
+/** Without this reference, the garbage collector could close the input too early. */
+let cleaner: ChildProcess | undefined;
+let parent: string | undefined;
+/**
+ * Bun runs no code at the end of a run that stops early. So another program waits until this one
+ * ends, which closes its input, and then removes all folders. Some can be read-only at that time.
+ */
+function createParent() {
   const folder = mkdtempSync(join(tmpdir(), "rdl-diff-test-"));
-  folders.push(folder);
+  const script = 'cat; chmod -R u+w "$0"; rm -rf "$0"';
+  cleaner = spawn("sh", ["-c", script, folder], {
+    detached: true,
+    stdio: ["pipe", "ignore", "ignore"],
+  });
+  cleaner.unref();
   return folder;
 }
+export function temporaryFolder() {
+  parent ??= createParent();
+  return mkdtempSync(join(parent, "folder-"));
+}
+let programs: string | undefined;
 /** The programs of this machine without an installed `rdl-diff`. */
-const programs = (process.env.PATH ?? "")
-  .split(delimiter)
-  .map((folder) => {
+function findPrograms() {
+  const places = (process.env.PATH ?? "").split(delimiter).map((folder) => {
     if (!existsSync(join(folder, "rdl-diff"))) return folder;
-    const links = mkdtempSync(join(tmpdir(), "rdl-diff-path-"));
-    process.on("exit", () => {
-      rmSync(links, { recursive: true, force: true });
-    });
+    const links = temporaryFolder();
     for (const name of readdirSync(folder))
       if (name !== "rdl-diff") symlinkSync(join(folder, name), join(links, name));
     return links;
-  })
-  .join(delimiter);
+  });
+  return places.join(delimiter);
+}
 export interface Ran {
   readonly status: number | null;
   readonly out: string;
@@ -56,10 +65,14 @@ export class Repository {
     mkdirSync(this.root);
     const script = `#!/bin/sh\nexec ${runtime} ${program} "$@"\n`;
     writeFileSync(join(this.bin, "rdl-diff"), script, { mode: 0o755 });
+    programs ??= findPrograms();
     this.environment = {
       PATH: this.bin + delimiter + programs,
       HOME: this.bin,
       GIT_CONFIG_NOSYSTEM: "1",
+      // After a signal, a program that still ends would create a removed folder again for its cache.
+      NODE_DISABLE_COMPILE_CACHE: "1",
+      BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
       GIT_AUTHOR_NAME: "a",
       GIT_AUTHOR_EMAIL: "a@example.com",
       GIT_COMMITTER_NAME: "a",

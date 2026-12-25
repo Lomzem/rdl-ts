@@ -10,8 +10,8 @@ import type {
   MapComparison,
 } from "../compare/index.js";
 import {
-  alarm,
   count,
+  hiddenText,
   isBreaking,
   layOut,
   paint,
@@ -123,7 +123,6 @@ const severity: readonly Impact[] = [
   "additive",
   "documentation",
 ];
-/** Items with the same impact stay in their order. */
 const bySeverity = <T extends { readonly impact: Impact }>(items: readonly T[]) =>
   [...items].sort((a, b) => severity.indexOf(a.impact) - severity.indexOf(b.impact));
 const longest = 80;
@@ -142,7 +141,7 @@ function ownGroups(differences: readonly Difference[], full: boolean): Group[] {
   const impacts = new Set(bySeverity(differences).map((difference) => difference.impact));
   return Array.from(impacts, (impact) => {
     const same = differences.filter((difference) => difference.impact === impact);
-    return { isField: false, impact, parts: same.map((difference) => partOf(difference, full)) };
+    return { impact, parts: same.map((difference) => partOf(difference, full)) };
   });
 }
 function fieldGroup(change: FieldChange, full: boolean): Group {
@@ -150,14 +149,14 @@ function fieldGroup(change: FieldChange, full: boolean): Group {
   if (change.status !== "changed") {
     const field = change.after ?? change.before;
     const text = `${change.after ? "+" : "-"}${field.name}${bits(field)}`;
-    return { isField: true, impact, parts: [{ text, breaking: isBreaking(change) }] };
+    return { impact, parts: [{ text, breaking: isBreaking(change) }] };
   }
   const name = `${change.after.name}${inferredSign(change.inferred)}: `;
   const parts = bySeverity(change.differences).map((difference, i) => {
     const part = partOf(difference, full);
     return i ? part : { ...part, text: name + part.text };
   });
-  return { isField: true, impact, parts };
+  return { impact, parts };
 }
 const isRegister = ({ kind }: ComponentInstance) => kind === "reg";
 function memberCount(instances: readonly ComponentInstance[]) {
@@ -176,7 +175,7 @@ function shiftRow({ members, delta, impact }: AddressShift): Row {
     mark: "~",
     impact,
     subject: `${first} … ${end}${inferredSign(inferred)}`,
-    groups: [{ isField: false, impact, parts: [part] }],
+    groups: [{ impact, parts: [part] }],
   };
 }
 /** The lone component that holds others is one row, with the number of registers inside it. */
@@ -190,7 +189,7 @@ function loneRow(
   const texts = !isRegister(instance) && inside ? [place, plural(inside, "register")] : [place];
   const parts = texts.map((text): Part => ({ text, breaking: false }));
   const subject = instance.path + array(instance.dimensions);
-  return { mark, impact, subject, groups: [{ isField: false, impact, parts }] };
+  return { mark, impact, subject, groups: [{ impact, parts }] };
 }
 function rowOf(change: ComponentChange, inside: number, full: boolean): Row {
   if (change.status === "shifted") return shiftRow(change);
@@ -255,6 +254,7 @@ export function reportOf(comparison: MapComparison, { width, full }: ReportOptio
   const shown = full ? rows : rows.slice(0, shownRows);
   const lines = layOut(shown, { width, full });
   const hidden = rows.slice(shown.length);
-  if (hidden.length) lines.push(`    … ${plural(hidden.length, "more row")}${alarm(hidden)}`);
+  const alarm = (text: string) => paint("breaking", text);
+  if (hidden.length) lines.push(`    ${hiddenText(hidden, "more row", alarm)}`);
   return [...lines, totals(comparison), ""].join("\n");
 }

@@ -6,7 +6,6 @@ export interface Part {
 }
 /** Parts that belong together, such as all changes of one field. */
 export interface Group {
-  readonly isField: boolean;
   readonly impact: Impact;
   readonly parts: readonly Part[];
 }
@@ -30,15 +29,27 @@ export const printable = (text: string) =>
     const code = character.codePointAt(0) ?? 0;
     return `\\u{${code.toString(16)}}`;
   });
+/** One line. A message can contain a name from the repository. */
+export function complain(message: string) {
+  process.stderr.write(`rdl-diff: ${printable(message)}\n`);
+}
+const longestExcerpt = 60;
+/** Keeps the rest of a message visible after a long text of the user. */
+export const excerpt = (text: string) =>
+  text.length > longestExcerpt ? `${text.slice(0, longestExcerpt - 1)}…` : text;
 
 /** The number formats of the platform take 25 ms to load. */
 export const count = (value: number) => String(value).replaceAll(/\B(?=(?:\d{3})+$)/gu, ",");
 export const plural = (value: number, noun: string) =>
   `${count(value)} ${noun}${value === 1 ? "" : "s"}`;
-/** How many of the hidden items are breaking. */
-export function alarm(hidden: readonly { readonly impact: Impact }[]) {
+export function hiddenText(
+  hidden: readonly { readonly impact: Impact }[],
+  noun: string,
+  show = (alarm: string) => alarm,
+) {
   const breaking = hidden.filter(isBreaking).length;
-  return breaking ? `, ${count(breaking)} breaking` : "";
+  const alarm = breaking ? `, ${show(`${count(breaking)} breaking`)}` : "";
+  return `… ${plural(hidden.length, noun)}${alarm}`;
 }
 const shownGroups = 8;
 const gap = 2;
@@ -50,11 +61,7 @@ function partsOf({ groups }: Row, full: boolean): readonly Part[] {
   const hidden = full ? [] : groups.slice(shownGroups);
   const parts = (full ? groups : groups.slice(0, shownGroups)).map((group) => group.parts);
   const [worst] = hidden;
-  if (worst) {
-    const noun = hidden.every((group) => group.isField) ? "more field change" : "more change";
-    const text = `… ${plural(hidden.length, noun)}${alarm(hidden)}`;
-    parts.push([{ text, breaking: isBreaking(worst) }]);
-  }
+  if (worst) parts.push([{ text: hiddenText(hidden, "more change"), breaking: isBreaking(worst) }]);
   return parts.flatMap((group, i) =>
     group.map(({ text, breaking }, k) => {
       const end = i < parts.length - 1 ? ";" : "";

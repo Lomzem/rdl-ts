@@ -1,10 +1,9 @@
-import { afterAll, expect, test } from "bun:test";
+import { beforeAll, expect, test } from "bun:test";
 import assert from "node:assert/strict";
 import { chmodSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { removeFolders, Repository, type Runtime } from "./repository.js";
-
-afterAll(removeFolders);
+import { stripVTControlCharacters } from "node:util";
+import { Repository, type Runtime } from "./repository.js";
 
 /** Each of these tests starts the driver many times. */
 const slow = 30_000;
@@ -110,8 +109,13 @@ test.each(["bun", "node"] as const)(
   slow,
 );
 
-const textOnly = filled();
-textOnly.git("config", "diff.rdl.command", "rdl-diff --text");
+let history: Repository;
+beforeAll(() => {
+  history = filled();
+});
+/** No line of a report can be a line of a patch. */
+const reportsOnly =
+  /^(?:registers in .+\n(?:[! ] [-+~] .+\n| {4}.+\n)*(?:\d+ components? changed.+\n\n|no register changes\n\n)?)+$/u;
 test.each([
   "diff",
   "diff HEAD",
@@ -125,7 +129,7 @@ test.each([
 ])(
   "the text diff of git %s is the same as without the driver",
   (command) => {
-    expect(compare(textOnly, command.split(" "))).toBe("");
+    expect(stripVTControlCharacters(compare(history, command.split(" ")))).toMatch(reportsOnly);
   },
   slow,
 );
@@ -144,7 +148,8 @@ test.each([
   "the text diff with %s is the same as without the driver",
   (setting) => {
     const files = ["a.rdl", "crlf.rdl", "ends.rdl", "sub folder", "new.rdl"];
-    expect(compare(textOnly, ["diff", "main", "--", ...files], setting)).toBe("");
+    const report = compare(history, ["diff", "main", "--", ...files], setting);
+    expect(stripVTControlCharacters(report)).toMatch(reportsOnly);
   },
   slow,
 );

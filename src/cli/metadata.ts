@@ -13,17 +13,15 @@ import {
 } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { err, ok, type Result } from "../source/index.js";
-import { complain } from "./message.js";
+import { complain } from "./layout.js";
 
 /** Bytes as Latin-1 text, so that each byte is one character and comes back unchanged. */
 const bytes = "latin1";
-/** A file in the folder that git has for the repository. */
 export interface MetadataFile {
   readonly folder: string;
   /** The path from the folder. */
   readonly name: string;
   readonly path: string;
-  /** Absent if the file does not exist. */
   readonly text: string | undefined;
 }
 export interface Change {
@@ -36,7 +34,6 @@ function attempt<T>(work: Promise<T>, failure: string): Promise<Result<T, string
   return work.then(ok, (error: unknown) => err(`${failure}: ${codeOf(error)}`));
 }
 const isAbsent = (error: unknown) => ["ENOENT", "ENOTDIR"].includes(codeOf(error));
-/** What is at a path itself, without following a link. */
 const lookAt = (path: string) =>
   lstat(path).then(ok, (error: unknown) =>
     isAbsent(error) ? ok(undefined) : err(`Cannot read ${path}: ${codeOf(error)}`),
@@ -73,7 +70,6 @@ const temporaryPath = ({ folder, path }: MetadataFile, end: string) =>
 const lockOf = (file: MetadataFile) => temporaryPath(file, ".lock");
 const backupOf = (file: MetadataFile) => temporaryPath(file, ".before-rdl-diff");
 
-/** What to undo if a later step fails. */
 class Transaction {
   private readonly temporary = new Set<string>();
   private readonly folders = new Set<string>();
@@ -91,7 +87,6 @@ class Transaction {
     this.folders.clear();
     this.replaced.clear();
   }
-  /** Restores each file and removes the temporary ones. The result is what this could not do. */
   async end(): Promise<readonly string[]> {
     const problems: string[] = [];
     const left: string[] = [];
@@ -112,7 +107,6 @@ class Transaction {
   }
 }
 
-/** Creates the lock with the new text, and a copy of the old file. */
 async function prepare({ file, text }: Change, transaction: Transaction) {
   const { path } = file;
   const failure = `Cannot write ${path}`;
@@ -168,7 +162,6 @@ async function perform(
   }
   return stop.aborted ? err("Interrupted, so nothing was written") : ok(undefined);
 }
-/** Changes all files or none. */
 export async function replaceAll(
   changes: readonly Change[],
   stop: AbortSignal,

@@ -1,14 +1,13 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, test } from "bun:test";
 import { once } from "node:events";
 import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
-import { removeFolders, Repository, temporaryFolder, type Runtime } from "./repository.js";
+import { Repository, temporaryFolder, type Runtime } from "./repository.js";
 
-afterAll(removeFolders);
 const text = (reset: number) =>
   `addrmap top {\n  reg {\n    field { reset=${reset}; } f[7:0];\n  } a;\n};\n`;
-const temporary = temporaryFolder();
+let temporary: string;
 function changed(runtime?: Runtime) {
   const repository = new Repository(runtime, { TMPDIR: temporary });
   repository.write("a.rdl", text(0));
@@ -17,8 +16,13 @@ function changed(runtime?: Runtime) {
   repository.tool("setup");
   return repository;
 }
-const repository = changed();
-const plain = repository.git("diff", "--no-ext-diff");
+let repository: Repository;
+let plain: string;
+beforeAll(() => {
+  temporary = temporaryFolder();
+  repository = changed();
+  plain = repository.git("diff", "--no-ext-diff");
+});
 const report =
   "registers in a.rdl\n  ~ top.a  f: reset 0x0 → 0x1\n1 component changed; 1 behaviour\n\n";
 
@@ -171,14 +175,17 @@ test("fails if git cannot show the text diff", () => {
   const other = missing.replaceAll("0", "a");
   const args = ["a.rdl", "a.rdl", missing, "100644", "a.rdl", other, "100644"];
   const env = { GIT_DIFF_PATH_COUNTER: "1" };
-  const { status, errors } = repository.run("rdl-diff", ["--text", ...args], { env });
+  const { status, errors } = repository.run("rdl-diff", args, { env });
   expect(status).toBe(2);
   expect(errors).toEndWith("rdl-diff: git shows no text diff\n");
 });
 
 describe("another program for the diff", () => {
-  const tool = changed();
-  tool.git("config", "difftool.mine.cmd", 'echo "tool $MERGED"');
+  let tool: Repository;
+  beforeAll(() => {
+    tool = changed();
+    tool.git("config", "difftool.mine.cmd", 'echo "tool $MERGED"');
+  });
   test("git difftool starts the tool of the user", () => {
     expect(tool.git("difftool", "-y", "-t", "mine")).toBe("tool a.rdl\n");
   });

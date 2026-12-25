@@ -123,7 +123,7 @@ registers in dma.rdl
 - Git does not tell a driver about options such as `-w`, `-U10`, `--word-diff`, or `--color`. For these, use `git diff --no-ext-diff`, which shows only the text diff. Git also ignores `--output` for a file with a driver.
 - Git gives a driver only one file. If a file needs an include or a component from another file, does not compile, or takes more than 10 seconds, then you get the text diff and one line with the reason. `RDL_DIFF_TIMEOUT` sets another number of seconds, and `Infinity` means no limit.
 
-Without git, `rdl-diff old.rdl new.rdl` compares two files. It also reads the includes next to each file. `--registers` and `--text` show only one of the two parts. In front of a text diff, long rows and reports are cut, and `--registers` shows them in full. Put `--` before a file name that starts with `-`. With `--exit-code`, the command exits with 3 for a breaking change, with 2 if it cannot compare the files, and with 0 for all else:
+Without git, `rdl-diff old.rdl new.rdl` compares two files. It also reads the includes next to each file. In front of the text diff, long rows and reports are cut. `--registers` shows only the registers, in full. Put `--` before a file name that starts with `-`. With `--exit-code`, the command exits with 3 for a breaking change, with 2 if it cannot compare the files, and with 0 for all else:
 
 ```sh
 git show HEAD:dma.rdl | rdl-diff --registers --exit-code /dev/stdin dma.rdl

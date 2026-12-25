@@ -1,9 +1,11 @@
-import { afterAll, expect, test } from "bun:test";
+import { beforeAll, expect, test } from "bun:test";
 import { readdirSync } from "node:fs";
-import { removeFolders, Repository, temporaryFolder } from "./repository.js";
+import { Repository, temporaryFolder } from "./repository.js";
 
-afterAll(removeFolders);
-const folder = new Repository();
+let folder: Repository;
+beforeAll(() => {
+  folder = new Repository();
+});
 const lines = (...rows: readonly string[]) => `${rows.join("\n")}\n`;
 const reg = (name: string, body = "field {} f;") => `reg { ${body} } ${name};\n`;
 const top = (body: string, name = "top") => `addrmap ${name} {\n${body}};\n`;
@@ -110,12 +112,18 @@ test("a long report in front of a text diff ends with the number of hidden rows"
     top(Array.from({ length: 45 }, (_, i) => reg(`x${i}`, body)).join(""));
   folder.write("old.rdl", many("field {sw=rw;} f;"));
   folder.write("new.rdl", many("field {sw=r;} f;"));
-  const report = folder.tool("old.rdl", "new.rdl").out.split("\n\n")[0]?.split("\n") ?? [];
+  const run = (env: Record<string, string>) =>
+    folder.run("rdl-diff", ["old.rdl", "new.rdl"], { env }).out;
+  const report = run({}).split("\n\n")[0]?.split("\n") ?? [];
   expect(report).toHaveLength(1 + 40 + 2);
   expect(report.slice(-2)).toEqual([
     "    … 5 more rows, 5 breaking",
     "45 components changed; 45 breaking",
   ]);
+  folder.git("config", "color.diff", "always");
+  const colored = run({});
+  folder.git("config", "--unset", "color.diff");
+  expect(colored).toContain("\n    … 5 more rows, \u001b[1;31m5 breaking\u001b[m\n");
   expect(folder.tool("--registers", "old.rdl", "new.rdl").out.split("\n")).toHaveLength(1 + 45 + 2);
 });
 test("a comment has no effect on the registers, and equal files give no output", () => {
@@ -184,7 +192,7 @@ test("shows a breaking change in full, and each change with --registers", () => 
   const short = folder.run("rdl-diff", ["old.rdl", "new.rdl"], { env: { COLUMNS: "2000" } }).out;
   expect(short).toContain(`${wiring}; desc changed\n`);
 });
-test("a row in front of a text diff ends with the number of hidden field changes", () => {
+test("a row in front of a text diff ends with the number of hidden changes", () => {
   const fields = (reset: number, access: string) => {
     const others = Array.from({ length: 9 }, (_, i) => `field {sw=${access};} f${i};`);
     return top(reg("a", `field {reset=${reset};} first; ${others.join(" ")}`));
@@ -194,7 +202,7 @@ test("a row in front of a text diff ends with the number of hidden field changes
   expect(out).not.toContain("more");
   const short = folder.tool("old.rdl", "new.rdl").out;
   expect(short.slice(0, short.indexOf("\n\n")).replaceAll(/\s+/gu, " ")).toEndWith(
-    "f7: sw rw → r; … 2 more field changes, 1 breaking 1 component changed; 1 breaking",
+    "f7: sw rw → r; … 2 more changes, 1 breaking 1 component changed; 1 breaking",
   );
 });
 test("orders rows, changes and fields by severity", () => {
@@ -226,7 +234,7 @@ test("orders rows, changes and fields by severity", () => {
     ),
   );
 });
-test("counts one hidden row, and a hidden change that is not from a field", () => {
+test("counts one hidden row and one hidden change", () => {
   const many = (count: number, access: string, text: string) => {
     const fields = Array.from({ length: 8 }, (_, i) => `field {sw=${access};} f${i};`).join(" ");
     const row = (i: number) => reg(`x${i}`, `desc="${text}"; ${fields}`);
@@ -256,14 +264,6 @@ test.each(["-20", "0", "80.5", "wide", "1e3", ""])("COLUMNS=%s gives the usual w
   const env = { COLUMNS: width };
   const given = folder.run("rdl-diff", ["--registers", "old.rdl", "new.rdl"], { env });
   expect(given).toEqual({ status: 0, out: usual, errors: "" });
-});
-test("--exit-code needs the registers", () => {
-  const { status, out, errors } = registers(base, base, 80, "--text", "--exit-code");
-  expect({ status, out }).toEqual({ status: 2, out: "" });
-  expect(errors).toStartWith("rdl-diff: ");
-  const text = folder.tool("--text", "--exit-code", "old.rdl", "new.rdl");
-  expect(text).toMatchObject({ status: 2, out: "" });
-  expect(text.errors).toStartWith("rdl-diff: --exit-code needs the registers\n");
 });
 test("NO_COLOR is above the colour setting of git", () => {
   registers(base, base.replace(" a;", " b;"));

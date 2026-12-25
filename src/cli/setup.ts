@@ -2,7 +2,7 @@ import { err, ok, type Result } from "../source/index.js";
 import { addBlock, isChanged, ownLine, removeBlock, type Block } from "./block.js";
 import { otherDriver } from "./drivers.js";
 import { ask, run } from "./git.js";
-import { excerpt } from "./message.js";
+import { excerpt } from "./layout.js";
 import { readMetadata, replaceAll, type Change, type MetadataFile } from "./metadata.js";
 import { driverCommand } from "./text-diff.js";
 
@@ -11,9 +11,8 @@ const settingLine = (command: string) => `\tcommand = "${command.replaceAll(/["\
 const configBlock: Block = {
   section: '[diff "rdl"]',
   line: settingLine(driverCommand),
-  unsigned: "ff09629e",
 };
-const attributesBlock: Block = { line: "*.rdl diff=rdl", unsigned: "ebe4e46f" };
+const attributesBlock: Block = { line: "*.rdl diff=rdl" };
 
 interface State {
   readonly config: MetadataFile;

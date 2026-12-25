@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import {
   chmodSync,
   existsSync,
@@ -12,9 +12,8 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import * as fc from "fast-check";
-import { program, removeFolders, Repository, temporaryFolder } from "./repository.js";
+import { program, Repository, temporaryFolder } from "./repository.js";
 
-afterAll(removeFolders);
 const attributes = ".git/info/attributes";
 const config = ".git/config";
 const read = ({ root }: Repository, path: string) =>
@@ -100,10 +99,6 @@ function expectRefusal(repository: Repository, ...flags: readonly string[]) {
   return errors;
 }
 const custom = "*.rdl diff=custom\n";
-/** What setup adds to a file that ends with a line break. */
-const written = '# Written by "rdl-diff setup" (ebe4e46f)\n*.rdl diff=rdl\n';
-/** The first version wrote no checksum. */
-const unsigned = written.replace(" (ebe4e46f)", "");
 test.each<[string, (repository: Repository) => void, string]>([
   [
     "a file that git does not track",
@@ -234,7 +229,7 @@ test("setup finds each generated rule that git applies to an .rdl file", async (
 test("--undo does not remove lines that the user changed, and says what to do", () => {
   const repository = new Repository();
   repository.tool("setup");
-  repository.git("config", "diff.rdl.command", "rdl-diff --text");
+  repository.git("config", "diff.rdl.command", "rdl-diff --registers");
   expect(expectRefusal(repository, "--undo")).toContain(
     ".git/config: the lines of setup have a change, so nothing was removed; delete them after the comment 'Written by \"rdl-diff setup\"'",
   );
@@ -242,6 +237,19 @@ test("--undo does not remove lines that the user changed, and says what to do", 
   repository.write(config, kept);
   expect(repository.tool("setup", "--undo")).toMatchObject({ status: 0, errors: "" });
   expect(state(repository)).toEqual([kept, undefined]);
+});
+test("--undo removes its lines if the user deleted all lines before them", () => {
+  const repository = new Repository();
+  repository.write(config, `${read(repository, config)}[a]\n\tb = c`);
+  repository.write(attributes, "*.c diff=cpp");
+  repository.tool("setup");
+  for (const path of [config, attributes])
+    repository.write(path, (read(repository, path) ?? "").replace(/^[^]*?(?=# Written by )/u, ""));
+  expect(repository.tool("setup", "--undo")).toMatchObject({ status: 0, errors: "" });
+  expect(state(repository)).toEqual(["", ""]);
+  expect(repository.tool("setup", "--undo").out).toBe(
+    "Setup wrote nothing here. Nothing changed.\n",
+  );
 });
 describe("lines of another version", () => {
   /** Setup of a version that writes another command. */
@@ -260,12 +268,6 @@ describe("lines of another version", () => {
     setupOfOther(repository);
     expect(repository.tool("setup")).toMatchObject({ status: 0, errors: "" });
     expect(state(repository)).toEqual(state(fresh));
-  });
-  test("--undo removes the lines of the first version", () => {
-    const repository = new Repository();
-    repository.write(attributes, `# mine\n${unsigned}`);
-    expect(repository.tool("setup", "--undo")).toMatchObject({ status: 0, errors: "" });
-    expect(read(repository, attributes)).toBe("# mine\n");
   });
   test("--undo removes them", () => {
     const repository = new Repository();
@@ -553,10 +555,7 @@ interface Files {
 }
 const inputs: fc.Arbitrary<Files> = fc.record({
   config: textOf(sections).map((text) => start + text),
-  attributes: fc.option(
-    textOf(rules).filter((text) => !text.includes(unsigned)),
-    { nil: undefined },
-  ),
+  attributes: fc.option(textOf(rules), { nil: undefined }),
 });
 /** Setup and then undo, with a change by the user between them. */
 function roundTrip(files: Files, edit: (repository: Repository) => void) {
@@ -568,9 +567,7 @@ function roundTrip(files: Files, edit: (repository: Repository) => void) {
   expect(repository.git("check-attr", "diff", "a b.rdl")).toBe("a b.rdl: diff: rdl\n");
   edit(repository);
   expect(repository.tool("setup", "--undo")).toMatchObject({ status: 0, errors: "" });
-  const result = state(repository);
-  removeFolders();
-  return result;
+  return state(repository);
 }
 const slow = 60_000;
 test(

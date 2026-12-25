@@ -3,8 +3,6 @@ export interface Block {
   /** Other keys can follow in the section that this line starts. */
   readonly section?: string;
   readonly line: string;
-  /** The first version of setup wrote no checksum. This is the one of its lines. */
-  readonly unsigned: string;
 }
 /** What else setup had to add. The comment tells it, so that undo can restore each byte. */
 const notes = {
@@ -14,8 +12,7 @@ const notes = {
 };
 type Note = keyof typeof notes;
 /** The start of a block of any version. The checksum tells if the user changed the lines after it. */
-const marker =
-  /^# Written by "rdl-diff setup"(?: \((?<checksum>[\da-f]{8})\))?(?<note>, with .+)?\n/gmu;
+const marker = /^# Written by "rdl-diff setup" \((?<checksum>[\da-f]{8})\)(?<note>, with .+)?\n/gmu;
 
 /** The hash FNV-1a. It is only for changes by accident or by a user. */
 function checksumOf(text: string) {
@@ -45,9 +42,9 @@ function findAll(text: string, block: Block) {
     const { checksum, note = "" } = groups;
     const [lines = ""] = body.exec(text.slice(start + comment.length)) ?? [];
     const end = start + comment.length + lines.length;
-    if (checksumOf(lines) === (checksum ?? block.unsigned))
+    if (checksumOf(lines) === checksum)
       found.push({ note, start, end, line: lines.split("\n").at(-2) ?? "" });
-    else if (checksum !== undefined) changed += 1;
+    else changed += 1;
   }
   return { found, changed };
 }
@@ -57,13 +54,11 @@ export const ownLine = (text: string | undefined, block: Block) =>
 export const isChanged = (text: string | undefined, block: Block) =>
   text !== undefined && findAll(text, block).changed > 0;
 
-/** The text is absent if the file does not exist. */
 export function addBlock(text: string | undefined, block: Block): string {
   if (text === undefined) return textOf(block, "file");
   if (text === "" || text.endsWith("\n")) return text + textOf(block, "nothing");
   return `${text}\n${textOf(block, "lineBreak")}`;
 }
-/** True if the text continues a section with a key of the user. */
 const continuesSection = (text: string) => /^(?:\s*(?:[#;].*)?\n)*\s*[^\s#;[]/u.test(text);
 
 /**
@@ -76,8 +71,9 @@ export function removeBlock(text: string, block: Block): string | undefined {
   const { note, start, end } = last;
   const rest = text.slice(end);
   if (note === notes.file && text.length === end - start) return undefined;
-  const isLast = note === notes.lineBreak && rest === "";
-  const before = text.slice(0, isLast ? start - 1 : start);
+  const kept = text.slice(0, start);
+  // The user can have removed the lines before the block, and the line break with them.
+  const before = note === notes.lineBreak && rest === "" ? kept.replace(/\n$/u, "") : kept;
   const isShared = block.section !== undefined && continuesSection(rest);
   return `${before}${isShared ? sectionLine(block) : ""}${rest}`;
 }

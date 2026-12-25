@@ -2,11 +2,10 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { ask, run } from "./git.js";
-import { excerpt } from "./message.js";
+import { excerpt } from "./layout.js";
 
 const split = (output: string) => output.split("\0").filter(Boolean);
 
-/** One line of a file with attributes. */
 interface Rule {
   readonly file: string;
   readonly text: string;

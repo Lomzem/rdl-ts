@@ -1,9 +1,8 @@
-import { afterAll, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
-import { removeFolders, Repository } from "./repository.js";
+import { Repository } from "./repository.js";
 
-afterAll(removeFolders);
 const slow = 60_000;
 const design = (reset: number) =>
   `addrmap top {\n  reg {\n    field { reset=${reset}; } f[7:0];\n  } a;\n};\n`;
