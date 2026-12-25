@@ -233,6 +233,12 @@ describe("independent SystemRDL conformance fixtures", () => {
       "property.duplicate",
     );
   });
+  test("5.1.3.1 accepts a default and an assignment of one property in one scope", () => {
+    const report = analyze('addrmap top {default desc="a"; desc="b"; reg {field {} f;} ctrl;};');
+    expect(errors(report)).toEqual([]);
+    expect(known(find(report, "ctrl").properties.desc)).toMatchObject({ value: "a" });
+    expect(known(find(report, "top").properties.desc)).toMatchObject({ value: "b" });
+  });
   test("15.1 validates reference element kinds in struct-valued UDPs", () => {
     rejects(
       "struct metadata {field target;};property info {type=metadata;component=field;};addrmap top {reg {field {} data;} ctrl;ctrl.data->info=metadata'{target:ctrl};};",
