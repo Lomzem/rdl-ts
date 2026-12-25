@@ -8,8 +8,8 @@ import { Repository, temporaryFolder, type Runtime } from "./repository.js";
 const text = (reset: number) =>
   `addrmap top {\n  reg {\n    field { reset=${reset}; } f[7:0];\n  } a;\n};\n`;
 let temporary: string;
-function changed(runtime?: Runtime) {
-  const repository = new Repository(runtime, { TMPDIR: temporary });
+function changed(runtime?: Runtime, folder = temporary) {
+  const repository = new Repository(runtime, { TMPDIR: folder });
   repository.write("a.rdl", text(0));
   repository.commit();
   repository.write("a.rdl", text(1));
@@ -169,6 +169,20 @@ test.each([
   for (let i = 0; i < 200 && ours().length; i++) await setTimeout(10);
   expect(ours()).toEqual([]);
   expect(readFileSync(join(busy.root, "../out"), "utf8")).toBe("");
+});
+test.each([
+  ["creates", "mktemp", (path: string) => `made=$(${path} "$@")\nkill -TERM 0\necho "$made"`],
+  ["removes", "rm", (path: string) => `kill -TERM 0\n${path} "$@"`],
+])("leaves no temporary file if a signal comes while it %s them", async (_, name, script) => {
+  const own = temporaryFolder();
+  const busy = changed("bun", own);
+  const program = `#!/bin/sh\n${script(Bun.which(name) ?? "")}\n`;
+  writeFileSync(join(busy.bin, name), program, { mode: 0o755 });
+  const child = busy.start("git diff > ../out");
+  await once(child, "close");
+  expect(child.signalCode).toBe("SIGTERM");
+  for (let i = 0; i < 200 && readdirSync(own).length; i++) await setTimeout(10);
+  expect(readdirSync(own)).toEqual([]);
 });
 test("fails if git cannot show the text diff", () => {
   const missing = "0123456789012345678901234567890123456789";

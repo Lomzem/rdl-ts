@@ -20,9 +20,10 @@ const textDiff = (gate: string) =>
     `[ -z "$n" ] || { ${gate}`,
     `git --no-pager diff --no-ext-diff --no-index --binary \${NO_COLOR:+--no-color} -- "$2" "$5";`,
     `case $? in 0|1|141) return 0;; *) return 1;; esac; };`,
-    // The traps come first, so that a signal cannot leave the folder behind.
-    `d=; trap '[ -z "$d" ] || rm -rf "$d"' EXIT; trap 'exit 130' INT TERM HUP;`,
-    `d=$(mktemp -d "\${TMPDIR:-/tmp}/rdl-diff-XXXXXX") && mkdir "$d/info" || return;`,
+    // The traps come first, so that a signal cannot leave the folder behind. The programs that create
+    // and remove the folder ignore a signal, because the shell must know the folder and remove all.
+    `q() { trap "" INT TERM HUP; [ -z "$d" ] || rm -rf "$d"; }; d=; trap q EXIT; trap "q; exit 130" INT TERM HUP;`,
+    `d=$(trap "" INT TERM HUP; mktemp -d "\${TMPDIR:-/tmp}/rdl-diff-XXXXXX") && mkdir "$d/info" || return;`,
     // The list of git has one folder on each line, so a path with a line break needs a link.
     `k=$(CDPATH= cd -- "$k" && pwd) && l=$(printf "\\n.") || return;`,
     `case $k in *"\${l%.}"*) ln -s "$k" "$d/k" && k=$d/k;; esac;`,
