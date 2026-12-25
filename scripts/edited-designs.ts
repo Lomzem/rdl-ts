@@ -93,7 +93,9 @@ const declarations: Readonly<Record<string, readonly string[]>> = {
     "addrmap top #(longint P=`W) {",
   ],
 };
-const faulty = /Unknown|x=1;y=1|N\) \{|N=0|before|\} [ab];|addrmap top \{RC/;
+const faulty = /Unknown|x=1;y=1|N\) \{|N=0|before|addrmap top \{RC/;
+/** A register outside the top makes each analysis a new one. */
+const outside = /\} [ab];/;
 type Kind = keyof ReturnType<EditedDesign["statements"]>;
 /** Kinds of statement that can change the results of each other. */
 const themes: readonly (readonly Kind[])[] = [
@@ -266,8 +268,7 @@ export class EditedDesign extends Random {
   private join() {
     const { root, top } = this,
       lines = this.chance(4) ? top : root;
-    // A register outside the top would make each analysis a new one.
-    for (const line of root) line.text = line.text.replace(/\} [ab];/, "};");
+    for (const line of root) line.text = line.text.replace(outside, "};");
     for (let i = 0; i < 4; i++) top.push({ text: `reg {field {} f;} k${i};` });
     const text = this.one(UNENDED) + this.one(FAULTS);
     lines.splice(this.below(lines.length), 0, { text });
@@ -287,7 +288,9 @@ export class EditedDesign extends Random {
   }
   private declaration(name: string): Line {
     const text = this.one(declarations[name] ?? []);
-    return faulty.test(text) && !this.chance(3) ? this.declaration(name) : { name, text };
+    const isRare =
+      (faulty.test(text) && !this.chance(3)) || (outside.test(text) && !this.chance(12));
+    return isRare ? this.declaration(name) : { name, text };
   }
   /** An instance of the top. If there is none, the name of nothing. */
   private known(...types: string[]) {
