@@ -18,7 +18,7 @@ import {
   parameterScope,
   type Session,
 } from "./session.js";
-import { typeName } from "./parts.js";
+import { pathOf, typeName } from "./parts.js";
 import { checkContent } from "./nesting.js";
 import { reportRivals } from "./rivals.js";
 import type { Udp } from "./types.js";
@@ -155,6 +155,24 @@ function isUnknown(run: Session, s: Scope, ast: ExpressionNode) {
     return type?.node.kind === "enum" && hasUnknownParameter(type.scope);
   });
 }
+/** Whether the source shows that a path goes to nothing. It does not look into a type in a type. */
+function isMissing(run: Session, s: Scope, target: ExpressionNode) {
+  const [head = "", ...tail] = pathOf(target);
+  const { instance, inline } = s.name(head) ?? {};
+  if (!instance) return true;
+  let type: SyntaxNode | undefined =
+    inline ?? lookup(run, s, instance.typeName, instance.range)?.node;
+  for (const name of tail) {
+    if (type?.kind !== "component" || !run.spend(type.body.length)) return false;
+    type = type.body.find(
+      (n) =>
+        (n.kind === "instance" && n.name === name) ||
+        (n.kind === "component" && n.instances.some((i) => i.name === name)),
+    );
+    if (!type) return true;
+  }
+  return false;
+}
 function auditUninstantiated(
   run: Session,
   s: Scope,
@@ -166,9 +184,9 @@ function auditUninstantiated(
     while (base.kind === "select" || base.kind === "index") base = base.base;
     if (base.kind !== "identifier") return;
     const first = s.name(base.name)?.instance;
-    if (!first)
+    if (isMissing(run, s, node.targetAst))
       run.unknown("reference.missing", "dynamic target", String(node.target), node.targetRange);
-    else if (!run.before(identifier(first), node.range))
+    else if (first && !run.before(identifier(first), node.range))
       run.report(
         "dynamic.order",
         "Dynamic assignment precedes '" + first.name + "'.",

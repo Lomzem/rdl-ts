@@ -69,7 +69,8 @@ test("each part of an instance can be added, replaced and removed, in the order 
         const target = node(project, "x");
         const wanted = own.map((value, i) => {
           const change = valid(changes[i]);
-          return change === "keep" ? value : change;
+          const isRefused = change && slots[i] === "stride" && !/\[\d\]/.test(head);
+          return change === "keep" || isRefused ? value : change;
         });
         const commands = order.flatMap((i): EditCommand[] => {
           const slot = slots[i],
@@ -99,7 +100,10 @@ test.each([
   ["external mem {} x[2];", "address stride alignment"],
   ["addrmap {T a;} x[2];", "address stride alignment"],
   ["T x[2];", "address stride alignment"],
+  ["T x;", "address alignment"],
+  ["T x += 4;", "address alignment"],
   ["Unknown x[2];", "reset address stride alignment"],
+  ["Unknown x;", "reset address alignment"],
 ])("%s accepts only its own parts", (source, accepted) => {
   const project = opened(`reg T {field {} f;};addrmap Unused {${source}};`);
   const target = node(project, "x");

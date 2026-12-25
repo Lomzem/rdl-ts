@@ -13,7 +13,7 @@ import type { Issues } from "./issues.js";
 import { targetName, unescape } from "./cst.js";
 import { readDefinition } from "./definition.js";
 import { ExpressionReader, type Place } from "./expression-reader.js";
-import { Kind, isWord, kindOf, type TokenList } from "./lexer.js";
+import { Kind, isPropertyKind, isWord, kindOf, type TokenList } from "./lexer.js";
 
 const table = <T extends string>(...images: T[]) => new Map(images.map((i) => [kindOf(i), i]));
 export const components = table<ComponentKind>(
@@ -375,6 +375,7 @@ export class Reader extends ExpressionReader {
     if (!isWord(this.kind())) return;
     const left = this.kind(1) === EQUALS || this.kind(1) === SEMI ? undefined : this.reference();
     if (left && (left.kind !== "select" || left.operator !== "->")) return;
+    if (!left && !isPropertyKind(this.tokens.kinds[first] ?? 0)) return;
     if (!left) this.next = first + 1;
     const property = this.next - 1;
     const targetAst = left?.base,

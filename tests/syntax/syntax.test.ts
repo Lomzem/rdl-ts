@@ -174,6 +174,30 @@ describe("source syntax", () => {
       expect(parse(use("\\" + word)).diagnostics).toEqual([]);
     }
   });
+  const word = "syntax.reserved-word";
+  test.each([
+    ["the first name of a path", '#rw->desc = "x";', word],
+    ["another name of a path", '\\rw.#w1->desc = "x";', word],
+    ["an array element", '#rw[1].f->desc = "x";', word],
+    ["a value", "a.f->next = \\rw.#w1;", word],
+    ["the property of a path", "a.f->#rw = 1;", word],
+    ["an enumeration member", "a.f->reset = E::#rw;", word],
+    ["a user-defined property", "#rw = 1;", word],
+    ["a property without a value", "#rw;", word],
+    ["an unfinished statement", "rw# a;", "syntax.parse"],
+  ])("a reserved word needs an escape as %s", (_, marked, code) => {
+    const start = marked.indexOf("#"),
+      text = marked.replace("#", "");
+    const { diagnostics } = parseDocument(text);
+    expect(diagnostics).toMatchObject([code === word ? { code, range: { start } } : { code }]);
+    if (code !== word) return;
+    const escaped = `${text.slice(0, start)}\\${text.slice(start)}`;
+    expect(parseDocument(escaped).diagnostics).toEqual([]);
+  });
+  test("the keywords that are properties or values need no escape", () => {
+    const text = "sw = rw; hw = r; rclr; woset; encode = E; a.f->sw = w1; a.f->next = b->rset;";
+    expect(parseDocument(text).diagnostics).toEqual([]);
+  });
   test("supports escaped keyword identifiers", () => {
     const parsed = valid("addrmap chip { reg { field {} \\r; } \\reg; };");
     expect(

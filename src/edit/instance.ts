@@ -49,6 +49,8 @@ export function setPart(
   const isUsable = part === "reset" ? kind === "field" : kind !== "field" && kind !== "signal";
   if (kind && !isUsable)
     return failure("invalid-target", `An instance of a ${kind} cannot have this part: ${part}.`);
+  if (part === "stride" && !node.dimensions.length)
+    return failure("invalid-target", "Only an array can have a stride.");
   const known = node[part];
   if (known) return changes.add(known.range, expression);
   const at = placeOf(spansOf(doc, node), part);

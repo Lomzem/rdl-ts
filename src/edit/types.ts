@@ -36,7 +36,7 @@ export interface InstanceSpec {
 }
 /**
  * A part after the name of an instance. Only a field has a `reset`, and only a component with an
- * address has the others.
+ * address has the others. A stride also needs an array.
  */
 export type InstancePart = "reset" | "address" | "stride" | "alignment";
 /** The place of a new statement: beside another one, or else after the last one of the parent. */

@@ -115,7 +115,7 @@ For a single source string, use `openSource(text)` and `project.analyze("default
 The commands are:
 
 - `insertComponent` and `insertInstance` add a statement `before` or `after` another one, or at the end of the `parent` or the file.
-- `delete`, `duplicate`, and `rename` change a declaration or an instance.
+- `delete`, `duplicate`, and `rename` change a declaration or an instance. A new name that is a reserved word needs its escape, such as `\rw`.
 - `replaceExpression` changes a value, a dimension, a parameter, an argument, or a `slot` of an instance: `reset`, `address`, `stride`, or `alignment`. If the instance does not have the slot, the command adds it. `removeExpression` removes it.
 - `setBitRange` sets the bits of a field.
 - `setProperty` and `removeProperty` change an assignment in the body of a component. `setInstanceProperty` and `removeInstanceProperty` change the dynamic assignment to one instance.

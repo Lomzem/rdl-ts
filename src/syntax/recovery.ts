@@ -92,5 +92,5 @@ export function recoverComponent(
 export function recoverExpression(tokens: TokenList, place: Place, diagnostics: Diagnostic[]) {
   const ranges = new Ranges(tokens.text, place, tokens.text.length);
   const cst = parse(parserInput(tokens), ranges, diagnostics, { rule: "expression" });
-  if (!diagnostics.length) return new ExpressionBuilder(ranges).build(cst);
+  if (!diagnostics.length) return new ExpressionBuilder(ranges, diagnostics).build(cst);
 }

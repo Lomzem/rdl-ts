@@ -27,6 +27,9 @@ function expression(value: string) {
 }
 const kinds = ["addrmap", "regfile", "reg", "field", "mem", "signal"];
 const ident = (text: unknown) => typeof text === "string" && isName(text);
+/** A name as the source writes it, where a reserved word needs an escape. */
+const written = (text: unknown) =>
+  typeof text === "string" && (isName(text) || /^\\[A-Za-z_]\w*$/.test(text));
 const property = (text: unknown) => typeof text === "string" && isPropertyName(text);
 function expressions(
   input: Readonly<Record<string, string>> | undefined,
@@ -54,7 +57,7 @@ function specs(input: readonly Spec[] | undefined, depth = 0) {
 function spec(item: Spec, depth = 0): Spec | undefined {
   if (!record(item) || depth > DEFAULT_LIMITS.syntaxDepth) return;
   const { kind, name, range, address } = item;
-  if (name !== undefined && !ident(name)) return;
+  if (name !== undefined && !written(name)) return;
   if (item.dimensions !== undefined && !list(item.dimensions)) return;
   const dimensions = [...(item.dimensions ?? [])];
   if (!dimensions.every(expression) || (address !== undefined && !expression(address))) return;
@@ -68,7 +71,7 @@ function spec(item: Spec, depth = 0): Spec | undefined {
       !args ||
       !name ||
       typeof type !== "string" ||
-      !type.split("::").every(ident) ||
+      !type.split("::").every(written) ||
       (external !== undefined && typeof external !== "boolean") ||
       (stride !== undefined && !expression(stride)) ||
       (alignment !== undefined && !expression(alignment))
@@ -79,7 +82,7 @@ function spec(item: Spec, depth = 0): Spec | undefined {
   const { instance } = item;
   if (
     !kinds.includes(kind) ||
-    (instance !== undefined && !ident(instance)) ||
+    (instance !== undefined && !written(instance)) ||
     (!instance && (!name || dimensions.length || range || address))
   )
     return;
@@ -161,10 +164,10 @@ export function capture(c: EditCommand): EditCommand | undefined {
       return { kind, property, target: c.target };
     }
     case "rename":
-      if (!ident(c.name) || (c.partial !== undefined && typeof c.partial !== "boolean")) return;
+      if (!written(c.name) || (c.partial !== undefined && typeof c.partial !== "boolean")) return;
       return { kind, name: c.name, partial: c.partial, target: c.target };
     case "duplicate":
-      if (ident(c.name)) return { kind, name: c.name, target: c.target };
+      if (written(c.name)) return { kind, name: c.name, target: c.target };
       return;
     case "delete":
       return { kind, target: c.target };
