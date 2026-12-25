@@ -272,3 +272,14 @@ test("named argument expressions use the caller's scope", () => {
   );
   expect(a.map.find("top.ctrl")).toMatchObject({ regWidth: 64n });
 });
+test("11.3.1 a memory without memwidth is as wide as its widest register", () => {
+  const next = (body: string) => {
+    const { map } = valid(top(`external mem {mementries=4;${body}} ram;reg {field {} f;} next;`));
+    return map.find("top.next")?.address;
+  };
+  const register = (width: number) => `reg {regwidth=${width};field {} f;} r${width};`;
+  expect(next(register(16))).toBe(8n);
+  expect(next(register(8) + register(32))).toBe(16n);
+  expect(next("memwidth=64;" + register(16))).toBe(32n);
+  expect(codes(top("external mem {mementries=4;} ram;"))).toEqual(["memory.size"]);
+});

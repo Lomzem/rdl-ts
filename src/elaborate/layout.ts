@@ -120,6 +120,11 @@ function registerLayout(run: Session, d: Draft, map: boolean) {
     run.report("component.empty", "A register must contain fields.", d.declaration.range);
 }
 function memory(run: Session, d: Draft, registers: Draft[]) {
+  if (d.properties.memwidth?.state === "unset") {
+    const widths = registers.map((r) => int(r, "regwidth"));
+    const value = integerValue(widths.reduce((a, b) => (a > b ? a : b), 0n));
+    setProperty(d, "memwidth", { state: "known", origin: "derived", value });
+  }
   const width = int(d, "memwidth"),
     entries = int(d, "mementries");
   if (width < 1n || entries < 1n)

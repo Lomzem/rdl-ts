@@ -50,7 +50,7 @@ add("addressing", "addressingtype", ["addrmap"], false, reservedEnum("regalign")
 add("bigendian littleendian", "boolean", ["addrmap"], true, false);
 add("rsvdset rsvdsetX msb0 lsb0 bridge", "boolean", ["addrmap"], false, false);
 add("mementries", "longint unsigned", ["mem"], false, integer(1n));
-add("memwidth", "longint unsigned", ["mem"], false, integer(32n));
+add("memwidth", "longint unsigned", ["mem"], false);
 add("sw", "accesstype", ["field", "mem"], true, reservedEnum("rw"));
 add("hw", "accesstype", ["field"], false, reservedEnum("rw"));
 add("fieldwidth", "longint unsigned", ["field"], false, integer(1n));
