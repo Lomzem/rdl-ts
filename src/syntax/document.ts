@@ -2,7 +2,7 @@ import { none, type Diagnostic, type SourceRange } from "../source/index.js";
 import type { ComponentNode, InstanceNode, ParsedDocument, SyntaxNode } from "./types.js";
 import type { Outline } from "./outline.js";
 import type { Statement, Statements } from "./statements.js";
-import { nodesAt, shellOf } from "./nodes.js";
+import { readPlaced, shellOf } from "./nodes.js";
 
 const isRange = (value: object): value is SourceRange => "start" in value && "end" in value;
 const isComponent = (value: object): value is ComponentNode =>
@@ -24,6 +24,34 @@ function innerOrigins({ body }: Statement, start: number, into = new Map<string,
   }
   return into;
 }
+/**
+ * A component that makes its content when something first asks for it. Most of the memory goes to
+ * the contents of components, and few of them are ever read.
+ */
+function lazy(
+  node: ComponentNode,
+  readBody: () => readonly SyntaxNode[],
+  readInstances: () => readonly InstanceNode[],
+): ComponentNode {
+  let ownBody: readonly SyntaxNode[] | undefined,
+    ownInstances: readonly InstanceNode[] | undefined,
+    ownChildren: readonly SyntaxNode[] | undefined;
+  const body = () => (ownBody ??= readBody());
+  const instances = () => (ownInstances ??= readInstances());
+  return Object.freeze({
+    ...node,
+    get body() {
+      return body();
+    },
+    get instances() {
+      return instances();
+    },
+    get children() {
+      return (ownChildren ??= Object.freeze([...body(), ...instances()]));
+    },
+  });
+}
+const empty = { body: none, instances: none, children: none };
 /** Copies nodes that count from the start of their statement, and gives them their real place. */
 class OutlineReader {
   constructor(
@@ -40,34 +68,30 @@ class OutlineReader {
     const { body } = statement,
       shell = body && shellOf(statement);
     if (shell) return [this.component({ statement, start }, shell, () => this.nodes(body, start))];
+    if (!statement.nodes) return this.placed(statement, start);
     const inner = body && innerOrigins(statement, start);
-    const nodes = nodesAt(this.outline.text, start, statement);
-    return this.copies({ statement, start, inner }, nodes);
+    return this.copies({ statement, start, inner }, statement.nodes);
   }
-  /** Most of the memory goes to the contents of components, and few of them are ever read. */
+  /** The nodes of a statement that has none. They do not keep the content of a component. */
+  private placed(statement: Statement, start: number): readonly SyntaxNode[] {
+    const read = () => readPlaced(this.outline.text, start, statement, this.documentId);
+    const nodes = read(),
+      [node, other] = nodes;
+    if (other || node?.kind !== "component") return nodes;
+    const { instances } = node;
+    const readBody = () => {
+      const [again] = read();
+      return again?.kind === "component" ? again.body : none;
+    };
+    return [lazy({ ...node, ...empty }, readBody, () => instances)];
+  }
   private component(
     origin: Origin,
     node: ComponentNode,
     readBody = () => this.copies(origin, node.body),
   ): ComponentNode {
-    const lazy = { body: none, instances: none, children: none };
-    let ownBody: readonly SyntaxNode[] | undefined,
-      ownInstances: readonly InstanceNode[] | undefined,
-      ownChildren: readonly SyntaxNode[] | undefined;
-    const body = () => (ownBody ??= readBody());
-    const instances = () => (ownInstances ??= this.copies(origin, node.instances));
-    return Object.freeze({
-      ...this.fields(origin, { ...node, ...lazy }, new Map()),
-      get body() {
-        return body();
-      },
-      get instances() {
-        return instances();
-      },
-      get children() {
-        return (ownChildren ??= Object.freeze([...body(), ...instances()]));
-      },
-    });
+    const shell = this.fields(origin, { ...node, ...empty }, new Map());
+    return lazy(shell, readBody, () => this.copies(origin, node.instances));
   }
   private copies<T extends SyntaxNode>(origin: Origin, nodes: readonly T[]): readonly T[] {
     return Object.freeze(nodes.map((node) => this.copy(origin, node, new Map())));

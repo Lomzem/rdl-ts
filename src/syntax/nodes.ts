@@ -31,6 +31,13 @@ function readAgain(text: string, start: number, { id, length }: Statement) {
   const reader = new StatementReader(tokens, { documentId: id, origin: 0 }, none, reading);
   return nodesOf(reader.statements().items);
 }
+/** Reads a statement without its nodes again, with ranges in the document. */
+export function readPlaced(text: string, start: number, { length }: Statement, documentId: string) {
+  const tokens = tokenize(text.slice(start, start + length));
+  const reading = { balance: 0, depthLimit: Infinity, frozen: true };
+  const reader = new StatementReader(tokens, { documentId, origin: -start }, none, reading);
+  return nodesOf(reader.statements().items);
+}
 /** The nodes of a statement that starts at this offset of the text. */
 export function nodesAt(text: string, start: number, item: Statement): readonly SyntaxNode[] {
   const { nodes, body, shell } = item;
