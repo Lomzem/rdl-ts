@@ -41,7 +41,7 @@ function target(p: Project, name: string, kind?: SyntaxNode["kind"]) {
 }
 function instance(p: Project, path: string) {
   const a = unwrap(p.analyze("default"));
-  assert(a.status === "valid", JSON.stringify(a.diagnostics));
+  assert(a.status === "valid", Bun.inspect(a.diagnostics));
   const i = a.map.find(path);
   assert(i, path);
   return i;

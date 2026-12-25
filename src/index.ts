@@ -7,6 +7,7 @@ export type {
   SourceProvenance,
   Diagnostic,
   DiagnosticSeverity,
+  BitPosition,
   ToolDifference,
   CoverageGap,
   ComponentKind,

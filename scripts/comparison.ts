@@ -75,7 +75,10 @@ export function mapDifference(
   if (given) return `The source gives another ${given}.`;
   const warned = report.diagnostics.flatMap(({ message, toolDifference }) => {
     if (toolDifference?.other === undefined) return [];
-    const { path, what, own: here, other: there } = toolDifference;
+    const { path, what, own, other } = toolDifference;
+    const [here, there] = [own, other].map((value) =>
+      typeof value === "bigint" ? `0x${value.toString(16)}` : `[${value.msb}:${value.lsb}]`,
+    );
     const name = path.slice(path.lastIndexOf(".") + 1),
       [, later = "0"] = / (\d+) later /.exec(message) ?? [];
     if (

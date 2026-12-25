@@ -127,7 +127,7 @@ test("lookup matches a byte scan of all registers, array elements, holes and ali
     fc.property(items, (inputs) => {
       const model = design(inputs, true);
       const report = compile(model.text);
-      assert(report.status === "valid", JSON.stringify(report.diagnostics));
+      assert(report.status === "valid", Bun.inspect(report.diagnostics));
       scan(report.map, model);
     }),
     { seed: 5302 },

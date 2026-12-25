@@ -152,6 +152,7 @@ export function* gapDesigns() {
     ["", `${readOnly} a[2] += 16;`, writeOnly],
     ["", `regfile {${register} x[2] += 16;} a;`, register],
     ["", `regfile {${register} x[2] += 12;} a[2] += 32;`, register],
+    ["", `regfile {${register} x[2] += 16;} a[2] += 20;`, register],
     // The components of a bridge can overlap.
     ["bridge;", `${map} a[2] += 16;`, map],
   ];

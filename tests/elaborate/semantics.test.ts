@@ -21,7 +21,7 @@ function known(p: PropertyValue | undefined) {
 import { builtinProperties, isDynamicallyAssignable } from "../../src/elaborate/index.js";
 function valid(text: string, extra?: Partial<ProjectInput>) {
   const r = analyze(text, extra);
-  assert(r.status === "valid", JSON.stringify(r.diagnostics));
+  assert(r.status === "valid", Bun.inspect(r.diagnostics));
   return r;
 }
 function errors(text: string) {

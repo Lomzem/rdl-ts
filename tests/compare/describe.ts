@@ -14,13 +14,13 @@ import { adoptMap } from "../../src/map/index.js";
 
 export function mapOf(text: string): RegisterMap {
   const result = compile(text);
-  assert(result.status === "valid", JSON.stringify(result.diagnostics) + "\n" + text);
+  assert(result.status === "valid", Bun.inspect(result.diagnostics) + "\n" + text);
   return result.map;
 }
 /** A map that can be incomplete. */
 export function anyMapOf(text: string): RegisterMap {
   const result = compile(text);
-  assert(result.status !== "failed", JSON.stringify(result.diagnostics) + "\n" + text);
+  assert(result.status !== "failed", Bun.inspect(result.diagnostics) + "\n" + text);
   return result.map;
 }
 export function valueText(value: RdlValue): string {

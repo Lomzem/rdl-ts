@@ -550,9 +550,9 @@ describe("independent SystemRDL conformance fixtures", () => {
       places("regfile B {T a[2] += 16;T b;};addrmap top {B x[2];B y @0x80;B z @0x100;T a;};"),
     ).toEqual([
       [
-        { path: "top.x.b", what: "offset", own: "0x14", other: "0x20" },
-        { path: "top.x", what: "stride", own: "0x18", other: "0x24" },
-        { path: "top.a", what: "offset", own: "0x118", other: "0x124" },
+        { path: "top.x.b", what: "offset", own: 0x14n, other: 0x20n },
+        { path: "top.x", what: "stride", own: 0x18n, other: 0x24n },
+        { path: "top.a", what: "offset", own: 0x118n, other: 0x124n },
       ],
       [
         ["top.x", { address: 0n, stride: 0x24n }],
@@ -564,11 +564,32 @@ describe("independent SystemRDL conformance fixtures", () => {
       ],
     ]);
     expect(places("addrmap top {T a[2] += 16;T b @0x14;};")).toEqual([
-      [{ path: "top.b", what: "offset", own: "0x14" }],
+      [{ path: "top.b", what: "offset", own: 0x14n }],
       [],
     ]);
+    expect(
+      places("addrmap top {regfile {regfile {T c;} n;T a[2] @0x10 += 16;} x[2];};")[1],
+    ).toEqual([
+      ["top.x", { address: 0n, stride: 0x30n }],
+      ["top.x.n", { address: 0n }],
+      ["top.x.n.c", { address: 0n }],
+      ["top.x.a", { address: 0x10n, stride: 0x10n }],
+    ]);
+    const spread = "regfile B {T a[2] += 16;};addrmap top";
+    expect(places(`${spread} {B q[2] += 0x14;};`)).toEqual([
+      [{ path: "top.q", what: "stride", own: 0x14n }],
+      [],
+    ]);
+    expect(places(`${spread} {B q[2] += 0x20;};`)).toEqual([[], []]);
     expect(places("addrmap top {reg {field {} a[0:3];} x;regfile {T y[2];} z;};")).toEqual([
-      [{ path: "top.z.y.f", what: "position", own: "[31:31]", other: "[0:0]" }],
+      [
+        {
+          path: "top.z.y.f",
+          what: "position",
+          own: { lsb: 31, msb: 31 },
+          other: { lsb: 0, msb: 0 },
+        },
+      ],
       [["top.z.y.f", { lsb: 0, msb: 0 }]],
     ]);
   });
@@ -751,7 +772,7 @@ test("10.1(h) permits only complementary register access at a shared address", (
   const read = "reg {field {sw=r;} data;} rd @0;";
   const pair = (body: string) => "addrmap top {" + read + body + "};";
   const report = analyze(pair("reg {field {sw=w;} a;field {sw=w1;} b;} writer @0;"));
-  assert(report.status === "valid", JSON.stringify(report.diagnostics));
+  assert(report.status === "valid", Bun.inspect(report.diagnostics));
   expect(report.map.at(0n).map((hit) => hit.instance.name)).toEqual(["top", "rd", "writer"]);
   for (const body of [
     "reg {field {sw=rw;} data;} ctrl @0;",
@@ -768,7 +789,7 @@ test("10.1(h) ignores an absent writable field when checking read-only register 
     reg { field {sw=w;} data; } writer @0;
   };`;
   const report = analyze(design(false));
-  assert(report.status === "valid", JSON.stringify(report.diagnostics));
+  assert(report.status === "valid", Bun.inspect(report.diagnostics));
   expect(report.map.at(0n).map((hit) => hit.instance.name)).toEqual(["top", "rd", "writer"]);
   rejects(design(true), "address.overlap");
 });
@@ -801,7 +822,7 @@ test.each(["field", "register", "addrmap", "sibling", "signal"])(
         ? `addrmap ${top} {${enumeration} ${body}};`
         : `${enumeration} addrmap top {${body}};`;
     const report = analyze(text);
-    assert(report.status === "valid", JSON.stringify(report.diagnostics));
+    assert(report.status === "valid", Bun.inspect(report.diagnostics));
     const data = report.map.find([top, reg, field].join("."));
     expect(data).toMatchObject({
       reset: 1n,
@@ -825,7 +846,7 @@ test.each([
   const report = analyze(`enum state {idle=0;busy=1;};
     property p {type=state;component=field;};
     addrmap top { ${body} };`);
-  assert(report.status === "valid", JSON.stringify(report.diagnostics));
+  assert(report.status === "valid", Bun.inspect(report.diagnostics));
   expect(known(report.map.find(path)?.properties.p)).toMatchObject({
     kind: "enum",
     enumName: "state",

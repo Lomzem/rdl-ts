@@ -143,7 +143,7 @@ const results = runReference([...all, ...rivals].map(({ text }) => text));
 for (const [i, { name, text }] of all.entries()) {
   const report = compile(text, { top: "top" }),
     expected = results[i];
-  assert(report.status === "valid", JSON.stringify(report.diagnostics));
+  assert(report.status === "valid", Bun.inspect(report.diagnostics));
   assert(expected?.accepted, JSON.stringify(expected));
   assert.equal(mapDifference(report, expected.records, text), undefined, `${name}\n${text}`);
   console.log(`Compiler comparison passed: ${name}`);

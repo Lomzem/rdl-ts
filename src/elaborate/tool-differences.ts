@@ -8,28 +8,29 @@ import {
   type OtherPlace,
 } from "./allocation.js";
 import { conflictIn } from "./overlap.js";
-import type { FieldInstance, RegisterMap, ToolPlace } from "../map/index.js";
+import type { BitPosition, ToolDifference } from "../source/index.js";
+import type { RegisterMap, ToolPlace } from "../map/index.js";
 import type { Draft } from "./types.js";
 
 /** The first component that a cause moves, and the number of later ones that it also moves. */
 interface Shift {
   readonly child: Pick<Item, "name" | "kind" | "syntax">;
-  readonly path: string;
-  readonly what: "offset" | "stride" | "position";
-  readonly own: string;
-  readonly other: string;
+  readonly difference: ToolDifference;
   later: number;
 }
 const hex = (n: bigint) => (n < ADDRESS_LIMIT ? "0x" + n.toString(16) : "more than 64 bits");
-function warn(run: Session, { child, path, what, own, other, later }: Shift) {
+const textOf = (value: ToolDifference["own"]) =>
+  typeof value === "bigint" ? hex(value) : `[${value.msb}:${value.lsb}]`;
+function warn(run: Session, { child, difference, later }: Shift) {
+  const { what, own, other = own } = difference;
   const field = child.kind === "field";
   const more = `${later} later ${field ? "field" : "component"}${later > 1 ? "s" : ""}`;
   run.differ(
     field ? "field.tool-dependent" : "address.tool-dependent",
-    `The ${what} of '${child.name}' is ${own}, but systemrdl-compiler gives ${other}.` +
+    `The ${what} of '${child.name}' is ${textOf(own)}, but systemrdl-compiler gives ${textOf(other)}.` +
       (later ? ` ${more} ${later > 1 ? "shift" : "shifts"} with it.` : ""),
     child.syntax.range,
-    { path, what, own, other },
+    difference,
   );
 }
 /** Gives one warning, because a new address for the first component can solve the later conflicts. */
@@ -43,10 +44,10 @@ function refuse(
   if (!conflict) return;
   const { current, prior } = conflict,
     { name, syntax } = current.item,
-    own = hex(current.start);
+    own = current.start;
   run.differ(
     "address.tool-dependent",
-    `systemrdl-compiler refuses '${name}' at ${own}, because it ends '${prior.item.name}' at ${hex(prior.end)}.`,
+    `systemrdl-compiler refuses '${name}' at ${hex(own)}, because it ends '${prior.item.name}' at ${hex(prior.end)}.`,
     syntax.range,
     { path: `${container}.${name}`, what: "offset", own },
   );
@@ -81,16 +82,31 @@ export function compareAddresses(
       if (current && child.present) current.later++;
     } else {
       distance = start - child.address;
-      const places = { own: hex(child.address), other: hex(start) };
-      current = distance
-        ? { child, path: pathOf(child), what: "offset", ...places, later: 0 }
-        : undefined;
+      const places = {
+        path: pathOf(child),
+        what: "offset",
+        own: child.address,
+        other: start,
+      } as const;
+      current = distance ? { child, difference: places, later: 0 } : undefined;
       if (current) shifts.push(current);
     }
     if (child.present && child.stride !== undefined && step !== child.stride) {
-      const places = { own: hex(child.stride), other: hex(step) };
-      shifts.push({ child, path: pathOf(child), what: "stride", ...places, later: 0 });
+      const places = {
+        path: pathOf(child),
+        what: "stride",
+        own: child.stride,
+        other: step,
+      } as const;
+      shifts.push({ child, difference: places, later: 0 });
     }
+    if (child.present && stride !== undefined && child.size <= stride && stride < size)
+      run.differ(
+        "address.tool-dependent",
+        `systemrdl-compiler refuses '${child.name}', because its stride of ${hex(stride)} is smaller than the ${hex(size)} that it gives to an element.`,
+        child.syntax.range,
+        { path: pathOf(child), what: "stride", own: stride },
+      );
     if (run.otherPlaces && (distance || (child.stride ?? step) !== step))
       run.otherPlaces.set(child, { offset: start, stride: child.stride && step });
     next = start + span;
@@ -133,8 +149,8 @@ export function comparePositions(run: Session, map: Draft) {
       if (!child.present || (lsb === child.lsb && msb === child.msb)) continue;
       run.otherPlaces?.set(child, { lsb, msb });
       if (first) first.later++;
-      const [own, other] = [`[${child.msb}:${child.lsb}]`, `[${msb}:${lsb}]`];
-      first ??= { child, path: child.path, what: "position", own, other, later: 0 };
+      const [own, other] = [bitsOf(child), bitsOf({ lsb, msb })];
+      first ??= { child, difference: { path: child.path, what: "position", own, other }, later: 0 };
     }
   }
   if (!first) return;
@@ -169,10 +185,6 @@ export function placesOf(
   for (const root of roots) visit(root, { address: 0n, isSpread: false });
   return Object.freeze(places);
 }
-const bitsOf = ({
-  lsb,
-  msb,
-}: {
-  readonly lsb: bigint;
-  readonly msb: bigint;
-}): Pick<FieldInstance, "lsb" | "msb"> => ({ lsb: Number(lsb), msb: Number(msb) });
+function bitsOf({ lsb, msb }: { readonly lsb: bigint; readonly msb: bigint }): BitPosition {
+  return { lsb: Number(lsb), msb: Number(msb) };
+}
