@@ -1,3 +1,4 @@
+import { Random } from "./random.js";
 /** Random designs in which nested definitions use, hide and pass on the parameters around them. */
 export function* parameterDesigns(count: number) {
   for (let seed = 1; seed <= count; seed++)
@@ -8,11 +9,8 @@ interface Type {
   readonly parameters: readonly string[];
 }
 const NAMES = ["A", "B", "C"] as const;
-class Design {
+class Design extends Random {
   private serial = 0;
-  constructor(private state: number) {
-    for (let i = 0; i < 8; i++) this.below(2);
-  }
   text() {
     const outside = this.type("reg", [], []);
     const top = this.parameters([]);
@@ -21,13 +19,6 @@ class Design {
 ${outside.text}addrmap top ${top.text} {
 ${body}};
 `;
-  }
-  private below(limit: number) {
-    this.state = (this.state * 1103515245 + 12345) % 2147483648;
-    return Math.floor(this.state / 65536) % limit;
-  }
-  private pick<T>(items: readonly T[]) {
-    return items[this.below(items.length)];
   }
   private value(visible: readonly string[]) {
     const name = this.pick(visible),

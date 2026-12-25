@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
+import { addressDesigns } from "./address-designs.js";
 import { parameterDesigns } from "./parameter-designs.js";
 import { apply, compile, literal, openSource, prepare, type Instance } from "../src/index.js";
 function listFrom(value: unknown): unknown[] {
@@ -122,7 +123,7 @@ function* designs() {
     );
 }
 const python = process.env.RDL_REFERENCE_PYTHON ?? "python3";
-const all = [...designs(), ...parameterDesigns(300)];
+const all = [...designs(), ...parameterDesigns(300), ...addressDesigns(300)];
 const reference = spawnSync(python, ["scripts/reference.py"], {
   encoding: "utf8",
   input: JSON.stringify(all.map(({ text }) => text)),
