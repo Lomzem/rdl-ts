@@ -119,7 +119,7 @@ registers in dma.rdl
 `git apply` accepts the output of `git diff`, with or without `--binary`. If `rdl-diff` is not installed, `git diff` shows the text diff of git.
 
 - `git log -p` and `git show` use the command only with `--ext-diff`. `git add -p` and `git format-patch` never use it.
-- `git difftool` starts your tool as before. A program in the variable `GIT_EXTERNAL_DIFF` has priority over `rdl-diff`, but the setting `diff.external` has not.
+- `git difftool` starts your tool as before. A program in the variable `GIT_EXTERNAL_DIFF` has priority over `rdl-diff`, but the setting `diff.external` has not. `GIT_EXTERNAL_DIFF_TRUST_EXIT_CODE` has no effect on `.rdl` files.
 - Git does not tell a driver about options such as `-w`, `-U10`, `--word-diff`, or `--color`. For these, use `git diff --no-ext-diff`, which shows only the text diff. Git also ignores `--output` for a file with a driver.
 - Git gives a driver only one file. If a file needs an include or a component from another file, does not compile, or takes more than 10 seconds, then you get the text diff and one line with the reason. `RDL_DIFF_TIMEOUT` sets another number of seconds, and `Infinity` means no limit.
 

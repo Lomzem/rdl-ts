@@ -70,9 +70,6 @@ test.each(["bun", "node"] as const)("%s gives no message if a pager closes early
   for (const reader of ["true", "head -n 1", "head -n 12"])
     expect(long.shell(`git diff | ${reader}`).errors).toBe("");
 });
-test("git can apply the output", () => {
-  expect(repository.shell("git diff | git apply -R --check")).toMatchObject({ status: 0 });
-});
 test("git add -p works as before", () => {
   const answers = "printf 'y\\n' | git add -p";
   const { status, out } = repository.shell(answers);

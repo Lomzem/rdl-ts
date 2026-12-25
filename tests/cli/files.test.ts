@@ -157,6 +157,19 @@ test.each([
 ])("--exit-code for %s", (_, before, after, status) => {
   expect(registers(before, after, 80, "--exit-code").status).toBe(status);
 });
+test("--exit-code has the same status if a pager closes early", () => {
+  // The report must be larger than a pipe, so that the program cannot write all of it before that.
+  const many = (access: string) =>
+    top(Array.from({ length: 3000 }, (_, i) => reg(`x${i}`, `field {sw=${access};} f;`)).join(""));
+  folder.write("old.rdl", many("rw"));
+  folder.write("new.rdl", many("r"));
+  const compare = "rdl-diff --registers --exit-code old.rdl new.rdl";
+  expect(folder.shell(`{ ${compare}; echo $? >&2; } | true`)).toEqual({
+    status: 0,
+    out: "",
+    errors: "3\n",
+  });
+});
 test("compares pipes, a file with nothing, and a missing file", () => {
   folder.write("old.rdl", base);
   folder.write("new.rdl", base.replace(" a;", " b;"));
