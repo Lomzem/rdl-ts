@@ -49,7 +49,22 @@ if (first.ok) {
 }
 ```
 
-Give `openSource(text, options, previous)` or `open(input, previous)` the last project. Analyze that project first, because only its finished analyses can be reused. The analysis is equal to one without `previous`, but it elaborates only the statements in the top address map that the change can affect. An instance that did not change is the same object in both maps. A change to a default, to a property declaration, to the parameters of the top, or to a type or macro with many uses takes as long as a new analysis.
+Give `openSource(text, options, previous)` or `open(input, previous)` the last project. The analysis is equal to one without `previous`, but it elaborates only the statements in the top address map that the change can affect. An instance that did not change is the same object in both maps. A change to a default, to a property declaration, to the parameters of the top, or to a type or macro with many uses takes as long as a new analysis.
+
+In a Worker, keep the last project between two messages, and analyze it before you open the next one. Only its finished analyses can be reused:
+
+```js
+let project;
+onmessage = ({ data: text }) => {
+  const opened = openSource(text, {}, project);
+  if (!opened.ok) return;
+  project = opened.value;
+  const analysis = project.analyze("default");
+  if (analysis.ok) postMessage({ diagnostics: analysis.value.diagnostics });
+};
+```
+
+A map has functions, so a message cannot contain it. Keep it in the Worker and send the results of its queries.
 
 ## Preview and apply an edit
 
