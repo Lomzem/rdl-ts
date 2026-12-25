@@ -26,6 +26,7 @@ jobs:
       - run: bun run format
       - run: bun run test:lint
       - run: bun run test:node
+      - run: bun run test:install
       - run: bunx playwright install --with-deps chromium
       - run: bun run test:browser
       - run: python -m pip install systemrdl-compiler==1.32.2

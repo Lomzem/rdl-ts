@@ -30,7 +30,8 @@
     "check": "bun run typecheck && bun run lint && bun test && bun run build",
     "test:browser": "bun scripts/browser.ts",
     "test:reference": "bun scripts/reference.ts",
-    "test:node": "node scripts/node.mjs"
+    "test:node": "node scripts/node.mjs",
+    "test:install": "bun scripts/install.ts"
   },
   "dependencies": {
     "chevrotain": "13.2.0"

@@ -138,6 +138,7 @@ bun run check
 bun run format
 bun run test:lint
 bun run test:node
+bun run test:install
 bunx playwright install chromium
 bun run test:browser
 bun run bench --check
