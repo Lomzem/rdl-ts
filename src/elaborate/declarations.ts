@@ -70,7 +70,7 @@ export function externalProperties(run: Session) {
 export function validateUdps(run: Session) {
   for (const p of run.udps.values()) {
     const type = p.type.replace(/\[\]$/u, ""),
-      decl = lookup(p.scope, type)?.node;
+      decl = lookup(run, p.scope, type, p.typeRange)?.node;
     if (!isBuiltinPropertyType(type) && decl?.kind !== "enum" && decl?.kind !== "struct")
       run.unknown("udp.type", "property type", type, p.range);
     if (decl && p.typeRange) run.use(type, identifier(decl), p.typeRange);
@@ -148,7 +148,8 @@ function isUnknown(run: Session, s: Scope, ast: ExpressionNode) {
       const scope = parameterScope(run, s, name, ast.range);
       if (scope) return scope.parameters.get(name) === undefined;
     }
-    const type = kind === "identifier" || kind === "type" ? lookup(s, name) : undefined;
+    const type =
+      kind === "identifier" || kind === "type" ? lookup(run, s, name, ast.range) : undefined;
     return type?.node.kind === "enum" && hasUnknownParameter(type.scope);
   });
 }
@@ -194,7 +195,7 @@ export function audit(
     if (node.kind === "struct") checkStruct(run, s, node, (done ??= new Set()));
     if (node.kind === "enum" && (!unused || !hasUnknownParameter(s))) enumeration(run, s, node);
     if (node.kind === "instance") {
-      const decl = lookup(s, node.typeName);
+      const decl = lookup(run, s, node.typeName, node.range);
       if (decl) run.use(node.typeName, identifier(decl.node), node.typeRange);
       if (decl?.node.kind !== "component")
         run.unknown("instance.type", "component", node.typeName, node.typeRange ?? node.range);

@@ -49,6 +49,35 @@ describe("independent SystemRDL conformance fixtures", () => {
       "name.before-declaration",
     );
   });
+  test.each([
+    ["a later type", "reg {A x;field A {};} c;", "outer"],
+    ["an earlier type", "reg {field A {};A x;} c;", undefined],
+    ["the anonymous component around it", "reg {A x;} A;", "outer"],
+    ["the named component around it", "reg A {A x;};A c;", "outer"],
+    ["a later anonymous component", "reg {A x;field {} A;} c;", "outer"],
+  ])("5.1.4 a type name does not find %s before its declaration is complete", (_, body, desc) => {
+    const report = analyze(`field A {desc="outer";};addrmap top {${body}};`);
+    assert(report.status === "valid");
+    expect(report.diagnostics).toEqual([]);
+    const [field] = [...report.map.fields()].filter(({ name }) => name === "x");
+    const known = field?.properties.desc;
+    expect(known?.state === "known" ? known.value : undefined).toEqual(
+      desc === undefined ? undefined : { kind: "string", value: desc },
+    );
+  });
+  test("5.1.4 a reference finds an outer signal and not a later inner one", () => {
+    const signal = "signal {activehigh;} s;";
+    const source = (before: string, after: string) =>
+      `addrmap top {${signal}reg {${before}field {resetsignal=s;} f;${after}} c;};`;
+    const target = (text: string) => {
+      const report = analyze(text);
+      assert(report.status === "valid");
+      const value = known(find(report, "f").properties.resetsignal);
+      return value.kind === "reference" ? value.path.map(({ name }) => name).join(".") : undefined;
+    };
+    expect(target(source("", signal))).toBe("top.s");
+    expect(target(source(signal, ""))).toBe("top.c.s");
+  });
   test("5.1.4 rejects a UDP assignment before its declaration", () => {
     rejects(
       "reg word { field { custom=1; } data; }; property custom {type=bit;component=field;}; addrmap top {word ctrl;};",

@@ -106,8 +106,10 @@ function instantiate(
     name = syntax.name ?? "top";
   const declared = typeName(decl),
     nameOfType = declared ?? "";
+  const { type, anonymous } = caller.name(nameOfType) ?? {};
   const definition =
-    (decl.anonymous && caller.name(nameOfType)?.anonymous) || lookup(caller, nameOfType);
+    [type, anonymous].find((known) => known?.node === decl) ??
+    lookup(run, caller, nameOfType, syntax.range);
   if (definition && run.isShared(definition.scope)) run.part.use(decl.range.documentId);
   const local = new Scope(definition?.scope ?? caller),
     path = parent ? parent.path + "." + name : name;
@@ -164,7 +166,8 @@ function children(run: Session, s: Scope, nodes: readonly SyntaxNode[]) {
   let result: Draft[] | undefined;
   run.each(nodes, (node) => {
     for (const inst of instancesOf(node)) {
-      const decl = node.kind === "component" ? node : lookup(s, inst.typeName)?.node;
+      const decl =
+        node.kind === "component" ? node : lookup(run, s, inst.typeName, inst.range)?.node;
       if (decl?.kind !== "component") continue;
       if (!s.owner && decl.componentKind !== "signal") {
         run.report("root.instance", "Only signals may be instantiated at root scope.", inst.range);
@@ -194,7 +197,7 @@ export function build(run: Session, nodes: readonly SyntaxNode[]) {
   const selected =
     top === undefined
       ? [...nodes].reverse().find((n) => n.kind === "component" && n.componentKind === "addrmap")
-      : lookup(run.root, top)?.node;
+      : lookup(run, run.root, top)?.node;
   if (!nodes.length && !run.failed) run.report("source.empty", "The source has no statements.");
   else if (!selected) {
     if (top !== undefined && run.root.name(top)?.instance)

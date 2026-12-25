@@ -8,28 +8,52 @@ import type { Level, Part } from "./parts.js";
 import type { Places } from "./places.js";
 import { Scope } from "./scope.js";
 import type { Draft, ElaborateInput, Udp, Binding } from "./types.js";
-export function lookup(s: Scope, name: string, explicitOnly = false): Binding | undefined {
+/** Whether a declaration is complete before a use of its name (5.1.4). */
+const isDeclared = (run: Session, { range }: SyntaxNode, use?: SourceRange) =>
+  !use || run.before(endOf(range), use);
+/**
+ * Finds the nearest declaration of a type that is complete before its use. If there is none, gives
+ * the nearest one, so that the caller can report the order.
+ */
+export function lookup(
+  run: Session,
+  s: Scope,
+  name: string,
+  use?: SourceRange,
+  explicitOnly = false,
+): Binding | undefined {
+  let nearest: Binding | undefined;
   for (let current: Scope | undefined = s; current; current = current.parent) {
     const found = current.name(name);
     const binding = found?.type ?? (explicitOnly ? undefined : found?.anonymous);
-    if (binding) return binding;
+    if (binding && isDeclared(run, binding.node, use)) return binding;
+    nearest ??= binding;
   }
+  return nearest;
 }
 export function identifier(node: SyntaxNode) {
   if (node.kind === "component" && node.anonymous)
     return node.instances[0]?.nameRange ?? node.range;
   return node.nameRange ?? node.range;
 }
-/** Finds what a name stands for as an instance, which can come later in the source (5.1.4). */
-export function placeOf(s: Scope, name: string) {
+/**
+ * Finds what a name stands for as an instance. Prefers one that is declared before its use, but an
+ * instance can also come later in the source (5.1.4).
+ */
+export function placeOf(run: Session, s: Scope, name: string, use?: SourceRange) {
+  let nearest: { readonly outer?: Draft; readonly name: string } | undefined;
   for (let current: Scope | undefined = s; current; current = current.parent) {
-    const isVisible = current === s ? current.name(name)?.instance : isSignal(current, name);
-    if (isVisible) return { outer: current.owner, name };
+    const instance = current.name(name)?.instance;
+    if (!instance || (current !== s && !isSignal(run, current, name))) continue;
+    const place = { outer: current.owner, name };
+    if (isDeclared(run, instance, use)) return place;
+    nearest ??= place;
   }
+  return nearest;
 }
-function isSignal(s: Scope, name: string) {
+function isSignal(run: Session, s: Scope, name: string) {
   const { instance, inline } = s.name(name) ?? {};
-  const type = inline ?? (instance && lookup(s, instance.typeName)?.node);
+  const type = inline ?? (instance && lookup(run, s, instance.typeName, instance.range)?.node);
   return type?.kind === "component" && type.componentKind === "signal";
 }
 export function pathTo(run: Session, outer: Draft | undefined, name: string) {
@@ -85,7 +109,7 @@ export function parameterScope(
     if (current.parameters.has(name)) return current;
     const instance = current.name(name)?.instance;
     if (!instance || !run.before(endOf(instance.range), use)) continue;
-    if (current === s || isSignal(current, name)) return;
+    if (current === s || isSignal(run, current, name)) return;
   }
 }
 /** Whether this scope or an outer one has a parameter without a value. */
