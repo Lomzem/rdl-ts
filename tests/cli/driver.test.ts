@@ -1,6 +1,8 @@
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
+import { once } from "node:events";
 import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout } from "node:timers/promises";
 import { removeFolders, Repository, temporaryFolder, type Runtime } from "./repository.js";
 
 afterAll(removeFolders);
@@ -26,10 +28,14 @@ test.each(["bun", "node"] as const)(
     const { status, out, errors } = changed(runtime).shell("git diff", {
       RDL_DIFF_TIMEOUT: "0.001",
     });
-    const reason = "registers in a.rdl: not compared, stopped after 0.001 s\n";
+    const reason =
+      "registers in a.rdl: not compared, stopped after 0.001 s, and RDL_DIFF_TIMEOUT sets another limit\n";
     expect({ status, out, errors }).toEqual({ status: 0, out: reason + plain, errors: "" });
   },
 );
+test.each(["Infinity", "1e9", "-1", "soon", "0"])("compares with RDL_DIFF_TIMEOUT=%s", (limit) => {
+  expect(repository.shell("git diff", { RDL_DIFF_TIMEOUT: limit }).out).toBe(report + plain);
+});
 test.each(["exit 1", "kill -9 $$", 'exec missing_program "$@"'])(
   "shows the text diff if the program ends with %s",
   (end) => {
@@ -40,6 +46,13 @@ test.each(["exit 1", "kill -9 $$", 'exec missing_program "$@"'])(
     expect(out).toContain("-    field { reset=0; } f[7:0];\n+    field { reset=1; } f[7:0];\n");
   },
 );
+test.each(["INT", "TERM", "HUP"])("shows nothing more if SIG%s ends the program", (signal) => {
+  const stopped = changed();
+  writeFileSync(join(stopped.bin, "rdl-diff"), `#!/bin/sh\nkill -${signal} $$\n`);
+  const { status, out } = stopped.shell("git diff");
+  expect(status).not.toBe(0);
+  expect(out).toBe("");
+});
 test("does not compare a file that is too large", () => {
   const large = changed();
   large.write("a.rdl", text(1) + "/" + "/".repeat(33_000_000));
@@ -123,4 +136,101 @@ test.skipIf(!isLinux)("starts no pager if git has none", () => {
 test("without a terminal there is no colour unless git has it always", () => {
   expect(repository.git("diff")).toBe(report + plain);
   expect(repository.git("-c", "color.ui=always", "diff")).toStartWith(`${sgr}1mregisters in a.rdl`);
+});
+
+/** Enough registers that a comparison is still busy when the signal comes. */
+const slowDesign = (reset: number) => {
+  const reg = (i: number) => `reg { field { reset=${reset}; } f[7:0]; } r${i};\n`;
+  return `addrmap top {\n${Array.from({ length: 20_000 }, (_, i) => reg(i)).join("")}};\n`;
+};
+test.each([
+  ["git diff", "SIGINT"],
+  ["git diff", "SIGTERM"],
+  ["cat a.rdl | rdl-diff --registers /dev/stdin a.rdl", "SIGTERM"],
+] as const)("%s leaves no temporary file after %s", async (command, signal) => {
+  const own = temporaryFolder();
+  const busy = new Repository("bun", { TMPDIR: own });
+  busy.write("a.rdl", slowDesign(0));
+  busy.commit();
+  busy.write("a.rdl", slowDesign(1));
+  busy.tool("setup");
+  const ours = () => readdirSync(own).filter((name) => name.startsWith("rdl-diff-"));
+  const child = busy.start(`{ ${command}; } > ../out`);
+  const ended = once(child, "close");
+  const isReady = () => ours().some((name) => readdirSync(join(own, name)).length);
+  while (!isReady() && child.exitCode === null) await setTimeout(5);
+  expect(ours()).toHaveLength(1);
+  process.kill(-(child.pid ?? 0), signal);
+  await ended;
+  for (let i = 0; i < 200 && ours().length; i++) await setTimeout(10);
+  expect(ours()).toEqual([]);
+  expect(readFileSync(join(busy.root, "../out"), "utf8")).toBe("");
+});
+test("fails if git cannot show the text diff", () => {
+  const missing = "0123456789012345678901234567890123456789";
+  const other = missing.replaceAll("0", "a");
+  const args = ["a.rdl", "a.rdl", missing, "100644", "a.rdl", other, "100644"];
+  const env = { GIT_DIFF_PATH_COUNTER: "1" };
+  const { status, errors } = repository.run("rdl-diff", ["--text", ...args], { env });
+  expect(status).toBe(2);
+  expect(errors).toEndWith("rdl-diff: git shows no text diff\n");
+});
+
+describe("another program for the diff", () => {
+  const tool = changed();
+  tool.git("config", "difftool.mine.cmd", 'echo "tool $MERGED"');
+  test("git difftool starts the tool of the user", () => {
+    expect(tool.git("difftool", "-y", "-t", "mine")).toBe("tool a.rdl\n");
+  });
+  test("GIT_EXTERNAL_DIFF has priority, and diff.external does not", () => {
+    const env = { GIT_EXTERNAL_DIFF: 'printf "%s|" mine "$#"; echo' };
+    const { status, out } = tool.shell("git diff", env);
+    expect(status).toBe(0);
+    expect(out).toMatch(/^mine\|7\|a\.rdl \S+ [\da-f]{40} 100644 a\.rdl 0{40} 100644\n$/u);
+    expect(tool.git("-c", "diff.external=false", "diff")).toBe(report + plain);
+  });
+});
+test("a new file for the index does not stay in the repository", () => {
+  const split = changed();
+  split.git("config", "core.splitIndex", "true");
+  split.git("update-index", "--split-index");
+  const files = () => readdirSync(join(split.root, ".git")).sort();
+  const before = files();
+  split.git("diff");
+  expect(files()).toEqual(before);
+});
+test.each([
+  [
+    "a name that is not UTF-8",
+    String.raw`bad\377`,
+    /^rdl-diff: [^\n]* is not compared, [^\n]*\n$/u,
+  ],
+  ["a line break in its name", String.raw`a\nb`, /^$/u],
+])("the text diff of a file with %s is the same as without the driver", (_, name, message) => {
+  const odd = new Repository();
+  const make = (reset: number) => {
+    odd.write("next", text(reset));
+    expect(odd.shell(`mv next "$(printf '${name}.rdl')"`).status).toBe(0);
+  };
+  make(0);
+  odd.commit();
+  make(1);
+  odd.commit();
+  make(2);
+  odd.tool("setup");
+  for (const range of ["", "HEAD~1 HEAD"]) {
+    const shown = odd.shell(`git diff ${range}`);
+    const native = odd.git("diff", "--no-ext-diff", ...range.split(" ").filter(Boolean));
+    expect(native).toStartWith("diff --git ");
+    expect(shown.out).toEndWith(native);
+    expect(shown.errors).toMatch(message);
+  }
+});
+test("works in a repository with a line break in its path", () => {
+  const odd = new Repository("bun", {}, "a\nb \\n");
+  odd.write("a.rdl", text(0));
+  odd.commit();
+  odd.write("a.rdl", text(1));
+  odd.tool("setup");
+  expect(odd.git("diff")).toBe(report + plain);
 });

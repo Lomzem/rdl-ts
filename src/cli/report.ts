@@ -9,15 +9,22 @@ import type {
   Impact,
   MapComparison,
 } from "../compare/index.js";
-import { layOut, paint, type Part, type Row } from "./layout.js";
+import {
+  alarm,
+  count,
+  isBreaking,
+  layOut,
+  paint,
+  plural,
+  type Group,
+  type Part,
+  type Row,
+} from "./layout.js";
 
-export interface ReportOptions {
+interface ReportOptions {
   readonly width: number;
   readonly full: boolean;
 }
-/** The number formats of the platform take 25 ms to load. */
-const count = (value: number) => String(value).replaceAll(/\B(?=(?:\d{3})+$)/gu, ",");
-const plural = (value: number, noun: string) => `${count(value)} ${noun}${value === 1 ? "" : "s"}`;
 const hex = (value: bigint) => `0x${value.toString(16)}`;
 const bits = ({ lsb, msb }: BitRange) => (lsb === msb ? `[${lsb}]` : `[${msb}:${lsb}]`);
 const array = (dimensions: readonly bigint[]) => dimensions.map((size) => `[${size}]`).join("");
@@ -107,12 +114,18 @@ const labels = {
   external: "external",
   virtual: "virtual",
 };
-const isBreaking = ({ impact }: { readonly impact: Impact }) => impact === "breaking";
 const inferredSign = (inferred: boolean) => (inferred ? " ≈" : "");
-const breakingFirst = <T>(items: readonly T[], test: (item: T) => boolean) => [
-  ...items.filter(test),
-  ...items.filter((item) => !test(item)),
+/** The class `unknown` is only for incomplete maps, and this command compares no such map. */
+const severity: readonly Impact[] = [
+  "breaking",
+  "behaviour",
+  "renamed",
+  "additive",
+  "documentation",
 ];
+/** Items with the same impact stay in their order. */
+const bySeverity = <T extends { readonly impact: Impact }>(items: readonly T[]) =>
+  [...items].sort((a, b) => severity.indexOf(a.impact) - severity.indexOf(b.impact));
 const longest = 80;
 /** The text diff shows a long value, unless it is the reason for a breaking change. */
 function shortText(difference: Difference, full: boolean) {
@@ -120,22 +133,31 @@ function shortText(difference: Difference, full: boolean) {
   if (full || isBreaking(difference) || text.length <= longest) return text;
   return `${text.slice(0, text.indexOf(" "))} changed`;
 }
-function partsOf(differences: readonly Difference[], full: boolean, prefix = ""): Part[] {
-  return breakingFirst(differences, isBreaking).map((difference, i) => ({
-    text: (i ? "" : prefix) + shortText(difference, full),
-    breaking: isBreaking(difference),
-  }));
+const partOf = (difference: Difference, full: boolean): Part => ({
+  text: shortText(difference, full),
+  breaking: isBreaking(difference),
+});
+/** The own changes of a component with the same impact are one group, so that fields can be between them. */
+function ownGroups(differences: readonly Difference[], full: boolean): Group[] {
+  const impacts = new Set(bySeverity(differences).map((difference) => difference.impact));
+  return Array.from(impacts, (impact) => {
+    const same = differences.filter((difference) => difference.impact === impact);
+    return { isField: false, impact, parts: same.map((difference) => partOf(difference, full)) };
+  });
 }
-function fieldParts(change: FieldChange, full: boolean): Part[] {
-  if (change.status === "changed")
-    return partsOf(
-      change.differences,
-      full,
-      `${change.after.name}${inferredSign(change.inferred)}: `,
-    );
-  const field = change.after ?? change.before;
-  const mark = change.after ? "+" : "-";
-  return [{ text: `${mark}${field.name}${bits(field)}`, breaking: isBreaking(change) }];
+function fieldGroup(change: FieldChange, full: boolean): Group {
+  const { impact } = change;
+  if (change.status !== "changed") {
+    const field = change.after ?? change.before;
+    const text = `${change.after ? "+" : "-"}${field.name}${bits(field)}`;
+    return { isField: true, impact, parts: [{ text, breaking: isBreaking(change) }] };
+  }
+  const name = `${change.after.name}${inferredSign(change.inferred)}: `;
+  const parts = bySeverity(change.differences).map((difference, i) => {
+    const part = partOf(difference, full);
+    return i ? part : { ...part, text: name + part.text };
+  });
+  return { isField: true, impact, parts };
 }
 const isRegister = ({ kind }: ComponentInstance) => kind === "reg";
 function memberCount(instances: readonly ComponentInstance[]) {
@@ -149,11 +171,12 @@ function shiftRow({ members, delta, impact }: AddressShift): Row {
   const inferred = members.some((pair) => pair.inferred);
   const distance = delta < 0n ? `-${hex(-delta)}` : `+${hex(delta)}`;
   const moved = memberCount(members.map(({ after }) => after));
+  const part = { text: `${moved} moved by ${distance}`, breaking: isBreaking({ impact }) };
   return {
     mark: "~",
-    breaking: isBreaking({ impact }),
+    impact,
     subject: `${first} … ${end}${inferredSign(inferred)}`,
-    groups: [[{ text: `${moved} moved by ${distance}`, breaking: isBreaking({ impact }) }]],
+    groups: [{ isField: false, impact, parts: [part] }],
   };
 }
 /** The lone component that holds others is one row, with the number of registers inside it. */
@@ -164,26 +187,23 @@ function loneRow(
   inside: number,
 ): Row {
   const place = "address" in instance ? `at ${hex(instance.address)}` : instance.kind;
-  const parts = [{ text: place, breaking: false }];
-  if (!isRegister(instance) && inside)
-    parts.push({ text: plural(inside, "register"), breaking: false });
+  const texts = !isRegister(instance) && inside ? [place, plural(inside, "register")] : [place];
+  const parts = texts.map((text): Part => ({ text, breaking: false }));
   const subject = instance.path + array(instance.dimensions);
-  return { mark, breaking: isBreaking({ impact }), subject, groups: [parts] };
+  return { mark, impact, subject, groups: [{ isField: false, impact, parts }] };
 }
-const hasBreakingPart = (parts: readonly Part[]) => parts.some((part) => part.breaking);
 function rowOf(change: ComponentChange, inside: number, full: boolean): Row {
   if (change.status === "shifted") return shiftRow(change);
   if (change.status !== "changed")
     return change.after
       ? loneRow(change.after, "+", change.impact, inside)
       : loneRow(change.before, "-", change.impact, inside);
-  const own = partsOf(change.differences, full);
-  const fields = change.fields.map((field) => fieldParts(field, full));
+  const fields = change.fields.map((field) => fieldGroup(field, full));
   return {
     mark: "~",
-    breaking: isBreaking(change),
+    impact: change.impact,
     subject: change.after.path + inferredSign(change.inferred),
-    groups: [...(own.length ? [own] : []), ...breakingFirst(fields, hasBreakingPart)],
+    groups: bySeverity([...ownGroups(change.differences, full), ...fields]),
   };
 }
 /** Groups each added or removed component under the outermost container that shares its status. */
@@ -219,17 +239,9 @@ function topLevel(changes: readonly ComponentChange[], full: boolean) {
     return rowOf(change, inside.get(key(change.status, path)) ?? 0, full);
   });
 }
-const classes: readonly Impact[] = [
-  "breaking",
-  "unknown",
-  "behaviour",
-  "renamed",
-  "additive",
-  "documentation",
-];
 function totals({ counts }: MapComparison) {
-  const total = classes.reduce((sum, impact) => sum + counts[impact], 0);
-  const parts = classes.flatMap((impact) => {
+  const total = severity.reduce((sum, impact) => sum + counts[impact], 0);
+  const parts = severity.flatMap((impact) => {
     if (!counts[impact]) return [];
     const text = `${count(counts[impact])} ${impact}`;
     return [impact === "breaking" ? paint("breaking", text) : text];
@@ -239,12 +251,10 @@ function totals({ counts }: MapComparison) {
 const shownRows = 40;
 export function reportOf(comparison: MapComparison, { width, full }: ReportOptions): string {
   if (!comparison.changes.length) return "no register changes\n";
-  const rows = breakingFirst(topLevel(comparison.changes, full), (row) => row.breaking);
+  const rows = bySeverity(topLevel(comparison.changes, full));
   const shown = full ? rows : rows.slice(0, shownRows);
   const lines = layOut(shown, { width, full });
-  const hidden = rows.length - shown.length;
-  const breaking = rows.slice(shown.length).filter((row) => row.breaking).length;
-  const alarm = breaking ? `, ${paint("breaking", `${count(breaking)} breaking`)}` : "";
-  if (hidden) lines.push(`    … ${count(hidden)} more rows${alarm}`);
+  const hidden = rows.slice(shown.length);
+  if (hidden.length) lines.push(`    … ${plural(hidden.length, "more row")}${alarm(hidden)}`);
   return [...lines, totals(comparison), ""].join("\n");
 }

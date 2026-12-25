@@ -1,16 +1,24 @@
+import type { Impact } from "../compare/index.js";
+
 export interface Part {
   readonly text: string;
   readonly breaking: boolean;
 }
+/** Parts that belong together, such as all changes of one field. */
+export interface Group {
+  readonly isField: boolean;
+  readonly impact: Impact;
+  readonly parts: readonly Part[];
+}
 export interface Row {
   readonly mark: "+" | "-" | "~";
-  readonly breaking: boolean;
+  readonly impact: Impact;
   readonly subject: string;
-  /** The parts of one group belong together, such as all changes of one field. */
-  readonly groups: readonly (readonly Part[])[];
+  readonly groups: readonly Group[];
 }
+export const isBreaking = ({ impact }: { readonly impact: Impact }) => impact === "breaking";
 const styles = { breaking: "1;31", "+": "32", "-": "31", "~": "33", title: "1", quiet: "2" };
-export type Style = keyof typeof styles;
+type Style = keyof typeof styles;
 const escape = "\u001b";
 export const paint = (style: Style, text: string) =>
   `${escape}[${styles[style]}m${text}${escape}[m`;
@@ -23,6 +31,15 @@ export const printable = (text: string) =>
     return `\\u{${code.toString(16)}}`;
   });
 
+/** The number formats of the platform take 25 ms to load. */
+export const count = (value: number) => String(value).replaceAll(/\B(?=(?:\d{3})+$)/gu, ",");
+export const plural = (value: number, noun: string) =>
+  `${count(value)} ${noun}${value === 1 ? "" : "s"}`;
+/** How many of the hidden items are breaking. */
+export function alarm(hidden: readonly { readonly impact: Impact }[]) {
+  const breaking = hidden.filter(isBreaking).length;
+  return breaking ? `, ${count(breaking)} breaking` : "";
+}
 const shownGroups = 8;
 const gap = 2;
 interface Layout {
@@ -31,24 +48,23 @@ interface Layout {
 }
 function partsOf({ groups }: Row, full: boolean): readonly Part[] {
   const hidden = full ? [] : groups.slice(shownGroups);
-  const alarms = hidden.filter((group) => group.some((part) => part.breaking)).length;
-  const more = [
-    {
-      text: `… ${hidden.length} more field change${hidden.length === 1 ? "" : "s"}${alarms ? `, ${alarms} breaking` : ""}`,
-      breaking: alarms > 0,
-    },
-  ];
-  const shown = hidden.length ? [...groups.slice(0, shownGroups), more] : groups;
-  return shown.flatMap((group, i) =>
+  const parts = (full ? groups : groups.slice(0, shownGroups)).map((group) => group.parts);
+  const [worst] = hidden;
+  if (worst) {
+    const noun = hidden.every((group) => group.isField) ? "more field change" : "more change";
+    const text = `… ${plural(hidden.length, noun)}${alarm(hidden)}`;
+    parts.push([{ text, breaking: isBreaking(worst) }]);
+  }
+  return parts.flatMap((group, i) =>
     group.map(({ text, breaking }, k) => {
-      const end = i < shown.length - 1 ? ";" : "";
+      const end = i < parts.length - 1 ? ";" : "";
       return { text: printable(text) + (k < group.length - 1 ? "," : end), breaking };
     }),
   );
 }
 function rowLines(row: Row, column: number, { width, full }: Layout): string[] {
   const { subject } = row;
-  const mark = row.breaking ? paint("breaking", "!") : " ";
+  const mark = isBreaking(row) ? paint("breaking", "!") : " ";
   const lines: string[] = [];
   const [path = ""] = subject.split(" ");
   const parent = subject.slice(0, path.lastIndexOf(".") + 1);

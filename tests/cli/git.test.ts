@@ -37,6 +37,7 @@ function filled(runtime?: Runtime) {
   repository.write("sub folder/é ü.rdl", design(0));
   repository.write("crlf.rdl", design(0).replaceAll("\n", "\r\n"));
   repository.write("gone.rdl", design(0));
+  repository.write("ends.rdl", design(0));
   repository.write("mode.rdl", design(0));
   repository.write("old name.rdl", design(0, count));
   repository.write("broken.rdl", design(0, "  missing_t x;\n"));
@@ -60,6 +61,8 @@ function filled(runtime?: Runtime) {
   repository.git("add", "a.rdl");
   repository.write("a.rdl", design(2) + "// end\n");
   repository.write("sub folder/é ü.rdl", design(1) + "// end\n");
+  repository.write("crlf.rdl", `${design(1)}// end\n`.replaceAll("\n", "\r\n"));
+  repository.write("ends.rdl", design(1).replaceAll("\n", "\r\n"));
   assert.equal(repository.tool("setup").status, 0);
   return repository;
 }
@@ -68,10 +71,11 @@ function filled(runtime?: Runtime) {
 function compare(
   repository: Repository,
   [command = "", ...rest]: readonly string[],
-  setting = "a.b=c",
+  settings = "a.b=c",
 ) {
-  const plain = repository.git("-c", setting, command, "--no-ext-diff", ...rest);
-  return added(repository.git("-c", setting, command, "--ext-diff", ...rest), plain);
+  const flags = settings.split(" ").flatMap((setting) => ["-c", setting]);
+  const plain = repository.git(...flags, command, "--no-ext-diff", ...rest);
+  return added(repository.git(...flags, command, "--ext-diff", ...rest), plain);
 }
 test.each(["bun", "node"] as const)(
   "%s shows the registers before the text diff",
@@ -135,10 +139,11 @@ test.each([
   "core.quotePath=false",
   "core.abbrev=12",
   "core.autocrlf=true",
+  "core.autocrlf=input core.safecrlf=true",
 ])(
   "the text diff with %s is the same as without the driver",
   (setting) => {
-    const files = ["a.rdl", "crlf.rdl", "sub folder", "new.rdl"];
+    const files = ["a.rdl", "crlf.rdl", "ends.rdl", "sub folder", "new.rdl"];
     expect(compare(textOnly, ["diff", "main", "--", ...files], setting)).toBe("");
   },
   slow,
@@ -152,4 +157,17 @@ test("the text diff of a copy is the same as without the driver", () => {
   repository.commit();
   const report = compare(repository, ["diff", "-C40%", "--find-copies-harder", "HEAD~1", "HEAD"]);
   expect(report).toStartWith("registers in a.rdl → b.rdl\n  ~ top.ctrl  mode: reset 0x0 → 0x1\n");
+});
+
+test("finds a rename with a low similarity, as git does", () => {
+  const repository = new Repository();
+  repository.tool("setup");
+  repository.write("a.rdl", design(0));
+  repository.commit();
+  repository.git("mv", "a.rdl", "b.rdl");
+  repository.write("b.rdl", design(0) + "// a new line of text\n".repeat(12));
+  repository.commit();
+  const args = ["diff", "-M10%", "HEAD~1", "HEAD"];
+  expect(repository.git(...args, "--no-ext-diff")).toMatch(/^similarity index [1-4]\d%$/mu);
+  expect(compare(repository, args)).toStartWith("registers in a.rdl → b.rdl");
 });

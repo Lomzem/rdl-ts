@@ -1,5 +1,5 @@
-import { existsSync, rmSync, statSync } from "node:fs";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { readFile, writeFile } from "node:fs/promises";
 import module from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,6 +7,7 @@ import { err, ok, type Result } from "../source/index.js";
 import { parseArguments, usage, type Command } from "./args.js";
 import { showFileDiff, startTextDiff, wantsColor } from "./git.js";
 import { paint, plain, printable } from "./layout.js";
+import { complain } from "./message.js";
 import type { Outcome, Request } from "./protocol.js";
 import { compareRegisters } from "./registers.js";
 import { setup, undo } from "./setup.js";
@@ -24,22 +25,34 @@ function write(text: string) {
     });
   });
 }
-/** One line. A message can contain a name from the repository. */
-function complain(message: string): Status {
-  process.stderr.write(`rdl-diff: ${printable(message)}\n`);
+function fail(message: string): Status {
+  complain(message);
   return status.failed;
 }
-async function temporaryFolder() {
-  const folder = await mkdtemp(join(tmpdir(), "rdl-diff-"));
+function onSignal(work: () => void) {
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, work);
+}
+/** A signal cannot come between the new folder and its removal, because no step waits. */
+function temporaryFolder() {
+  // Without a handler, a signal ends the program and skips the handler for its exit.
+  onSignal(() => process.exit(status.failed));
+  const folder = mkdtempSync(join(tmpdir(), "rdl-diff-"));
   process.on("exit", () => {
     rmSync(folder, { recursive: true, force: true });
   });
   return folder;
 }
-for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
-  process.on(signal, () => process.exit(status.failed));
+/** Setup ends by itself, because it has to put the files back first. */
+function stopOnSignal() {
+  const controller = new AbortController();
+  onSignal(() => {
+    controller.abort();
+  });
+  return controller.signal;
+}
 
-const columns = () => process.stdout.columns || Number(process.env.COLUMNS) || 80;
+const columns = () =>
+  process.stdout.columns || Number(/^\d{1,5}$/u.exec(process.env.COLUMNS ?? "")?.[0]) || 80;
 async function writeOutcome(outcome: Outcome, title: string, color: boolean, end = "\n") {
   if (outcome.kind === "identical") return;
   const heading = paint("title", `registers in ${printable(title)}`);
@@ -55,7 +68,8 @@ function timeLimit() {
   return seconds > 0 ? seconds : 10;
 }
 async function gitDriver({ change, parts }: Extract<Command, { kind: "driver" }>): Promise<Status> {
-  const { args, title, before, after, areFiles } = change;
+  const { args, title, before, after, areFiles, isTextPath } = change;
+  if (!isTextPath) return fail(`${title} is not compared, because its name is not UTF-8`);
   const request = { before, after, includes: false, width: columns(), full: !parts.text };
   const showText = parts.text ? startTextDiff(args) : undefined;
   const [color, outcome] = await Promise.all([
@@ -63,7 +77,7 @@ async function gitDriver({ change, parts }: Extract<Command, { kind: "driver" }>
     parts.registers && areFiles ? compareRegisters(request, timeLimit()) : skipped,
   ]);
   await writeOutcome(outcome, title, color);
-  return !showText || (await showText()) ? status.fine : complain("git shows no text diff");
+  return !showText || (await showText()) ? status.fine : fail("git shows no text diff");
 }
 const skipped: Outcome = { kind: "identical" };
 /** Another program cannot read a pipe such as `<(git show HEAD:a.rdl)` a second time. */
@@ -72,7 +86,7 @@ async function readable(path: string, name: string): Promise<Result<string, stri
   const found = statSync(path);
   if (found.isDirectory()) return err(`${path} is a folder`);
   if (found.isFile() || path === "/dev/null") return ok(path);
-  const copy = join(await temporaryFolder(), name);
+  const copy = join(temporaryFolder(), name);
   await writeFile(copy, await readFile(path));
   return ok(copy);
 }
@@ -80,9 +94,9 @@ const existing = (path: string) => (path === "/dev/null" ? undefined : path);
 async function compareFiles(command: Extract<Command, { kind: "files" }>): Promise<Status> {
   const { parts, exitCode } = command;
   const before = await readable(command.before, "old.rdl");
-  if (!before.ok) return complain(before.error);
+  if (!before.ok) return fail(before.error);
   const after = await readable(command.after, "new.rdl");
-  if (!after.ok) return complain(after.error);
+  if (!after.ok) return fail(after.error);
   const request: Request = {
     before: existing(before.value),
     after: existing(after.value),
@@ -102,7 +116,7 @@ async function compareFiles(command: Extract<Command, { kind: "files" }>): Promi
     parts.text ? "\n" : "",
   );
   if (parts.text && !(await showFileDiff(before.value, after.value)))
-    return complain("git shows no text diff");
+    return fail("git shows no text diff");
   return closedStatus;
 }
 function statusOf(outcome: Outcome): Status {
@@ -111,7 +125,7 @@ function statusOf(outcome: Outcome): Status {
 }
 async function report(result: Promise<Result<readonly string[], string>>): Promise<Status> {
   const finished = await result;
-  if (!finished.ok) return complain(finished.error);
+  if (!finished.ok) return fail(finished.error);
   await write(finished.value.map((line) => `${printable(line)}\n`).join(""));
   return status.fine;
 }
@@ -127,9 +141,9 @@ async function main(): Promise<Status> {
       await write(`* Unmerged path ${printable(command.path)}\n`);
       return status.fine;
     case "setup":
-      return report(setup(command.force));
+      return report(setup(command.force, stopOnSignal()));
     case "undo":
-      return report(undo());
+      return report(undo(stopOnSignal()));
     case "help":
       await write(usage);
       return status.fine;
@@ -142,6 +156,6 @@ async function main(): Promise<Status> {
 module.enableCompileCache?.();
 process.exit(
   await main().catch((error: unknown) =>
-    complain(error instanceof Error ? error.message : String(error)),
+    fail(error instanceof Error ? error.message : String(error)),
   ),
 );

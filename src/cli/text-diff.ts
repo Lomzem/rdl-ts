@@ -20,12 +20,22 @@ const textDiff = (gate: string) =>
     `[ -z "$n" ] || { ${gate}`,
     `git --no-pager diff --no-ext-diff --no-index --binary \${NO_COLOR:+--no-color} -- "$2" "$5";`,
     `case $? in 0|1|141) return 0;; *) return 1;; esac; };`,
-    `d=$(mktemp -d "\${TMPDIR:-/tmp}/rdl-diff-XXXXXX") || return;`,
-    `trap 'rm -rf "$d"' EXIT; trap 'exit 130' INT TERM HUP;`,
-    `mkdir "$d/info" && (CDPATH= cd -- "$k" && pwd) > "$d/info/alternates" || return;`,
-    `o() { GIT_OBJECT_DIRECTORY=$d git -c core.safecrlf=false "$@"; };`,
-    `b() { case $2 in *[!0]*) echo "$2";; *) o hash-object -w -- "$1";; esac; };`,
-    `x=$(b "$2" "$3") && y=$(b "$5" "$6") || return;`,
+    // The traps come first, so that a signal cannot leave the folder behind.
+    `d=; trap '[ -z "$d" ] || rm -rf "$d"' EXIT; trap 'exit 130' INT TERM HUP;`,
+    `d=$(mktemp -d "\${TMPDIR:-/tmp}/rdl-diff-XXXXXX") && mkdir "$d/info" || return;`,
+    // The list of git has one folder on each line, so a path with a line break needs a link.
+    `k=$(CDPATH= cd -- "$k" && pwd) && l=$(printf "\\n.") || return;`,
+    `case $k in *"\${l%.}"*) ln -s "$k" "$d/k" && k=$d/k;; esac;`,
+    `printf "%s\\n" "$k" > "$d/info/alternates" || return;`,
+    `o() { GIT_OBJECT_DIRECTORY=$d git -c core.safecrlf=false -c core.splitIndex=false "$@"; };`,
+    // Git converts line ends only if the version in its index has no CRLF. The command hash-object
+    // does not look at the index, so a file with CRLF goes through an index with its own entry.
+    `i() { git --literal-pathspecs ls-files -sz -- "$1" | GIT_INDEX_FILE=$d/own o update-index -z --index-info &&`,
+    `GIT_INDEX_FILE=$d/own o update-index --add -- "$1" &&`,
+    `GIT_INDEX_FILE=$d/own git --literal-pathspecs ls-files -s -- "$1" | cut -d " " -f 2; };`,
+    `b() { case $2 in *[!0]*) echo "$2"; return;; esac;`,
+    `if [ "$1" = "$3" ] && grep -q "$(printf "\\r")" -- "$1"; then i "$1"; else o hash-object -w -- "$1"; fi; };`,
+    `x=$(b "$2" "$3" "$1") && y=$(b "$5" "$6" "$8") || return;`,
     `c=; r=-M01%;`,
     `case $9 in "similarity index "?%?"copy from "*|"similarity index "??%?"copy from "*|"similarity index "???%?"copy from "*) c=1; r="-C01% --find-copies-harder";; esac;`,
     `{ [ "$x" = . ] || printf "%s %s\\ta/%s\\0" "$4" "$x" "$1";`,
@@ -45,11 +55,14 @@ const textDiff = (gate: string) =>
 /** Shows the diff after a line on the standard input, or nothing if the input ends without one. */
 export const gatedTextDiff = `${textDiff("read -r _ || return;")} t "$@"`;
 /**
- * The command that git runs for a file. Git stops if its driver fails or is not installed, so the
- * shell then shows the text diff without this package.
+ * The command that git runs for a file. The program that a user sets for one command, or that
+ * `git difftool` sets, has priority over a driver. Git stops if its driver fails or is not
+ * installed, so the shell then shows the text diff without this package. A signal ends all.
  */
 export const driverCommand = [
   textDiff(""),
-  `f() { if command -v rdl-diff >/dev/null; then rdl-diff "$@" && return;`,
+  `f() { if [ -n "$GIT_EXTERNAL_DIFF" ]; then eval "$GIT_EXTERNAL_DIFF"' "$@"'; return; fi;`,
+  `if command -v rdl-diff >/dev/null; then rdl-diff "$@"; s=$?;`,
+  `case $s in 0) return;; 129|130|143) exit $s;; esac;`,
   `elif [ "$GIT_DIFF_PATH_COUNTER" = 1 ]; then echo "rdl-diff is not on PATH" >&2; fi; t "$@"; }; f`,
 ].join(" ");

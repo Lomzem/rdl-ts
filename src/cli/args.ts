@@ -1,4 +1,4 @@
-export interface GitChange {
+interface GitChange {
   /** The arguments of git, for the text diff. */
   readonly args: readonly string[];
   /** The path of the file, or both paths for a rename. */
@@ -8,8 +8,10 @@ export interface GitChange {
   readonly after?: string;
   /** False for a link, which has a path as its content. */
   readonly areFiles: boolean;
+  /** False if the path has bytes that are not UTF-8. This program cannot give such a path to git. */
+  readonly isTextPath: boolean;
 }
-export interface Parts {
+interface Parts {
   readonly registers: boolean;
   readonly text: boolean;
 }
@@ -44,9 +46,14 @@ const flags = ["--registers", "--text", "--exit-code", "--force", "--undo", "--h
 type Flag = (typeof flags)[number];
 const isFlag = (argument: string): argument is Flag => flags.some((flag) => flag === argument);
 
-function setup(given: ReadonlySet<Flag>): Command {
-  if (given.has("--undo")) return { kind: "undo" };
-  return { kind: "setup", force: given.has("--force") };
+const setupFlags: ReadonlySet<Flag> = new Set(["--force", "--undo"]);
+const invalid = (message: string): Command => ({ kind: "invalid", message });
+function setup(operands: readonly string[], given: ReadonlySet<Flag>): Command {
+  const [flag, second] = given;
+  if (operands.length) return invalid("setup takes no file");
+  if (second) return invalid("setup takes only one option");
+  if (flag && !setupFlags.has(flag)) return invalid(`setup does not take ${flag}`);
+  return flag === "--undo" ? { kind: "undo" } : { kind: "setup", force: flag === "--force" };
 }
 /** Git gives seven arguments, or nine for a rename. A side that does not exist has the mode `.`. */
 function driver(args: readonly string[], parts: Parts): Command {
@@ -56,38 +63,42 @@ function driver(args: readonly string[], parts: Parts): Command {
     title: newPath === undefined || newPath === path ? path : `${path} → ${newPath}`,
     before: oldMode === "." ? undefined : before,
     after: newMode === "." ? undefined : after,
+    isTextPath: !`${path}${newPath}`.includes("\uFFFD"),
     areFiles: [oldMode, newMode].every((mode) => mode === "." || mode.startsWith("100")),
   };
   return { kind: "driver", change, parts };
 }
 function files(values: readonly string[], given: ReadonlySet<Flag>, parts: Parts): Command {
   const [before, after] = values;
+  const setupFlag = [...given].find((flag) => setupFlags.has(flag));
+  if (setupFlag) return invalid(`${setupFlag} is only for setup`);
   if (before === undefined || after === undefined || values.length > 2)
-    return { kind: "invalid", message: "Expected an old and a new file" };
-  if (!parts.registers && !parts.text)
-    return { kind: "invalid", message: "Use --registers or --text, not both" };
+    return invalid("Expected an old and a new file");
+  if (!parts.registers && !parts.text) return invalid("Use --registers or --text, not both");
   const exitCode = given.has("--exit-code");
-  if (!parts.registers && exitCode)
-    return { kind: "invalid", message: "--exit-code needs the registers" };
+  if (!parts.registers && exitCode) return invalid("--exit-code needs the registers");
   return { kind: "files", before, after, parts, exitCode };
+}
+/** The call of git for one file. A file with a conflict has only a path. */
+function gitCall(operands: readonly string[], parts: Parts): Command | undefined {
+  const [path] = operands;
+  if (operands.length === 7 || operands.length === 9) return driver(operands, parts);
+  if (path !== undefined && operands.length === 1) return { kind: "unmerged", path };
 }
 export function parseArguments(argv: readonly string[], fromGit: boolean): Command {
   const first = argv.findIndex((argument) => !isFlag(argument));
-  const operands = first < 0 ? [] : argv.slice(first);
   const end = argv.indexOf("--");
   const head = end < 0 ? argv : argv.slice(0, end);
   const tail = end < 0 ? [] : argv.slice(end + 1);
   const given = new Set(head.filter(isFlag));
   const parts = { registers: !given.has("--text"), text: !given.has("--registers") };
-  if (operands.length === 7 || operands.length === 9) return driver(operands, parts);
-  const [path] = operands;
-  // A file with a conflict has only a path.
-  if (fromGit && path !== undefined && operands.length === 1) return { kind: "unmerged", path };
+  const call = fromGit && gitCall(first < 0 ? [] : argv.slice(first), parts);
+  if (call) return call;
   if (given.has("--help")) return { kind: "help" };
-  if (path === "setup" && end < 0 && head.every((value) => value === path || isFlag(value)))
-    return setup(given);
   const values = head.filter((argument) => !isFlag(argument));
   const unknown = values.find((argument) => /^-./u.test(argument));
-  if (unknown) return { kind: "invalid", message: `Unknown option ${unknown}` };
+  if (unknown) return invalid(`Unknown option ${unknown}`);
+  const [command, ...rest] = values;
+  if (command === "setup") return setup([...rest, ...tail], given);
   return files([...values, ...tail], given, parts);
 }

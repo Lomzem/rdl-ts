@@ -31,6 +31,7 @@ function collect(path: string, text: string, follow: boolean): Sources {
     configuration: { id: main, roots: [main], includes },
   };
 }
+const definesMap = ({ files }: Sources) => files.some(({ text }) => /\baddrmap\b/u.test(text));
 const quoted = (match: RegExpMatchArray) => match[1] ?? "";
 
 const openSources = ({ files, configuration }: Sources) =>
@@ -48,6 +49,9 @@ function analyze(sources: Sources): Result<RegisterMap, string> {
   if (analysis.status === "valid") return ok(analysis.map);
   const found =
     analysis.diagnostics.find(({ severity }) => severity === "error") ?? analysis.gaps[0];
+  if (found?.code === "missing-include") return err(problem(sources, found));
+  if (found?.code === "top.missing" || !definesMap(sources))
+    return err("it has no address map, so it needs the file that includes it");
   return err(found ? problem(sources, found) : "the register map is not complete");
 }
 /** The names of the address maps that the files define outside any other component. */
@@ -83,6 +87,7 @@ export function loadMap(
   const roots = [...first.value.roots];
   const known = new Set<string>();
   for (const root of roots) addTypes(root, known);
+  // A map can only contain maps before it. So the last one comes first, and the others are known then.
   for (const top of definedMaps(sources).reverse()) {
     if (known.has(top)) continue;
     const map = analyze({ ...sources, configuration: { ...sources.configuration, top } });

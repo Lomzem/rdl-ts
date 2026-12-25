@@ -41,8 +41,8 @@ test("shows one row for each component, the breaking ones first, and the totals"
       "! ~ top.alarm            a: sw rw → r; b: reset none → 0x3",
       "! - top.gone             at 0x100, 2 registers",
       "! ~ top.bank.r0 … r1199  1,200 registers moved by +0x4",
-      '  ~ top.ctrl             title "Mode" → "Modes", desc "Old" → "New"; mode: reset 0x1 → 0x2;',
-      "                         +fresh[20:16]",
+      '  ~ top.ctrl             mode: reset 0x1 → 0x2; +fresh[20:16]; title "Mode" → "Modes",',
+      '                         desc "Old" → "New"',
       "  ~ top.other ≈          name plain → other",
       "  + top.more[2]          at 0x20000, 3 registers",
       "  + top.bank.extra       at 0x1000",
@@ -60,6 +60,31 @@ test("an added or removed address map stays visible next to another one", () => 
     lines(title, "  + one  at 0x0, 1 register", "2 components changed; 2 additive"),
   );
 });
+test("a map inside another one is in the report only one time", () => {
+  const maps = (reset: number) =>
+    top(reg("a", `field { reset=${reset}; } f;`), "inner") +
+    top("inner i;\n", "outer") +
+    top(reg("b"));
+  expect(registers(maps(0), maps(1)).out).toBe(
+    lines(title, "  ~ outer.i.a  f: reset 0x0 → 0x1", "1 component changed; 1 behaviour"),
+  );
+});
+test("tells an access width from a width, and entries from their width", () => {
+  const design = (access: number, entries: number, width: number) =>
+    top(
+      `reg { regwidth=32; accesswidth=${access}; field {} f; } a;\n` +
+        `external mem { mementries=${entries}; memwidth=${width}; } m @ 0x100;\n`,
+    );
+  const { out } = registers(design(32, 16, 32), design(16, 32, 64), 200);
+  expect(out).toContain(" access width 32 → 16");
+  expect(out).toContain(" entries 16 → 32");
+  expect(out).toContain(" entry width 32 → 64");
+});
+test("a file for an include says what it needs", () => {
+  const needs = "it has no address map, so it needs the file that includes it";
+  for (const text of [reg("a"), "reg r { field {} f; };\n", "field {} f; sw = r;\n"])
+    expect(registers("", text).out).toBe(`${title}: not compared, old file, ${needs}\n`);
+});
 test("text from a source cannot control the terminal", () => {
   const { out } = registers(
     top('desc="a";' + reg("x")),
@@ -71,6 +96,10 @@ test("text from a source cannot control the terminal", () => {
       '  ~ top  desc "a" → "\\u001b[31m\\u{9b}\\u{202e}\\n"',
       "1 component changed; 1 documentation",
     ),
+  );
+  folder.write("x\u001b[2J.rdl", top(reg("y")));
+  expect(folder.tool("--registers", "old.rdl", "x\u001b[2J.rdl").out).toStartWith(
+    "registers in old.rdl → x\\u{1b}[2J.rdl\n",
   );
   expect(registers('`include "\u001b[31m"\n', "").out).toBe(
     `${title}: not compared, old file, line 1: cannot read \\u{1b}[31m\n`,
@@ -153,7 +182,7 @@ test("shows a breaking change in full, and each change with --registers", () => 
   expect(out).toContain(`desc "${before}" → "${after}"`);
   expect(out).toContain(wiring);
   const short = folder.run("rdl-diff", ["old.rdl", "new.rdl"], { env: { COLUMNS: "2000" } }).out;
-  expect(short).toContain(`desc changed; ${wiring}\n`);
+  expect(short).toContain(`${wiring}; desc changed\n`);
 });
 test("a row in front of a text diff ends with the number of hidden field changes", () => {
   const fields = (reset: number, access: string) => {
@@ -167,6 +196,85 @@ test("a row in front of a text diff ends with the number of hidden field changes
   expect(short.slice(0, short.indexOf("\n\n")).replaceAll(/\s+/gu, " ")).toEndWith(
     "f7: sw rw → r; … 2 more field changes, 1 breaking 1 component changed; 1 breaking",
   );
+});
+test("orders rows, changes and fields by severity", () => {
+  const version = (isNew: boolean) => {
+    const pick = (before: string, after: string) => (isNew ? after : before);
+    const text = pick("Old", "New");
+    const mode = `field { desc="${text}"; reset=${pick("0", "1")}; sw=${pick("rw", "r")}; } mode;`;
+    return top(
+      [
+        reg("text", `desc="${text}"; field {} f;`),
+        reg("both", `desc="${text}"; field { desc="${text}"; } first; ${mode}`),
+        reg("reset", `desc="${text}"; field { reset=${pick("0", "1")}; } f;`),
+        pick("", reg("fresh")),
+        reg("access", `field { sw=${pick("rw", "r")}; } f;`),
+      ]
+        .map((each, i) => each.replace(/;\n$/u, ` @ ${i * 4};\n`))
+        .join(""),
+    );
+  };
+  expect(registers(version(false), version(true), 200).out).toBe(
+    lines(
+      title,
+      '! ~ top.both    mode: sw rw → r, reset 0x0 → 0x1, desc "Old" → "New"; desc "Old" → "New"; first: desc "Old" → "New"',
+      "! ~ top.access  f: sw rw → r",
+      '  ~ top.reset   f: reset 0x0 → 0x1; desc "Old" → "New"',
+      "  + top.fresh   at 0xc",
+      '  ~ top.text    desc "Old" → "New"',
+      "5 components changed; 2 breaking; 1 behaviour; 1 additive; 1 documentation",
+    ),
+  );
+});
+test("counts one hidden row, and a hidden change that is not from a field", () => {
+  const many = (count: number, access: string, text: string) => {
+    const fields = Array.from({ length: 8 }, (_, i) => `field {sw=${access};} f${i};`).join(" ");
+    const row = (i: number) => reg(`x${i}`, `desc="${text}"; ${fields}`);
+    return top(Array.from({ length: count }, (_, i) => row(i)).join(""));
+  };
+  folder.write("old.rdl", many(41, "rw", "a"));
+  folder.write("new.rdl", many(41, "r", "b"));
+  const { out } = folder.tool("old.rdl", "new.rdl");
+  expect(out).toContain("    … 1 more row, 1 breaking\n");
+  expect(out).toContain("… 1 more change\n");
+});
+test("seven file names outside git are not a call of git", () => {
+  for (const length of [7, 9]) {
+    const names = Array.from({ length }, (_, i) => `f${i}.rdl`);
+    for (const name of names) folder.write(name, base);
+    const { status, out, errors } = folder.tool(...names);
+    expect({ status, out }).toEqual({ status: 2, out: "" });
+    expect(errors).toStartWith("rdl-diff: Expected an old and a new file\nUsage: ");
+  }
+});
+test.each(["-20", "0", "80.5", "wide", "1e3", ""])("COLUMNS=%s gives the usual width", (width) => {
+  const [before, after] = [
+    reg("a", "field {} f[8];"),
+    reg("a", "field {sw=r; hw=r; reset=1;} f[8];"),
+  ];
+  const usual = registers(top(before), top(after), 80).out;
+  const env = { COLUMNS: width };
+  const given = folder.run("rdl-diff", ["--registers", "old.rdl", "new.rdl"], { env });
+  expect(given).toEqual({ status: 0, out: usual, errors: "" });
+});
+test("--exit-code needs the registers", () => {
+  const { status, out, errors } = registers(base, base, 80, "--text", "--exit-code");
+  expect({ status, out }).toEqual({ status: 2, out: "" });
+  expect(errors).toStartWith("rdl-diff: ");
+  const text = folder.tool("--text", "--exit-code", "old.rdl", "new.rdl");
+  expect(text).toMatchObject({ status: 2, out: "" });
+  expect(text.errors).toStartWith("rdl-diff: --exit-code needs the registers\n");
+});
+test("NO_COLOR is above the colour setting of git", () => {
+  registers(base, base.replace(" a;", " b;"));
+  folder.git("config", "color.diff", "always");
+  const show = (env: Record<string, string>) =>
+    folder.run("rdl-diff", ["old.rdl", "new.rdl"], { env }).out;
+  const [colored, plain] = [show({}), show({ NO_COLOR: "1" })];
+  folder.git("config", "--unset", "color.diff");
+  expect(colored).toContain("\u001b[");
+  expect(plain).not.toContain("\u001b");
+  expect(plain).toBe(show({}));
 });
 test("takes file names after --, and shows a name in an error without its control characters", () => {
   folder.write("--old.rdl", base);
