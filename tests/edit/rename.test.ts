@@ -179,6 +179,12 @@ const cases: readonly (readonly [string, SyntaxNode["kind"], string, boolean])[]
   ],
   ["a macro", "instance", `\`define M word\n${top}`, false],
   [
+    "the enumeration in a constraint",
+    "enum",
+    `enum word {x;};constraint c {this inside word;};${plain}`,
+    false,
+  ],
+  [
     "inactive text",
     "instance",
     `\`ifdef M\nreg Unused {field {} f;f->next=word;};\n\`endif\n${top}`,
@@ -244,6 +250,47 @@ test.each([
   expect(range?.start).toBe(source.indexOf(place));
 });
 
+test.each([
+  ["enum", "E"],
+  ["struct", "S"],
+  ["component", "F"],
+])("a rename finds each place where the name of a type can stand: %s", (kind, name) => {
+  const uses = `struct T {E e; E l[];};
+struct Child : S {S inner; S list[];};
+property p {type = E; component = reg; default = E::x;};
+property q {type = E[]; component = reg;};
+property s {type = S; component = reg;};
+property t {type = S[]; component = reg;};
+reg Word #(E a = E::x, E b[] = '{E::x}, S c = S'{e: E::x}, S d[] = '{S'{e: E::x}}) {
+  default encode = E; F f, g[E::x == E::x ? 1 : 2] = E::x; field {encode = E; reset = E::x;} h;
+  f->encode = E; p = E::x; q = '{E::x}; s = S'{e: E::x}; t = '{S'{e: E::x}};
+};
+addrmap Part {Word #(.a(E::y), .c(S'{e: E::y})) v;};
+`;
+  const types = "enum E {x; y;};\nstruct S {E e;};\nfield F {};\n";
+  const word = new RegExp(`\\b${name}\\b`, "g");
+  for (const [end, isInactive] of [
+    ["addrmap top {Part part;};", false],
+    [plain, false],
+    [plain, true],
+  ] as const) {
+    const source = types + (isInactive ? `\`ifdef M\n${uses}\`endif\n` : uses) + end;
+    expect(compile(source).status).toBe("valid");
+    const project = opened(source, "top"),
+      target = nodesOf(project).find((n) => n.kind === kind && "name" in n && n.name === name);
+    assert(target);
+    const result = renamed(project, target);
+    if (result.ok) expect(result.value).toBe(source.replaceAll(word, "changed"));
+    else {
+      // The directive makes each use uncertain.
+      expect(isInactive).toBe(true);
+      const places = [...source.matchAll(word)].map(({ index }) => index);
+      expect(result.error.ranges?.map(({ start }) => start)).toEqual(
+        places.filter((index) => index > types.length),
+      );
+    }
+  }
+});
 test("a reserved word cannot be a new name", () => {
   const source = "reg R {field {} f;};addrmap top {R a;};";
   const project = opened(source, "top"),
@@ -252,7 +299,9 @@ test("a reserved word cannot be a new name", () => {
   const [, parent] = project.documents[0]?.nodes ?? [];
   assert(parent);
   // Table 2 and Table D1.
-  for (const name of "rw w1 rclr bit longint within regalign componentwidth this encode".split(" ")) {
+  for (const name of "rw w1 rclr bit longint within regalign componentwidth this encode".split(
+    " ",
+  )) {
     const commands: EditCommand[] = [
       { kind: "rename", target, name },
       { kind: "duplicate", target, name },

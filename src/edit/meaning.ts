@@ -53,10 +53,14 @@ function roleInExpression(tokens: Tokens, index: number): Role | undefined {
 }
 /** Undefined if only the preprocessor or the elaboration can tell what the name is. */
 function roleOf(doc: SourceDocument, range: SourceRange): Role | undefined {
-  const node = pathAt(doc, range.start).at(-1);
+  const path = pathAt(doc, range.start),
+    node = path.at(-1),
+    parent = path.at(-2);
   if (!node || node.recovered || node.kind === "unknown" || node.kind === "constraint") return;
   if (node.nameRange?.start === range.start) return node.kind === "assignment" ? property : own;
   if ("typeRange" in node && contains(node.typeRange, range)) return type;
+  if (parent?.kind === "property" && node.kind === "assignment" && node.property === "type")
+    return type;
   if (node.kind === "struct") return contains(node.baseRange, range) ? type : undefined;
   if (node.kind === "component") {
     const parameter = node.parameters.find((p) => contains(p.range, range));
