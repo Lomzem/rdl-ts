@@ -1,12 +1,14 @@
 import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
+import { parameterDesigns } from "./parameter-designs.js";
 import { apply, compile, literal, openSource, prepare, type Instance } from "../src/index.js";
-function recordsFrom(text: string) {
-  const parsed: unknown = JSON.parse(text);
-  assert(Array.isArray(parsed));
-  const rows: unknown[] = parsed;
-  return rows.map((row) => {
+function listFrom(value: unknown): unknown[] {
+  assert(Array.isArray(value));
+  return value;
+}
+function recordsFrom(value: unknown) {
+  return listFrom(value).map((row) => {
     assert(row && typeof row === "object" && "path" in row && typeof row.path === "string");
     const record: Record<string, string> = { path: row.path };
     const entries: [string, unknown][] = Object.entries(row);
@@ -75,7 +77,7 @@ function* designs() {
       };
       Param #(.W(${width}),.V(${2 ** width - 1})) ctrl;`,
     );
-  yield design("nested-scope", `reg Param #(longint V=1) {field {reset=V;} data;}; Param ctrl;`);
+  yield design("outer-parameter", `reg Param #(longint V=1) {field {reset=V;} data;}; Param ctrl;`);
   yield design(
     "enum",
     `enum State {idle=0;active=3;};
@@ -116,26 +118,19 @@ function* designs() {
     );
 }
 const python = process.env.RDL_REFERENCE_PYTHON ?? "python3";
-for (const { name, text } of designs()) {
-  const reference = spawnSync(python, ["scripts/reference.py"], { encoding: "utf8", input: text });
-  if (reference.error) throw new Error(`Reference compiler failed: ${reference.error.message}`);
-  if (reference.status !== 0)
-    throw new Error(`Reference compiler failed for ${name}: ${reference.stderr}`);
-
+const all = [...designs(), ...parameterDesigns(300)];
+const reference = spawnSync(python, ["scripts/reference.py"], {
+  encoding: "utf8",
+  input: JSON.stringify(all.map(({ text }) => text)),
+  maxBuffer: 64 * 1024 * 1024,
+});
+if (reference.error) throw new Error(`Reference compiler failed: ${reference.error.message}`);
+if (reference.status !== 0) throw new Error(`Reference compiler failed: ${reference.stderr}`);
+const results = listFrom(JSON.parse(reference.stdout));
+assert.equal(results.length, all.length);
+for (const [i, { name, text }] of all.entries()) {
   const report = compile(text, { top: "top" });
-  const expected = recordsFrom(reference.stdout);
-  if (name === "nested-scope") {
-    assert.equal(expected.find((row) => row.path === "top.ctrl.data")?.reset, "1");
-    assert.equal(report.status, "partial");
-    assert.deepEqual(
-      report.diagnostics.map((d) => d.code),
-      ["expression.name"],
-    );
-    console.log(
-      "Confirmed difference: nested definitions cannot inherit parameters (SystemRDL 2.0 §5.1.1.2 d)",
-    );
-    continue;
-  }
+  const expected = recordsFrom(results[i]);
   assert(report.status === "valid", JSON.stringify(report.diagnostics));
   const records: Record<string, string>[] = [];
   for (const node of report.map.walk()) {

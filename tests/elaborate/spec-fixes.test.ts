@@ -19,7 +19,7 @@ const cases: [string, string][] = [
   ["parameter.collision", "addrmap top #(longint ctrl=1){" + word + "};"],
   [
     "expression.name",
-    "addrmap top #(longint W=32){reg Inner {regwidth=W;field{} f;};Inner ctrl;};",
+    "reg Outer {regwidth=W;field{} f;};addrmap top #(longint W=32){Outer ctrl;};",
   ],
   ["parameter.reference", "signal{} pin; addrmap top #(ref P=pin){" + word + "};"],
   [
@@ -200,13 +200,16 @@ test("a bound UDP can serve as a property reference", () => {
   );
 });
 test("unused components still respect parameter scope and dynamic target order", () => {
-  const text =
-    "addrmap top #(longint OUTER=8){reg Unused {regwidth=OUTER;data->reset=0;field{} data;};" +
-    word +
-    "};";
-  const errors = codes(text);
-  expect(errors).toContain("dynamic.order");
-  expect(errors).toContain("expression.name");
+  const unused = (value: string) => `reg Unused {regwidth=${value};data->reset=0;field{} data;};`;
+  const outer = "addrmap top #(longint OUTER=8){" + unused("OUTER") + word + "};";
+  expect(codes(outer)).toEqual(["dynamic.order"]);
+  expect(codes(unused("OUTER") + "addrmap top #(longint OUTER=8){" + word + "};")).toEqual([
+    "expression.name",
+    "dynamic.order",
+  ]);
+  const nested =
+    "regfile Unused #(longint N) {enum E {a=N;};reg {regwidth=N;field {encode=E;reset=E::a;} f;} x;};";
+  expect(codes(nested + top())).toEqual([]);
 });
 test("a parameter cannot include an instance inside an array", () => {
   expect(codes("signal {} pin;addrmap top #(ref pins[]='{pin}){" + word + "};")).toContain(

@@ -44,22 +44,22 @@ function parameters(run: Session, d: Draft, caller: Scope) {
     if (!v) {
       if (!ast && override === undefined)
         run.report("parameter.value", "Parameter '" + p.name + "' requires a value.", range);
+      d.scope.setParameter(p.name);
       continue;
     }
     if (containsReference(v)) {
       run.report("parameter.reference", "Parameters cannot contain component references.", range);
+      d.scope.setParameter(p.name);
       continue;
     }
-    const converted = convert(run, d.scope, p.type, v, range, origin);
-    if (converted) {
-      d.scope.setParameter(p.name, converted);
-    }
+    d.scope.setParameter(p.name, convert(run, d.scope, p.type, v, range, origin));
   }
 }
 function auditUnused(run: Session, s: Scope, nodes: readonly SyntaxNode[]) {
   for (const node of nodes) {
     if (node.kind !== "component" || run.instantiated.has(node)) continue;
     const inner = new Scope(s);
+    for (const { name } of node.parameters) inner.setParameter(name);
     register(run, inner, node.body);
     audit(run, inner, node.body, node);
     auditUnused(run, inner, node.body);

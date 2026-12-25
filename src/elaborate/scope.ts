@@ -1,4 +1,4 @@
-import type { AssignmentNode, InstanceNode } from "../syntax/index.js";
+import type { AssignmentNode, ComponentNode, InstanceNode } from "../syntax/index.js";
 import type { EnumDefinition, RdlValue } from "../map/index.js";
 import type { Binding, Draft } from "./types.js";
 
@@ -6,10 +6,12 @@ interface Name {
   type?: Binding;
   anonymous?: Binding;
   instance?: InstanceNode;
+  /** The component that declares the instance in its own statement. */
+  inline?: ComponentNode;
 }
 interface Tables {
   names?: Map<string, Name>;
-  parameters?: Map<string, RdlValue>;
+  parameters?: Map<string, RdlValue | undefined>;
   enums?: Map<string, EnumDefinition>;
 }
 type Defaults = ReadonlyMap<string, { readonly node: AssignmentNode; readonly scope: Scope }>;
@@ -26,7 +28,8 @@ export class Scope {
   name(name: string): Readonly<Name> | undefined {
     return this.tables?.names?.get(name);
   }
-  get parameters(): ReadonlyMap<string, RdlValue> {
+  /** A parameter without a value is known by name only, as in a component without an instance. */
+  get parameters(): ReadonlyMap<string, RdlValue | undefined> {
     return this.tables?.parameters ?? none;
   }
   get enums(): ReadonlyMap<string, EnumDefinition> {
@@ -40,13 +43,14 @@ export class Scope {
     entry[slot] = { node, scope: this.withCurrentDefaults() };
     return true;
   }
-  declareInstance(node: InstanceNode) {
+  declareInstance(node: InstanceNode, inline?: ComponentNode) {
     const entry = this.entry(node.name);
     if (entry.instance) return false;
     entry.instance = node;
+    entry.inline = inline;
     return true;
   }
-  setParameter(name: string, value: RdlValue) {
+  setParameter(name: string, value?: RdlValue) {
     (this.shared().parameters ??= new Map()).set(name, value);
   }
   setEnum(definition: EnumDefinition) {
@@ -66,7 +70,7 @@ export class Scope {
     const names = (this.shared().names ??= new Map<string, Name>());
     let entry = names.get(name);
     if (!entry) {
-      entry = { type: undefined, anonymous: undefined, instance: undefined };
+      entry = { type: undefined, anonymous: undefined, instance: undefined, inline: undefined };
       names.set(name, entry);
     }
     return entry;
