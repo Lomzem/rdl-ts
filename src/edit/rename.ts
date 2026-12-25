@@ -84,7 +84,7 @@ export function rename(changes: Changes, c: Extract<EditCommand, { kind: "rename
   const gaps = analyses.flatMap((r) => (r.status === "partial" ? r.gaps : []));
   const isIncomplete = gaps.length > 0 || analyses.some(({ status }) => status === "failed");
   const reasons = [
-    ...(missed.length ? [`${missed.length} names in the source can mean it.`] : []),
+    ...(missed.length ? [`Places in the source that can mean it: ${missed.length}.`] : []),
     ...outside.map((use) => `Its name is in ${use}.`),
     ...(isIncomplete ? ["An analysis is not complete."] : []),
   ].join(" ");
@@ -124,7 +124,10 @@ export function checkNames(changes: Changes, next: Project, shifts: Shifts): Out
     const place = shifts.translated(definition),
       home = place && documents.get(place.documentId);
     const target = home && nodeAt(home, place.start);
-    if (!target) continue;
+    if (!target)
+      return failure("rename-capture", `The source has no readable declaration of '${name}'.`, [
+        definition,
+      ]);
     const meaningAfter = (range: SourceRange) => {
       const after = shifts.translated(range),
         doc = after && documents.get(after.documentId);

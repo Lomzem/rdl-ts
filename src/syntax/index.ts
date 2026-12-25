@@ -8,7 +8,7 @@ export {
   hasNode,
   pathAt,
 } from "./parse.js";
-export { declaredNames, isInstanceName } from "./names.js";
+export { declaredNames, isInstanceName, isName, isPropertyName } from "./names.js";
 export { validateGrammar } from "./grammar.js";
 export { readOutline, diagnosticsOf, type Outline } from "./outline.js";
 export { updateOutline } from "./update.js";

@@ -1,5 +1,5 @@
 import { nullRecord, DEFAULT_LIMITS } from "../source/index.js";
-import { parseExpression, parseDocument } from "../syntax/index.js";
+import { isName, isPropertyName, parseExpression, parseDocument } from "../syntax/index.js";
 import type { ExternalProperty } from "../elaborate/index.js";
 import { declaration } from "./render.js";
 import { isPart } from "./instance.js";
@@ -25,28 +25,16 @@ function expression(value: string) {
   return typeof value === "string" && parseExpression(value).ok && !hasTrailingLineComment(value);
 }
 const kinds = ["addrmap", "regfile", "reg", "field", "mem", "signal"];
-const reserved = new Set([
-  ...kinds,
-  "property",
-  "enum",
-  "struct",
-  "constraint",
-  "default",
-  "external",
-  "internal",
-  "abstract",
-  "alias",
-  "true",
-  "false",
-]);
-function ident(text: string) {
-  return typeof text === "string" && /^[A-Za-z_][A-Za-z_0-9]*$/.test(text) && !reserved.has(text);
-}
-function expressions(input: Readonly<Record<string, string>> | undefined) {
+const ident = (text: unknown) => typeof text === "string" && isName(text);
+const property = (text: unknown) => typeof text === "string" && isPropertyName(text);
+function expressions(
+  input: Readonly<Record<string, string>> | undefined,
+  isKey: (name: string) => boolean,
+) {
   if (input !== undefined && !record(input)) return;
   const result = nullRecord<string>();
   for (const [name, value] of Object.entries(input ?? {})) {
-    if (!ident(name) || !expression(value)) return;
+    if (!isKey(name) || !expression(value)) return;
     result[name] = value;
   }
   return result;
@@ -74,7 +62,7 @@ function spec(item: Spec, depth = 0): Spec | undefined {
   const placement = { dimensions, address, range: range && { msb: range.msb, lsb: range.lsb } };
   if (kind === "instance") {
     const { type, external, stride, alignment } = item;
-    const args = expressions(item.arguments);
+    const args = expressions(item.arguments, ident);
     if (
       !args ||
       !name ||
@@ -94,7 +82,7 @@ function spec(item: Spec, depth = 0): Spec | undefined {
     (!instance && (!name || dimensions.length || range || address))
   )
     return;
-  const properties = expressions(item.properties);
+  const properties = expressions(item.properties, property);
   if (!properties) return;
   const children = specs(item.children, depth + 1);
   if (children) return { kind, name, instance, properties, children, ...placement };
@@ -113,14 +101,14 @@ function propertySpec(p: ExternalProperty): ExternalProperty | undefined {
     (constraint !== undefined && constraint !== "componentwidth")
   )
     return;
-  const property = { name, type, constraint, default: initial, components };
-  const parsed = parseDocument(declaration(property));
+  const declared = { name, type, constraint, default: initial, components };
+  const parsed = parseDocument(declaration(declared));
   if (
     !parsed.diagnostics.length &&
     parsed.nodes.length === 1 &&
     parsed.nodes[0]?.kind === "property"
   )
-    return property;
+    return declared;
 }
 type Slot = Extract<EditCommand, { kind: "replaceExpression" }>["slot"];
 function copySlot(slot: Slot) {
@@ -128,8 +116,8 @@ function copySlot(slot: Slot) {
   if (typeof slot === "string")
     return isPart(slot) || slot === "msb" || slot === "lsb" ? slot : undefined;
   if (!record(slot)) return;
-  if ("argument" in slot && ident(slot.argument)) return { argument: slot.argument };
-  if ("parameter" in slot && ident(slot.parameter)) return { parameter: slot.parameter };
+  if ("argument" in slot && typeof slot.argument === "string") return { argument: slot.argument };
+  if ("parameter" in slot && typeof slot.parameter === "string") return { parameter: slot.parameter };
   if ("dimension" in slot && Number.isSafeInteger(slot.dimension) && slot.dimension >= 0)
     return { dimension: slot.dimension };
 }
@@ -192,17 +180,17 @@ export function capture(c: EditCommand): EditCommand | undefined {
       return expression(msb) && expression(lsb) ? { kind, target, msb, lsb } : undefined;
     }
     case "removeProperty":
-      if (ident(c.property)) return { kind, target: c.target, property: c.property };
+      if (property(c.property)) return { kind, target: c.target, property: c.property };
       return;
     case "removeInstanceProperty":
-      if (ident(c.property)) return { kind, target: c.target, property: c.property };
+      if (property(c.property)) return { kind, target: c.target, property: c.property };
       return;
     case "setProperty":
-      if (ident(c.property) && (c.expression === undefined || expression(c.expression)))
+      if (property(c.property) && (c.expression === undefined || expression(c.expression)))
         return { kind, target: c.target, property: c.property, expression: c.expression };
       return;
     case "setInstanceProperty":
-      if (ident(c.property) && expression(c.expression))
+      if (property(c.property) && expression(c.expression))
         return { kind, target: c.target, property: c.property, expression: c.expression };
   }
 }

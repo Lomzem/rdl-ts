@@ -6,6 +6,7 @@ import {
   openSource,
   prepare,
   walkSyntax,
+  type EditCommand,
   type Project,
   type RdlValue,
   type RegisterMap,
@@ -241,6 +242,35 @@ test.each([
   expect(result.error.code).toBe("rename-capture");
   const [range] = result.error.ranges ?? [];
   expect(range?.start).toBe(source.indexOf(place));
+});
+
+test("a reserved word cannot be a new name", () => {
+  const source = "reg R {field {} f;};addrmap top {R a;};";
+  const project = opened(source, "top"),
+    [target] = nodesOf(project);
+  assert(target);
+  const [, parent] = project.documents[0]?.nodes ?? [];
+  assert(parent);
+  // Table 2 and Table D1.
+  for (const name of "rw w1 rclr bit longint within regalign componentwidth this encode".split(" ")) {
+    const commands: EditCommand[] = [
+      { kind: "rename", target, name },
+      { kind: "duplicate", target, name },
+      {
+        kind: "insertInstance",
+        documentId: target.documentId,
+        parent,
+        instance: { kind: "instance", type: "R", name },
+      },
+      {
+        kind: "insertComponent",
+        documentId: target.documentId,
+        component: { kind: "reg", name, children: [{ kind: "field", instance: "f" }] },
+      },
+    ];
+    for (const command of commands)
+      expect(prepare(project, [command])).toMatchObject({ error: { code: "invalid-command" } });
+  }
 });
 
 /** A map without the names of its instances. A reference is the place of its target in the map. */

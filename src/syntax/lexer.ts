@@ -10,11 +10,13 @@ export const Kind = {
 } as const;
 const symbols =
   "-> :: += %= ** << >> <= >= == != && || ~& ~| ~^ ^~ { } ( ) [ ] ; , . : ? ' # @ = + - * / % < > & | ^ ! ~";
+/** All words of Tables 2 and D1. Only an escaped one is a name. */
 const keywords =
   "addrmap regfile reg field mem signal property enum struct abstract constraint external internal alias " +
-  "default unsigned posedge negedge bothedge level nonsticky all component type boolean bit longint number " +
-  "string ref accesstype addressingtype onreadtype onwritetype precedencetype encode true false hw sw this " +
-  "inside alternate byte int real shortint shortreal signed with r w na compact fullalign";
+  "default unsigned posedge negedge bothedge level nonsticky all component componentwidth type boolean bit " +
+  "longint number string ref accesstype addressingtype onreadtype onwritetype encode true false hw sw this " +
+  "inside na r rw rw1 w w1 wr rclr rset ruser wclr woclr woset wot wset wuser wzc wzs wzt compact " +
+  "regalign fullalign alternate byte int precedencetype real shortint shortreal signed with within";
 export const KEYWORDS = keywords.split(" ");
 export const SYMBOLS = symbols.split(" ");
 /** The fixed image of each kind, or an empty string. */

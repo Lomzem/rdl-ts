@@ -152,6 +152,28 @@ describe("source syntax", () => {
       "ctrl /* path */ . data",
     );
   });
+  // Table 2 and Table D1.
+  const words =
+    "abstract accesstype addressingtype addrmap alias all bit boolean bothedge compact component " +
+    "componentwidth constraint default encode enum external false field fullalign hw inside " +
+    "internal level longint mem na negedge nonsticky number onreadtype onwritetype posedge " +
+    "property r rclr ref reg regalign regfile rset ruser rw rw1 signal string struct sw this true " +
+    "type unsigned w w1 wclr woclr woset wot wr wset wuser wzc wzs wzt " +
+    "alternate byte int precedencetype real shortint shortreal signed with within";
+  test.each(words.split(" "))("'%s' is a name only if it is escaped", (word) => {
+    const uses = [
+      (name: string) => `reg ${name} {field {} f;};`,
+      (name: string) => `reg R {field {} a, ${name};};`,
+      (name: string) => `reg R {field {} f;};addrmap A {R ${name};};`,
+      (name: string) => `enum E {${name};};`,
+      (name: string) => `struct S {longint ${name};};`,
+      (name: string) => `reg R #(longint ${name}) {field {} f;};`,
+    ];
+    for (const use of uses) {
+      expect(parse(use(word)).diagnostics).not.toEqual([]);
+      expect(parse(use("\\" + word)).diagnostics).toEqual([]);
+    }
+  });
   test("supports escaped keyword identifiers", () => {
     const parsed = valid("addrmap chip { reg { field {} \\r; } \\reg; };");
     expect(
