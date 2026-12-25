@@ -49,7 +49,7 @@ export function deleteInstance(changes: Changes, doc: SourceDocument, node: Inst
   if (!list) return failure("uncertain-target", "Unreliable instance list boundaries.");
   for (const instance of list.instances) changes.lists.set(instance, list);
   if (list.deleted.has(node))
-    return failure("conflicting-edits", "Two commands delete one instance.");
+    return failure("conflicting-edits", "Two commands delete one instance.", [node.range]);
   list.deleted.add(node);
   return ok(undefined);
 }

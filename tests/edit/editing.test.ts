@@ -458,6 +458,14 @@ test("read-only and overlapping edits fail atomically", () => {
   expect(prepare(q, [command, { ...command, expression: "5" }])).toMatchObject({
     error: { code: "conflicting-edits" },
   });
+  const word = target(q, "Word");
+  const both = prepare(q, [{ kind: "delete", target: word }, command]);
+  assert(!both.ok);
+  const { start } = target(q, "data").range;
+  expect(both.error.ranges).toMatchObject([
+    { documentId: "main", start: 0, end: register.length - 1 },
+    { documentId: "main", start: start + 5, end: start + 6 },
+  ]);
   expect(text(q)).toBe(source);
 });
 test("malformed nested input, recursive specs, positional arguments, and UDP injection return errors", () => {

@@ -246,7 +246,10 @@ export class Changes {
         if (adjoins && prev.end === e.start) {
           result[result.length - 1] = { ...e, text: prev.text + e.text };
         } else if (e.start < offset || adjoins) {
-          return failure("conflicting-edits", "Commands edit overlapping source ranges.");
+          const places = [prev, e].flatMap((edit) =>
+            edit ? [{ documentId: doc.id, start: edit.start, end: edit.end }] : [],
+          );
+          return failure("conflicting-edits", "Commands edit overlapping source ranges.", places);
         } else result.push(e);
         text += doc.text.slice(offset, e.start) + e.text;
         offset = e.end;
