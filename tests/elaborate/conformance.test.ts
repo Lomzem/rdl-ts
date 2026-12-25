@@ -348,6 +348,12 @@ describe("independent SystemRDL conformance fixtures", () => {
     expect(find(report, "low")).toMatchObject({ size: 0x24n });
     expect(find(report, "next")).toMatchObject({ address: 0x24n });
   });
+  test("13.4 a nested address map has its own bit order", () => {
+    const report = analyze("reg T {field {} f;};addrmap top {msb0;T a;addrmap {T b;} inner;};");
+    assert(report.status === "valid");
+    const positions = [...report.map.fields()].map(({ path, lsb }) => path + " " + lsb);
+    expect(positions).toEqual(["top.a.f 31", "top.inner.b.f 0"]);
+  });
   test("5.1.3.1 accepts a default and an assignment of one property in one scope", () => {
     const report = analyze('addrmap top {default desc="a"; desc="b"; reg {field {} f;} ctrl;};');
     expect(errors(report)).toEqual([]);

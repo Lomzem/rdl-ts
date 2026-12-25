@@ -28,18 +28,19 @@ function firstField(d: Draft): Draft | undefined {
     if (found) return found;
   }
 }
-function bitOrder(run: Session, d: Draft, inherited: boolean) {
+function bitOrder(run: Session, d: Draft) {
   if (!builtin(d, "msb0") || !builtin(d, "lsb0")) return flag(d, "msb0");
   const first = firstField(d),
     syntax = first?.syntax;
   const range = syntax?.kind === "instance" ? syntax.bitRange : undefined;
+  let msb0 = false;
   if (first?.parent && range) {
     const left = numberOf(run, first.parent.scope, range.msb),
       right = numberOf(run, first.parent.scope, range.lsb);
-    if (left !== undefined && right !== undefined && left !== right) inherited = left < right;
+    if (left !== undefined && right !== undefined && left !== right) msb0 = left < right;
   }
-  setProperty(d, inherited ? "msb0" : "lsb0", derivedTrue);
-  return inherited;
+  setProperty(d, msb0 ? "msb0" : "lsb0", derivedTrue);
+  return msb0;
 }
 function fieldRange(run: Session, d: Draft, f: Draft) {
   const range = f.syntax.kind === "instance" ? f.syntax.bitRange : undefined;
@@ -186,7 +187,8 @@ function container(run: Session, d: Draft, mode: string, alignment: bigint) {
 }
 export function layout(run: Session, d: Draft, msb0 = false, mode = "regalign", alignment = 1n) {
   if (d.kind === "addrmap") {
-    msb0 = bitOrder(run, d, msb0);
+    msb0 = bitOrder(run, d);
+    alignment = 1n;
     mode = member(d, "addressing");
   }
   alignment = int(d, "alignment", alignment);
