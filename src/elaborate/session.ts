@@ -91,7 +91,6 @@ export const COST = {
 export interface Spent {
   readonly instances: number;
   readonly work: number;
-  readonly overlaps: number;
 }
 /** What the top gives to the layout of each instance in it. */
 export interface Context {
@@ -101,7 +100,7 @@ export interface Context {
   readonly alignment: bigint;
   readonly present: boolean;
 }
-export const nothing: Spent = { instances: 0, work: 0, overlaps: 0 };
+export const nothing: Spent = { instances: 0, work: 0 };
 const UNIT = COST.instance;
 const endOf = (range: SourceRange): SourceRange => ({ ...range, start: range.end });
 /**
@@ -147,7 +146,7 @@ export class Session {
   exhausted = false;
   private instances: number;
   private work: number;
-  addressOverlaps: number;
+  addressOverlaps = 0;
   private byId?: ReadonlyMap<string, Part>;
   constructor(
     /** Whether this elaborates only some statements, because the others did not change. */
@@ -166,18 +165,13 @@ export class Session {
     this.work = input.files.reduce((sum, { text }) => sum + text.length, repeatedInstances) * UNIT;
     this.available = { instances, work: this.work };
     this.work -= spent.work;
-    this.addressOverlaps = spent.overlaps;
     this.part = self;
     this.mergeTop = ({ children }) => children;
   }
-  private readonly available: Omit<Spent, "overlaps">;
+  private readonly available: Spent;
   get spent(): Spent {
     const { available, instances, work } = this;
-    return {
-      instances: available.instances - instances,
-      work: available.work - work,
-      overlaps: this.addressOverlaps,
-    };
+    return { instances: available.instances - instances, work: available.work - work };
   }
   /** Visits statements. What a visit finds belongs to its statement. */
   each(nodes: readonly SyntaxNode[], visit: (node: SyntaxNode) => void): void {

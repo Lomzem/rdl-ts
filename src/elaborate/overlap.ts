@@ -1,5 +1,6 @@
 import { member, type Session } from "./session.js";
 import type { Item } from "./allocation.js";
+import type { Part } from "./parts.js";
 import type { Draft } from "./types.js";
 const MAX_ADDRESS_OVERLAPS = 10_000;
 interface Interval {
@@ -10,7 +11,11 @@ interface Interval {
 function compare(a: Interval, b: Interval) {
   return Number(a.start - b.start);
 }
-export const hasManyOverlaps = (run: Session) => run.addressOverlaps > MAX_ADDRESS_OVERLAPS;
+/** Whether an analysis of all statements reports fewer overlaps than the ones that they have. */
+export function hasManyOverlaps(run: Session, parts: readonly Part[]) {
+  const total = parts.reduce((sum, { overlaps }) => sum + overlaps, 0);
+  return total > MAX_ADDRESS_OVERLAPS || run.addressOverlaps > MAX_ADDRESS_OVERLAPS;
+}
 const isPresent = (item: { readonly present: boolean }) => item.present;
 /** What software can do with a field that it can only read or only write. */
 function directionOf(field: Pick<Item["children"][number], "properties">) {
@@ -125,6 +130,7 @@ export function checkAddresses(run: Session, parent: Draft, items: readonly Item
   let isFree = true;
   for (const { current, prior } of conflicts(items, memory, ownRange)) {
     isFree = false;
+    run.part.overlaps++;
     if (++run.addressOverlaps > MAX_ADDRESS_OVERLAPS) {
       run.report(
         "resource.overlaps",

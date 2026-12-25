@@ -69,6 +69,8 @@ export class Part {
   uses?: Set<string>;
   enums?: EnumDefinition[];
   items: readonly KeptItem[] = [];
+  /** The number of address overlaps that it reports. */
+  overlaps = 0;
   /** True if it has a field, whose position can set the bit order of the top. */
   hasField = false;
   constructor(

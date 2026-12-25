@@ -213,7 +213,7 @@ export function compile(input: ElaborateInput, source: Source, earlier?: Earlier
       selected && identifier(selected),
     );
   const isSplit = selected && selected.range.documentId === top?.id;
-  const isIndependent = isSplit && !run.crosses && !run.exhausted && !hasManyOverlaps(run);
+  const isIndependent = isSplit && !run.crosses && !run.exhausted && !hasManyOverlaps(run, parts);
   const isUnchanged =
     context &&
     (!earlier || (isEqual(context, earlier.reusable.context) && hasFirstField(plan, earlier)));
