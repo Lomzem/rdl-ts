@@ -29,12 +29,17 @@ export function identifier(node: SyntaxNode) {
     return node.instances[0]?.nameRange ?? node.range;
   return node.nameRange ?? node.range;
 }
-/** Finds what a name stands for as an instance, which can come later in the source. */
+/** Finds what a name stands for as an instance, which can come later in the source (5.1.4). */
 export function placeOf(s: Scope, name: string) {
   for (let current: Scope | undefined = s; current; current = current.parent) {
-    if (current.name(name)?.instance) return { outer: current.owner, name };
-    if (current.owner?.name === name) return { outer: current.owner.parent, name };
+    const isVisible = current === s ? current.name(name)?.instance : isSignal(current, name);
+    if (isVisible) return { outer: current.owner, name };
   }
+}
+function isSignal(s: Scope, name: string) {
+  const { instance, inline } = s.name(name) ?? {};
+  const type = inline ?? (instance && lookup(s, instance.typeName)?.node);
+  return type?.kind === "component" && type.componentKind === "signal";
 }
 export function pathTo(run: Session, outer: Draft | undefined, name: string) {
   const names = [name];
@@ -68,10 +73,9 @@ export function parameterScope(
 ): Scope | undefined {
   for (let current: Scope | undefined = s; current; current = current.parent) {
     if (current.parameters.has(name)) return current;
-    const { instance, inline } = current.name(name) ?? {};
+    const instance = current.name(name)?.instance;
     if (!instance || !run.before(endOf(instance.range), use)) continue;
-    const type = inline ?? lookup(current, instance.typeName)?.node;
-    if (current === s || (type?.kind === "component" && type.componentKind === "signal")) return;
+    if (current === s || isSignal(current, name)) return;
   }
 }
 /** Whether this scope or an outer one has a parameter without a value. */

@@ -437,7 +437,7 @@ test("the limit counts the length of the path in each reference", () => {
 });
 test("a long name takes memory once, and not for each instance below it", () => {
   const text = (name: string) =>
-    "regfile T0 {reg {field {} a;field {next=a;} b;} q;};" +
+    "regfile T0 {reg {field {} a;field {} b;b->next=a;} q;};" +
     list(10, (i) => `regfile T${i + 1} {T${i} a;T${i} b;};`) +
     `addrmap top {T10 ${name};};`;
   const used = () => {

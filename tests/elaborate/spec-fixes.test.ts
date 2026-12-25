@@ -45,8 +45,8 @@ const cases: [string, string][] = [
   ["property.type", "enum E {VAL=0 {desc=3;};};" + top()],
   ["type.unsupported", "struct S {precedencetype p;};" + top()],
   ["type.unsupported", "addrmap top #(precedencetype P=sw){" + word + "};"],
-  ["reference.property", top(word + "reg {field {next=ctrl->halt;} out;} other;")],
-  ["reference.property", top(word + "reg {field {next=ctrl->intr;} out;} other;")],
+  ["reference.property", top(word + "reg {field {} out;} other;other.out->next=ctrl->halt;")],
+  ["reference.property", top(word + "reg {field {} out;} other;other.out->next=ctrl->intr;")],
   [
     "reference.property",
     "property peer {type=ref; component=reg;};" + top(word + "ctrl->peer=ctrl->desc;"),
@@ -60,12 +60,17 @@ const cases: [string, string][] = [
     "unsupported.runtime-reference",
     top("signal {} sel;reg {field {} a,b,c;} ctrl;ctrl.c->next=sel?ctrl.a:ctrl.b;"),
   ],
-  ["reference.property", top("reg {field {counter=false;} a;field {next=a->overflow;} b;} ctrl;")],
-  ["reference.property", top("reg {field {} a;field {next=a->we;} b;} ctrl;")],
+  [
+    "reference.property",
+    top("reg {field {counter=false;} a;field {} b;b->next=a->overflow;} ctrl;"),
+  ],
+  ["reference.property", top("reg {field {} a;field {} b;b->next=a->we;} ctrl;")],
   [
     "reference.width",
-    top("reg {field {} step[9];field {counter;incrvalue=step;} count[8];} ctrl;"),
+    top("reg {field {} step[9];field {counter;} count[8];count->incrvalue=step;} ctrl;"),
   ],
+  ["expression.name", top("reg {field {} a;field {next=a;} b;} ctrl;")],
+  ["reference.missing", top(word + "reg {field {} f;ctrl.f->sw=r;} other;")],
   ["component.empty", top("signal {} s;regfile {ispresent=false;reg {field {} f;} c;} b;")],
   ["component.empty", top(word + "regfile {signal {} s;reg {ispresent=false;field {} f;} c;} b;")],
   ["component.empty", top(word + "reg {signal {} s;field {ispresent=false;} f;} b;")],
@@ -183,13 +188,19 @@ test.each([
 test.each([
   ["a signal in a field", "field {signal {} s;} f;"],
   ["an escaped name that is a reserved word", "field {} \\rw;field {sw=rw;} f;"],
-  ["an output that the field does not enable", "field {} a;field {next=a->anded;} f;"],
-  ["the overflow of a counter", "field {counter;} a;field {next=a->overflow;} f;"],
-  ["the opposite of a write enable", "field {we;hw=w;} a;field {next=a->wel;} f;"],
-  ["the opposite of a software write enable", "field {swwe;} a;field {next=a->swwel;} f;"],
-  ["the opposite of a low software write enable", "field {swwel;} a;field {next=a->swwe;} f;"],
-  ["a property that is as wide as its field", "field {reset=1;} a[4];field {next=a->reset;} f[4];"],
-  ["a step that is narrower than the counter", "field {} a[2];field {counter;incrvalue=a;} f[4];"],
+  ["an output that the field does not enable", "field {} a;field {} f;f->next=a->anded;"],
+  ["the overflow of a counter", "field {counter;} a;field {} f;f->next=a->overflow;"],
+  ["the opposite of a write enable", "field {we;hw=w;} a;field {} f;f->next=a->wel;"],
+  ["the opposite of a software write enable", "field {swwe;} a;field {} f;f->next=a->swwel;"],
+  ["the opposite of a low software write enable", "field {swwel;} a;field {} f;f->next=a->swwe;"],
+  [
+    "a property that is as wide as its field",
+    "field {reset=1;} a[4];field {} f[4];f->next=a->reset;",
+  ],
+  [
+    "a step that is narrower than the counter",
+    "field {} a[2];field {counter;} f[4];f->incrvalue=a;",
+  ],
   ["an edge and a persistence for one interrupt", "field {nonsticky intr;posedge intr;} f;"],
   ["a field that turns a default interrupt off", "default posedge intr;field {intr=false;} f;"],
 ])("accepts %s", (_, body) => {
@@ -254,7 +265,7 @@ test("UDP type references use the declared name after comments", () => {
   ]);
 });
 test("a register interrupt output exists only when it contains interrupt fields", () => {
-  valid(top("reg {field {intr;} f;} ctrl; reg {field {next=ctrl->intr;} x;} status;"));
+  valid(top("reg {field {intr;} f;} ctrl; reg {field {} x;} status;status.x->next=ctrl->intr;"));
 });
 test("a bound UDP can serve as a property reference", () => {
   valid(
@@ -448,9 +459,10 @@ test("a cast keeps the width of an enumerator", () => {
   expect(map.find("top.c.f")).toMatchObject({ reset: 0x13n });
 });
 test("an escaped reserved word in an expression is a reference to its field", () => {
-  const text = top("reg {field {} \\rw;field {sw=rw;next=\\rw;} f;} c;");
+  const text = top("reg {field {} \\rw;field {sw=rw;} f;f->next=\\rw;} c;");
   const { references } = valid(text);
-  expect(references).toMatchObject([{ name: "rw", range: { start: text.lastIndexOf("\\rw") } }]);
+  const range = { start: text.lastIndexOf("\\rw") };
+  expect(references).toMatchObject([{ name: "f" }, { name: "rw", range }]);
 });
 test("10.1 a read-only field can overlap a field that software writes once", () => {
   valid(top("reg {field {sw=r;hw=w;} a[3:0];field {sw=w1;hw=r;} b[3:0];} ctrl;"));
@@ -481,7 +493,7 @@ test("12.2 the storage of the outermost regfile applies to every register in it"
   expect(external).toEqual(["top.ext.a", "top.ext.in.ctrl", "top.free.a"]);
 });
 test("only an escaped name can refer to a field that is named like a reserved word", () => {
-  const { map } = valid(top("reg {field {} \\rw;field {sw=true ? rw : r;next=\\rw;} f;} ctrl;"));
+  const { map } = valid(top("reg {field {} \\rw;field {sw=true ? rw : r;} f;f->next=\\rw;} ctrl;"));
   const { sw, next } = map.find("top.ctrl.f")?.properties ?? {};
   expect(sw).toMatchObject({ value: { kind: "enum", memberName: "rw" } });
   expect(next).toMatchObject({ value: { kind: "reference", path: [{}, {}, { name: "rw" }] } });

@@ -108,7 +108,7 @@ describe("independent SystemRDL conformance fixtures", () => {
       );
   });
   test("5.2.2.1 accepts a mask without a size if the field can hold it", () => {
-    const report = (mask: number) =>
+    const report = (mask: string) =>
       analyze(`addrmap top {reg {field {donttest=${mask};} data[8];} ctrl;};`);
     expect(errors(report("255"))).toEqual([]);
     expect(errors(report("1<<64'h0"))).toEqual([]);
@@ -593,7 +593,7 @@ test("reference index distinguishes enum types from identically named members", 
 
 test("reference index includes members selected through an instance array", () => {
   const text =
-    "property refs {type=ref;component=reg;}; addrmap top {reg {field {} data;} ctrl[2]; reg {refs=ctrl[0].data;field {} value;} output;};";
+    "property refs {type=ref;component=reg;}; addrmap top {reg {field {} data;} ctrl[2]; reg {field {} value;} output; output->refs=ctrl[0].data;};";
   const report = analyze(text);
   expect(errors(report)).toEqual([]);
   assert(report.status === "valid");
