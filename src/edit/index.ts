@@ -1,12 +1,12 @@
 import { deepFreeze, nullRecord, ok, type Result } from "../source/index.js";
 import { inputOf, open, ReadingOrder, type Project } from "../project/index.js";
 import type { Analysis } from "../map/index.js";
-import { Changes, failure, type Outcome } from "./changes.js";
+import { Changes, Shifts, failure, type Outcome } from "./changes.js";
 import { checkUses } from "./declare.js";
 import { execute } from "./commands.js";
 import { partOrder } from "./instance.js";
 import { capture, list, record } from "./validate.js";
-import { checkBindings } from "./rename.js";
+import { checkBindings, checkNames } from "./rename.js";
 import { placeAppended, placeAssignments } from "./insertion.js";
 import { removeInstances } from "./removal.js";
 import { compare } from "./layout-diff.js";
@@ -67,15 +67,11 @@ export function prepare(
     if (!c) return failure("invalid-command", "Malformed edit command or expression.");
     captured.push(c);
   }
-  let rename = false,
-    complete = false;
+  let complete = false;
   for (const c of captured.sort((a, b) => stepOf(a) - stepOf(b))) {
     const result = execute(changes, c);
     if (!result.ok) return result;
-    if (c.kind === "rename") {
-      rename = true;
-      complete ||= !c.partial;
-    }
+    if (c.kind === "rename") complete ||= !c.partial;
   }
   const usable = checkUses(changes);
   if (!usable.ok) return usable;
@@ -97,6 +93,9 @@ export function prepare(
     { previous: project },
   );
   if (!next.ok) return next;
+  const shifts = new Shifts(edits.value);
+  const named = checkNames(changes, next.value, shifts);
+  if (!named.ok) return named;
   const analyses = nullRecord<Analysis>();
   const layoutChanges: LayoutChange[] = [];
   const diagnostics = changes.diagnostics;
@@ -105,11 +104,11 @@ export function prepare(
     if (!result.ok) return result;
     const after = result.value;
     analyses[id] = after;
-    if (rename) {
-      const bindings = checkBindings(old, after, edits.value, complete);
+    if (changes.renames.length) {
+      const bindings = checkBindings(old, after, shifts, complete);
       if (!bindings.ok) return bindings;
     }
-    for (const change of compare(id, old, after, edits.value)) layoutChanges.push(change);
+    for (const change of compare(id, old, after, shifts)) layoutChanges.push(change);
     for (const d of after.diagnostics) diagnostics.push(d);
   }
   if (!before.value.size)

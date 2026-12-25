@@ -76,7 +76,8 @@ export function setBitRange(
     return first.ok ? changes.add(bitRange.lsb.range, lsb) : first;
   }
   const [width] = dimensions,
-    kind = node.componentKind ?? new Scopes(changes.documents).componentOf(node)?.componentKind;
+    type = new Scopes(changes.documents).componentOf(node)?.component,
+    kind = node.componentKind ?? type?.componentKind;
   if (kind !== "field" && kind !== "signal")
     return failure("invalid-target", "Select an instance of a field or a signal.");
   if (width) return changes.add(width.range, `${msb}:${lsb}`);

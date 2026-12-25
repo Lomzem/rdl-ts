@@ -1,7 +1,7 @@
 import { pathAt, tokenizeExpression, type SyntaxNode } from "../syntax/index.js";
 import type { SourceDocument } from "../project/index.js";
 import type { SourceRange } from "../source/index.js";
-import type { Scopes } from "./scopes.js";
+import type { Certainty, Scopes } from "./scopes.js";
 
 /** What the syntax around a name says about it. */
 type Role =
@@ -76,44 +76,43 @@ function roleOf(doc: SourceDocument, range: SourceRange): Role | undefined {
   if (isWhole && node.kind === "assignment" && node.property === "encode") return type;
   return roleInExpression(tokens, index);
 }
-/** Whether a name in the source can mean a declaration, as far as the source alone can tell. */
-export function canMean(
+/** Whether a name in the source means a declaration, as far as the source alone can tell. */
+export function meaningOf(
   scopes: Scopes,
   doc: SourceDocument,
   range: SourceRange,
   target: SyntaxNode,
-): boolean {
+): Certainty {
   const role = roleOf(doc, range);
-  if (!role) return true;
+  if (!role) return "maybe";
   switch (target.kind) {
     case "property":
-      return role.kind === "property";
+      return role.kind === "property" ? scopes.property(target) : "no";
     case "component":
       // Only the root names a component in a path, which is the top.
-      if (role.kind === "path") return pathAt(doc, range.start).length < 2;
-      return role.kind === "type" && scopes.reachesType(range, target.name ?? "", target);
-    case "enum":
-      if (role.kind === "value" && scopes.isHidden(range, target.name)) return false;
-      return (
-        (role.kind === "type" || role.kind === "value") &&
-        scopes.reachesType(range, target.name, target)
-      );
+      if (role.kind === "path") return pathAt(doc, range.start).length < 2 ? "maybe" : "no";
+      return role.kind === "type" ? scopes.type(range, target.name ?? "", target) : "no";
+    case "enum": {
+      if (role.kind === "type") return scopes.type(range, target.name, target);
+      if (role.kind !== "value" || scopes.isHidden(range, target.name)) return "no";
+      return scopes.type(range, target.name, target) === "no" ? "no" : "maybe";
+    }
     case "struct":
-      return role.kind === "type" && scopes.reachesType(range, target.name, target);
+      return role.kind === "type" ? scopes.type(range, target.name, target) : "no";
     case "enumMember":
-      return role.kind === "member" && scopes.reachesMember(range, role.type, target);
+      return role.kind === "member" ? scopes.member(range, role.type, target) : "no";
     case "structMember":
-      return role.kind === "key" || role.kind === "path";
+      return role.kind === "key" || role.kind === "path" ? "maybe" : "no";
     case "instance": {
-      if (role.kind === "value" || (role.kind === "path" && role.names.length === 1))
-        return scopes.reachesInstance(range, target);
-      if (role.kind === "type") return scopes.reachesAnonymous(range, target);
-      const found = role.kind === "path" ? scopes.at(range, role.names) : "nothing";
-      return found === undefined || found === target;
+      if (role.kind === "type") return scopes.anonymous(range, target);
+      if (role.kind === "value") return scopes.instance(range, target);
+      if (role.kind !== "path") return "no";
+      if (role.names.length === 1) return scopes.instance(range, target);
+      return scopes.path(range, role.names, target);
     }
     case "assignment":
     case "constraint":
     case "unknown":
-      return true;
+      return "maybe";
   }
 }

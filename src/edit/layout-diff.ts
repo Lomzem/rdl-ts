@@ -1,6 +1,7 @@
-import { countLeading, type SourceRange } from "../source/index.js";
+import type { SourceRange } from "../source/index.js";
 import type { Instance, Analysis, RegisterMap } from "../map/index.js";
-import type { Layout, LayoutChange, TextEdit } from "./types.js";
+import type { Shifts } from "./changes.js";
+import type { Layout, LayoutChange } from "./types.js";
 function layout(i: Instance): Layout {
   const { dimensions } = i;
   if (i.kind === "field") return { dimensions, lsb: i.lsb, msb: i.msb };
@@ -22,38 +23,23 @@ function equal(a: Layout, b: Layout) {
 }
 const locate = ({ kind }: Instance, { documentId, start }: SourceRange) =>
   JSON.stringify([kind, documentId, start]);
-/** Finds where an instance starts after the edits, which are sorted and do not overlap. */
-function relocate(edits: readonly TextEdit[]) {
-  const moves = new Map<string, { edit: TextEdit; shift: number }[]>();
-  for (const edit of edits) {
-    const known = moves.get(edit.documentId) ?? [];
-    const shift = (known.at(-1)?.shift ?? 0) + edit.text.length - (edit.end - edit.start);
-    known.push({ edit, shift });
-    moves.set(edit.documentId, known);
-  }
+/** Finds where an instance starts after the edits. */
+function relocate(shifts: Shifts) {
   return (map: RegisterMap, instance: Instance) => {
     const range = map.source(instance)?.range;
     if (!range) return;
-    const known = moves.get(range.documentId) ?? [];
-    const next = countLeading(known, ({ edit }) => edit.end <= range.start);
-    const start = range.start + (known[next - 1]?.shift ?? 0),
-      edit = known[next]?.edit;
+    const { shift, edit } = shifts.at(range);
     const kept = !edit || edit.start > range.start;
     const renamed = edit?.start === range.start && /^\w+$/.test(edit.text);
-    if (kept || renamed) return locate(instance, { ...range, start });
+    if (kept || renamed) return locate(instance, { ...range, start: range.start + shift });
   };
 }
-export function compare(
-  configurationId: string,
-  old: Analysis,
-  next: Analysis,
-  edits: readonly TextEdit[],
-) {
+export function compare(configurationId: string, old: Analysis, next: Analysis, shifts: Shifts) {
   const changes: LayoutChange[] = [];
   if (old.status === "failed" || next.status === "failed") return changes;
   const { map: before } = old,
     { map: after } = next;
-  const moved = relocate(edits);
+  const moved = relocate(shifts);
   function subtree(node: Instance, action: "before" | "after") {
     changes.push({ configurationId, path: node.path, [action]: layout(node) });
     for (const child of node.children) subtree(child, action);

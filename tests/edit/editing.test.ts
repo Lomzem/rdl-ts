@@ -242,13 +242,12 @@ test("inactive uses require an explicit partial rename", () => {
   expect(c.diagnostics.map((d) => d.code)).toContain("partial-rename");
   expect(text(unwrap(apply(p, c)))).toBe(source.replaceAll("Word", "Data") + inactive);
 });
-test("inactive UDP assignments prevent a complete rename", () => {
-  const p = project(
-    'property note { type=string; component=field; };\naddrmap top { reg { field {\n`ifdef OFF\nnote = "inactive";\n`endif\n} f; } a; };',
-  );
-  expect(
-    prepare(p, [{ kind: "rename", target: target(p, "note"), name: "annotation" }]),
-  ).toMatchObject({ error: { code: "incomplete-rename" } });
+test("a rename of a property includes inactive text", () => {
+  const original =
+    'property note { type=string; component=field; };\naddrmap top { reg { field {\n`ifdef OFF\nnote = "inactive note";\n`endif\n} f; } a; };';
+  const p = project(original);
+  const c = unwrap(prepare(p, [{ kind: "rename", target: target(p, "note"), name: "annotation" }]));
+  expect(text(unwrap(apply(p, c)))).toBe(original.replaceAll("note ", "annotation "));
 });
 test("read-only references block a complete rename atomically", () => {
   const files = [
@@ -269,13 +268,14 @@ test("configuration values and top selections require partial rename", () => {
       configurations: [{ id: "c", roots: ["main"], top: "top", parameters: { MODE: "E::A" } }],
     }),
   );
-  for (const name of ["E", "top"]) {
+  for (const [name, use] of [
+    ["E", "the parameter 'MODE' of configuration 'c'"],
+    ["top", "the top of configuration 'c'"],
+  ] as const) {
     const c = { kind: "rename", target: target(p, name), name: "Renamed" } as const;
     expect(prepare(p, [c])).toMatchObject({ error: { code: "incomplete-rename" } });
     const candidate = unwrap(prepare(p, [{ ...c, partial: true }]));
-    expect(candidate.diagnostics.find((d) => d.code === "partial-rename")?.message).toContain(
-      "configuration.top",
-    );
+    expect(candidate.diagnostics.find((d) => d.code === "partial-rename")?.message).toContain(use);
     expect(apply(p, candidate).ok).toBe(false);
     expect(text(unwrap(apply(p, candidate, "draft")))).toBe(
       original.replaceAll(new RegExp("\\b" + name + "\\b", "g"), "Renamed"),

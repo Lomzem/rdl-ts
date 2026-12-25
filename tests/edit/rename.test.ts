@@ -9,6 +9,7 @@ import {
   type Project,
   type RdlValue,
   type RegisterMap,
+  type SourceRange,
   type SyntaxNode,
 } from "../../src/index.js";
 import { RenameDesign } from "../../scripts/rename-designs.js";
@@ -71,7 +72,7 @@ const cases: readonly (readonly [string, SyntaxNode["kind"], string, boolean])[]
     "the instance itself",
     "instance",
     `reg Part {field {} word;};addrmap Unused {Part p;p.word->reset=1;};addrmap top {Part ctrl;};`,
-    false,
+    true,
   ],
   [
     "a type in the same scope",
@@ -137,7 +138,7 @@ const cases: readonly (readonly [string, SyntaxNode["kind"], string, boolean])[]
     "a signal in an outer body",
     "instance",
     `addrmap Unused {signal {} word;reg {field {resetsignal=word;} f;} inner;};addrmap top {reg {field {} f;} inner;};`,
-    false,
+    true,
   ],
   [
     "an instance in a type that is declared before its use",
@@ -199,6 +200,49 @@ test.each(cases)("a name that means %s", (_, kind, source, accepted) => {
   expect(result.ok || result.error.code).toBe(accepted || "incomplete-rename");
 });
 
+test("a rename tells the places that it cannot decide, and leaves only them if it is partial", () => {
+  const source = `addrmap other {W a;};reg W {field {} f;};
+\`define M W c;
+addrmap top {W a;\`M};addrmap alone {W a;a.f->desc="W";};
+\`ifdef N
+addrmap hidden {W b; \`undef W
+};
+\`endif`;
+  const project = opened(source, "top"),
+    target = nodesOf(project).find((n) => n.kind === "component" && n.name === "W");
+  assert(target);
+  const missed = (ranges: readonly SourceRange[] = []) => ranges.map(({ start }) => start);
+  const command = { kind: "rename", target, name: "Word" } as const;
+  const refused = prepare(project, [command]),
+    candidate = prepare(project, [{ ...command, partial: true }]);
+  assert(!refused.ok && candidate.ok);
+  expect(refused.error.code).toBe("incomplete-rename");
+  const warnings = candidate.value.diagnostics.filter(({ code }) => code === "partial-rename");
+  expect(missed(refused.error.ranges)).toContain(source.indexOf("W c"));
+  expect(warnings.map(({ range }) => range)).toEqual([...(refused.error.ranges ?? [])]);
+  const next = apply(project, candidate.value, "draft");
+  assert(next.ok);
+  const text = next.value.serialize()[0]?.text;
+  expect(text).toContain("reg Word {");
+  expect(text).toContain('addrmap alone {Word a;a.f->desc="W";}');
+  expect(text).toContain("`define M W c;");
+});
+test.each([
+  ["field A {};reg Unused {field B {};A p;};", "A", "A p"],
+  ["field B {};reg Unused {field A {};B p;};", "A", "B p"],
+  ["reg Unused {field A {};field B {};};", "A", "A {"],
+])("a new name that another declaration has is refused in %j", (unused, name, place) => {
+  const source = `${unused}addrmap top {reg {field {} f;} r0;};`;
+  const project = opened(source, "top"),
+    target = nodesOf(project).find((n) => n.kind === "component" && n.name === name);
+  assert(target);
+  const result = prepare(project, [{ kind: "rename", target, name: "B" }]);
+  assert(!result.ok);
+  expect(result.error.code).toBe("rename-capture");
+  const [range] = result.error.ranges ?? [];
+  expect(range?.start).toBe(source.indexOf(place));
+});
+
 /** A map without the names of its instances. A reference is the place of its target in the map. */
 function shapeOf(map: RegisterMap) {
   const all = [...map.walk()];
@@ -221,8 +265,8 @@ function shapeOf(map: RegisterMap) {
       .sort(),
   ]);
 }
-test("a rename is complete also in a component without an instance, and is refused only if it cannot be", () => {
-  const seen = { complete: 0, refused: 0 };
+test("a rename is complete also in components without an instance", () => {
+  let count = 0;
   const probed = (text: string) =>
     compile(text + "addrmap probe {Unused u;Rest s;top t;};", { top: "probe" });
   for (let seed = 0; seed < 60; seed++) {
@@ -233,20 +277,14 @@ test("a rename is complete also in a component without an instance, and is refus
     for (const target of nodesOf(project)) {
       if (target.kind === "assignment" || !("name" in target)) continue;
       if (!/^[a-d]$/.test(target.name ?? "")) continue;
-      const [complete, partial] = [renamed(project, target), renamed(project, target, true)];
-      assert(partial.ok);
-      const after = probed(partial.value);
+      const result = renamed(project, target);
+      assert(result.ok, `${text}: ${target.range.start}`);
+      const after = probed(result.value);
       const isSame =
         after.status === "valid" && Bun.deepEquals(shapeOf(after.map), shapeOf(before.map));
-      seen[complete.ok ? "complete" : "refused"]++;
-      const result = complete.ok || complete.error.code;
-      expect({ text, seed, range: target.range, result }).toEqual({
-        text,
-        seed,
-        range: target.range,
-        result: isSame || "incomplete-rename",
-      });
+      expect({ text, seed, range: target.range, isSame }).toMatchObject({ isSame: true });
+      count++;
     }
   }
-  expect(Math.min(seen.complete, seen.refused)).toBeGreaterThan(20);
+  expect(count).toBeGreaterThan(100);
 }, 60_000);

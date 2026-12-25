@@ -3,6 +3,7 @@ import {
   type ComponentNode,
   type EnumMemberNode,
   type InstanceNode,
+  type PropertyDeclarationNode,
   type SyntaxNode,
 } from "../syntax/index.js";
 import type { SourceDocument } from "../project/index.js";
@@ -32,9 +33,11 @@ function levelsAt(document: SourceDocument, offset: number): Level[] {
       levels.unshift(node);
   return levels;
 }
+/** Whether a name means a declaration, or "maybe" if the source alone does not tell. */
+export type Certainty = "yes" | "maybe" | "no";
 /**
- * Finds what a name means from the source alone, also in a component without an instance. Gives
- * undefined if a directive, a macro or a second declaration can change the answer.
+ * Finds what a name means from the source alone, also in a component without an instance. A
+ * directive, a macro or a second declaration can change the answer.
  */
 export class Scopes {
   constructor(private readonly documents: ReadonlyMap<string, SourceDocument>) {}
@@ -49,49 +52,77 @@ export class Scopes {
   private isWhole(level: Level) {
     return level === "root" ? !this.nodesOf(level).some((n) => n.recovered) : !level.recovered;
   }
-  /** The declarations that a type name can mean. More than one if a directive can choose. */
+  /** The declarations that a type name can mean, and whether there can be no other one. */
   private typesAt(range: SourceRange, name: string) {
     const levels = this.levelsAt(range),
       all: SyntaxNode[] = [];
+    let isWhole = true;
     search: for (const find of [typesIn, anonymousIn])
       for (const level of levels) {
         const found = find(this.nodesOf(level), name);
         all.push(...found);
+        isWhole &&= this.isWhole(level);
         if (this.isWhole(level) && found.some((node) => isBefore(node, range))) break search;
       }
     const early = all.filter((node) => isBefore(node, range) !== false);
-    return early.length ? early : all;
+    return { types: early.length ? early : all, isCertain: isWhole && early.length === 1 };
   }
-  /** The component that an instance has as its type. */
-  componentOf(instance: InstanceNode): ComponentNode | undefined {
+  private meansType(range: SourceRange, name: string, test: (type: SyntaxNode) => boolean) {
+    const { types, isCertain } = this.typesAt(range, name);
+    if (!types.some(test)) return "no";
+    return isCertain ? "yes" : "maybe";
+  }
+  /** Whether the same body has another type, instance or parameter with the name of a declaration. */
+  isRepeated(node: SyntaxNode): boolean {
+    const { documentId, start } = node.range;
+    if (!("name" in node) || !node.name) return false;
+    const level = this.levelsAt(node.range).find((l) => l === "root" || l.range.start < start);
+    if (!level || !this.isWhole(level)) return false;
+    const isInstance = node.kind === "instance";
+    if (isInstance && level !== "root" && level.parameters.some((p) => p.name === node.name))
+      return true;
+    const all = (isInstance ? instancesIn : typesIn)(this.nodesOf(level), node.name);
+    return all.includes(node) && all.some((n) => n !== node && n.range.documentId === documentId);
+  }
+  /** The component that an instance has as its type, if only one can be it. */
+  componentOf(instance: InstanceNode) {
     const document = this.documents.get(instance.documentId);
     const owner = document && pathAt(document, instance.range.start).at(-2);
-    if (owner?.kind === "component" && owner.instances.includes(instance)) return owner;
-    const [type, other] = this.typesAt(instance.range, instance.typeName);
-    return !other && type?.kind === "component" ? type : undefined;
+    if (owner?.kind === "component" && owner.instances.includes(instance))
+      return { component: owner, isCertain: true };
+    const { types, isCertain } = this.typesAt(instance.range, instance.typeName);
+    const [type, other] = types;
+    return !other && type?.kind === "component" ? { component: type, isCertain } : undefined;
   }
-  /** What the last name of a path means, or "nothing" if the source has no such instance. */
-  at(range: SourceRange, [head = "", ...tail]: readonly string[]) {
+  /** Whether the last name of a path means an instance. */
+  path(
+    range: SourceRange,
+    [head = "", ...tail]: readonly string[],
+    target: InstanceNode,
+  ): Certainty {
     const [own] = this.levelsAt(range);
-    if (!own || !this.isWhole(own)) return;
-    let [found, other] = instancesIn(this.nodesOf(own), head);
+    if (!own || !this.isWhole(own)) return "maybe";
+    let [found, other] = instancesIn(this.nodesOf(own), head),
+      isCertain = true;
     for (const name of tail) {
-      const component = found?.kind === "instance" ? this.componentOf(found) : undefined;
-      if (other || !component || component.recovered) return;
-      [found, other] = instancesIn(component.body, name);
-      if (!found) return "nothing";
+      const type = found?.kind === "instance" ? this.componentOf(found) : undefined;
+      if (other || !type || type.component.recovered) return "maybe";
+      isCertain &&= type.isCertain;
+      [found, other] = instancesIn(type.component.body, name);
+      if (!found) return "no";
     }
-    return other ? undefined : found;
+    if (!found || other) return "maybe";
+    if (found !== target) return "no";
+    return isCertain ? "yes" : "maybe";
   }
-  /** Whether a name at this place can mean a type, which no nearer one hides. */
-  reachesType(range: SourceRange, name: string, type: SyntaxNode): boolean {
-    return this.typesAt(range, name).includes(type);
+  /** Whether a name at this place means a type, which no nearer one hides. */
+  type(range: SourceRange, name: string, type: SyntaxNode): Certainty {
+    return this.meansType(range, name, (found) => found === type);
   }
-  /** Whether a type name at this place can mean an anonymous component by its first instance. */
-  reachesAnonymous(range: SourceRange, instance: InstanceNode): boolean {
-    return this.typesAt(range, instance.name).some(
-      (n) => n.kind === "component" && n.instances[0] === instance,
-    );
+  /** Whether a type name at this place means an anonymous component by its first instance. */
+  anonymous(range: SourceRange, instance: InstanceNode): Certainty {
+    const isOwner = (n: SyntaxNode) => n.kind === "component" && n.instances[0] === instance;
+    return this.meansType(range, instance.name, isOwner);
   }
   /** Whether a name in a value means an instance or a parameter, and so not an enumeration. */
   isHidden(range: SourceRange, name: string): boolean {
@@ -99,17 +130,32 @@ export class Scopes {
     if (!own || own === "root" || own.recovered) return false;
     return own.parameters.some((p) => p.name === name) || instancesIn(own.body, name).length > 0;
   }
-  /** Whether a name at this place can mean an instance. Only a signal is visible in inner bodies. */
-  reachesInstance(range: SourceRange, instance: InstanceNode): boolean {
-    const [own, ...outer] = this.levelsAt(range);
-    const has = (level: Level) =>
-      instancesIn(this.nodesOf(level), instance.name).includes(instance);
-    if (own && has(own)) return true;
-    const kind = instance.componentKind ?? this.componentOf(instance)?.componentKind;
-    return (kind === undefined || kind === "signal") && outer.some(has);
+  /** Whether a name at this place means an instance. Only a signal is visible in inner bodies. */
+  instance(range: SourceRange, instance: InstanceNode): Certainty {
+    const { name } = instance;
+    const [own, ...outer] = this.levelsAt(range).map((level) => ({
+      isWhole: this.isWhole(level),
+      found: instancesIn(this.nodesOf(level), name),
+      isParameter: level !== "root" && level.parameters.some((p) => p.name === name),
+    }));
+    if (own?.found.includes(instance))
+      return own.isWhole && own.found.length === 1 && !own.isParameter ? "yes" : "maybe";
+    const kind = instance.componentKind ?? this.componentOf(instance)?.component.componentKind;
+    if (kind !== undefined && kind !== "signal") return "no";
+    const last = outer.findIndex(({ found }) => found.includes(instance));
+    if (last < 0) return "no";
+    const inner = own ? [own, ...outer.slice(0, last)] : [];
+    const isOnly = inner.every((l) => l.isWhole && !l.found.length && !l.isParameter);
+    const { isWhole = false, found = [] } = outer[last] ?? {};
+    return kind && isOnly && isWhole && found.length === 1 ? "yes" : "maybe";
   }
-  /** Whether a name after `::` can mean a member of an enumeration. */
-  reachesMember(range: SourceRange, type: string, member: EnumMemberNode): boolean {
-    return this.typesAt(range, type).some((n) => n.children.includes(member));
+  /** Whether the name of a property means this declaration. All of them are in the root. */
+  property({ name }: PropertyDeclarationNode): Certainty {
+    const all = this.nodesOf("root").filter((n) => n.kind === "property" && n.name === name);
+    return all.length === 1 ? "yes" : "maybe";
+  }
+  /** Whether a name after `::` means a member of an enumeration. */
+  member(range: SourceRange, type: string, member: EnumMemberNode): Certainty {
+    return this.meansType(range, type, (found) => found.children.includes(member));
   }
 }

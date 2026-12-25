@@ -20,22 +20,37 @@ import type { ExternalProperty } from "../elaborate/index.js";
 import type { TextEdit, EditError } from "./types.js";
 import type { Appended, Assignment } from "./insertion.js";
 import type { InstanceList } from "./removal.js";
+import type { Rename } from "./rename.js";
 
 export type Outcome<T = void> = Result<T, EditError>;
-export const failure = (code: string, message: string) => err({ code, message });
+export const failure = (code: string, message: string, ranges?: readonly SourceRange[]) =>
+  err(ranges?.length ? { code, message, ranges } : { code, message });
 export const sameRange = (a: SourceRange, b: SourceRange) =>
   a.documentId === b.documentId && a.start === b.start && a.end === b.end;
-export function translated(range: SourceRange, edits: readonly TextEdit[]) {
-  let delta = 0;
-  for (const edit of edits) {
-    if (edit.documentId !== range.documentId) continue;
-    if (edit.end <= range.start) delta += edit.text.length - (edit.end - edit.start);
-    else if (edit.start >= range.end) break;
-    else if (sameRange(edit, range))
-      return { ...range, start: range.start + delta, end: range.start + delta + edit.text.length };
-    else return;
+/** Tells where a place is after the edits, which are sorted and do not overlap. */
+export class Shifts {
+  private readonly moves = new Map<string, { edit: TextEdit; shift: number }[]>();
+  constructor(edits: readonly TextEdit[]) {
+    for (const edit of edits) {
+      const known = this.moves.get(edit.documentId) ?? [];
+      const shift = (known.at(-1)?.shift ?? 0) + edit.text.length - (edit.end - edit.start);
+      known.push({ edit, shift });
+      this.moves.set(edit.documentId, known);
+    }
   }
-  return { ...range, start: range.start + delta, end: range.end + delta };
+  /** The distance that an offset moves, and the first edit that does not end before it. */
+  at({ documentId, start }: SourceRange) {
+    const known = this.moves.get(documentId) ?? [],
+      next = countLeading(known, ({ edit }) => edit.end <= start);
+    return { shift: known[next - 1]?.shift ?? 0, edit: known[next]?.edit };
+  }
+  /** Undefined for a text that an edit changed in part. */
+  translated(range: SourceRange): SourceRange | undefined {
+    const { shift, edit } = this.at(range),
+      start = range.start + shift;
+    if (!edit || edit.start >= range.end) return { ...range, start, end: range.end + shift };
+    return sameRange(edit, range) ? { ...range, start, end: start + edit.text.length } : undefined;
+  }
 }
 export function indentation(text: string, pos: number) {
   const line = text.slice(text.lastIndexOf("\n", pos - 1) + 1, pos);
@@ -99,6 +114,7 @@ export class Changes {
   readonly edits: TextEdit[] = [];
   /** The new assignments of each body, whose places depend on each other. */
   readonly added = new Map<SyntaxNode, Assignment[]>();
+  readonly renames: Rename[] = [];
   /** The new statements at the end of each body, or of a document. */
   readonly appended = new Map<SyntaxNode | SourceDocument, Appended>();
   /** The statement of each instance that a command deletes. */

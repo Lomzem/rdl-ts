@@ -6,6 +6,8 @@ import type { Project } from "../project/index.js";
 export interface EditError {
   readonly code: string;
   readonly message: string;
+  /** The places in the source that are the reason, for example the names that a rename misses. */
+  readonly ranges?: readonly SourceRange[];
 }
 export interface TextEdit extends SourceRange {
   readonly text: string;
