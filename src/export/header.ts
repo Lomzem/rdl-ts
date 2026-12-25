@@ -13,6 +13,7 @@ function sanitize(s: string) {
   return /^[A-Z]/u.test(name) ? name : "RDL_" + name;
 }
 function msbFirst(map: RegisterMap, reg: RegInstance) {
+  for (const f of reg.children) if (f.kind === "field" && f.lsb !== f.msb) return f.lsb > f.msb;
   for (let p = map.parentOf(reg); p; p = map.parentOf(p)) {
     if (p.kind !== "addrmap") continue;
     const prop = p.properties.msb0;

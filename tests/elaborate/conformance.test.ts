@@ -361,6 +361,42 @@ describe("independent SystemRDL conformance fixtures", () => {
     rejects(design(4), "address.alignment");
     expect(errors(analyze(design(8)))).toEqual([]);
   });
+  test("10.7.1 a register can differ from its map in bit order, but not in itself", () => {
+    const register = (ranges: string) => analyze(`addrmap top {lsb0;reg {${ranges}} ctrl;};`);
+    const report = register("field {} a[8:11];field {} b[4];");
+    assert(report.status === "valid");
+    expect(find(report, "b")).toMatchObject({ lsb: 7, msb: 4 });
+    expect(report.diagnostics).toMatchObject([{ code: "field.bit-order", severity: "warning" }]);
+    expect(errors(register("field {} a[0:3];field {} b[7:4];"))).toEqual(["field.bit-order"]);
+  });
+  test("warns about each place that systemrdl-compiler computes in another way", () => {
+    const warnings = (body: string) => {
+      const report = analyze(`reg T {field {} f;};addrmap top {${body}};`);
+      expect(report.status).toBe("valid");
+      return report.diagnostics.map(({ code, severity, message }) => [code, severity, message]);
+    };
+    const place = (code: string, what: string, own: string, other: string) => [
+      code + ".tool-dependent",
+      "warning",
+      `The ${what} is ${own}, but systemrdl-compiler gives ${other}.`,
+    ];
+    expect(warnings("T a[2] += 16;T b;T c @0x40;")).toEqual([
+      place("address", "offset of 'b'", "0x14", "0x20"),
+    ]);
+    expect(warnings("T a[2] += 16;T b %= 32;")).toEqual([]);
+    expect(warnings("regfile {T a @0x20;T b @0;} block;T c;")).toEqual([]);
+    expect(warnings("regfile {T a[2] += 16;} block[2];")).toEqual([
+      place("address", "stride of 'block'", "0x14", "0x20"),
+    ]);
+    const wide = "reg {regwidth=64;field {sw=r;} f;} wide @0;reg {field {sw=w;hw=r;} f;} low @0;";
+    expect(warnings(`regfile {${wide}} block;T b;`)).toEqual([
+      place("address", "offset of 'b'", "0x8", "0x4"),
+    ]);
+    expect(warnings("reg {field {} a[0:3];} x;T y;")).toEqual([
+      place("field", "position of 'f'", "[31:31]", "[0:0]"),
+    ]);
+    expect(warnings("lsb0=false;reg {field {} a[0:3];} x;T y;")).toEqual([]);
+  });
   test("13.4 a nested address map has its own bit order", () => {
     const report = analyze("reg T {field {} f;};addrmap top {msb0;T a;addrmap {T b;} inner;};");
     assert(report.status === "valid");

@@ -92,6 +92,12 @@ test("msb0 maps convert single-bit and multi-bit positions to C shifts", () => {
   expect(header).toContain("_FIRST_SHIFT 0x0ULL");
   expect(header).toContain("_NEXTBITS_SHIFT 0x1ULL");
 });
+test("a register with its own bit order keeps it in C shifts", () => {
+  const map = mapOf("addrmap top {reg {field {} a[7:4];} low;reg {field {} b[0:3];} high;};");
+  const header = unwrap(toCHeader(map));
+  expect(header).toContain("LOW_A_SHIFT 0x4ULL");
+  expect(header).toContain("HIGH_B_SHIFT 0x1cULL");
+});
 test("a top-level enum remains in JSON even without a field encoding", () => {
   const map = mapOf("enum E {item=1;};addrmap top #(E P=E::item){reg {field{} f;} ctrl;};");
   expect(toJson(map).roots[0]?.enums.E).toMatchObject({

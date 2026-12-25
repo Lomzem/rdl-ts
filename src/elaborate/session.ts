@@ -3,6 +3,7 @@ import {
   freezeNew,
   provenanceForRange,
   type Diagnostic,
+  type DiagnosticSeverity,
   type CoverageGap,
   type SourceRange,
   type SourceProvenance,
@@ -137,13 +138,22 @@ export class Session {
     this.exhausted = true;
     return false;
   }
-  report(code: string, message: string, range?: SourceRange, gap = false) {
+  warn(code: string, message: string, { range }: SyntaxNode) {
+    this.report(code, message, range, false, "warning");
+  }
+  report(
+    code: string,
+    message: string,
+    range?: SourceRange,
+    gap = false,
+    severity: DiagnosticSeverity = "error",
+  ) {
     if (this.exhausted) return;
     const provenance = range && this.provenance(range);
     this.diagnose({
       code,
       message,
-      severity: "error",
+      severity,
       phase: code.startsWith("resource.") ? "resource" : "semantic",
       range: provenance?.range,
       provenance,

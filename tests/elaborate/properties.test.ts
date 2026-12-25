@@ -86,8 +86,9 @@ test("address diagnostics identify every illegal pair, excluding aliases and com
       const { text, regions } = design(inputs, valid);
       const report = compile(text);
       if (valid) assert(report.status === "valid", text);
+      const known = new Set(["address.overlap", "alias.target", "address.tool-dependent"]);
       assert(
-        report.diagnostics.every((d) => d.code === "address.overlap" || d.code === "alias.target"),
+        report.diagnostics.every((d) => known.has(d.code)),
         text,
       );
       const actual: string[] = [];

@@ -139,7 +139,6 @@ test("arrays remain compact and contribute stride to allocation", () => {
   const report = valid(
     "addrmap top { reg {field {} f;} words[1000000] += 8; reg {field {} f;} tail; };",
   );
-  expect(report.diagnostics).toEqual([]);
   expect(report.map.roots[0]?.children).toHaveLength(2);
   expect(report.map.find("top.words")?.dimensions).toEqual([1000000n]);
   expect(report.map.find("top.tail")).toMatchObject({ address: 7999996n });
