@@ -73,6 +73,8 @@ export interface Draft {
   settled: boolean;
   /** The positions from the source, if it gives a range. */
   plainRange?: { readonly left: bigint; readonly right: bigint };
+  /** False if `ispresent` is false here or in an outer instance. Known after `inherit`. */
+  present: boolean;
   external: boolean;
   alias?: string;
   primary?: Draft;

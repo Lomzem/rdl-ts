@@ -28,6 +28,7 @@ export function inherit(run: Session) {
   const signals = collect(run, "field_reset");
   collect(run, "cpuif_reset");
   for (const d of run.paths.values()) {
+    d.present = flag(d, "ispresent") && d.parent?.present !== false;
     if (d.kind === "signal" && !flag(d, "async") && !flag(d, "sync"))
       setProperty(d, "sync", derivedTrue);
     if (d.kind !== "field") continue;

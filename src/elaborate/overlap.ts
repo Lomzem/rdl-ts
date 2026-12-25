@@ -1,4 +1,4 @@
-import { flag, member, type Session } from "./session.js";
+import { member, type Session } from "./session.js";
 import type { Draft } from "./types.js";
 const MAX_ADDRESS_OVERLAPS = 10_000;
 interface Interval {
@@ -9,6 +9,7 @@ interface Interval {
 function compare(a: Interval, b: Interval) {
   return Number(a.start - b.start);
 }
+const isPresent = (item: Draft) => item.present;
 /** What software can do with a field that it can only read or only write. */
 function directionOf(field: Draft) {
   const sw = member(field, "sw"),
@@ -35,7 +36,7 @@ function report(run: Session, code: string, current: Interval, other: Interval) 
 }
 export function checkFields(run: Session, fields: readonly Draft[]) {
   if (ascending(fields, true)) return;
-  const intervals = fields.map((item) => ({
+  const intervals = fields.filter(isPresent).map((item) => ({
     item,
     start: item.lsb < item.msb ? item.lsb : item.msb,
     end: 1n + (item.lsb > item.msb ? item.lsb : item.msb),
@@ -61,7 +62,7 @@ function registerAccess(item: Draft) {
   if (item.kind !== "reg") return;
   let access: "r" | "w" | undefined;
   for (const field of item.children) {
-    if (field.kind !== "field" || !flag(field, "ispresent")) continue;
+    if (field.kind !== "field" || !field.present) continue;
     const direction = directionOf(field);
     if (!direction || (access && access !== direction)) return;
     access = direction;
@@ -72,7 +73,7 @@ export function checkAddresses(run: Session, parent: Draft, items: Draft[]) {
   const memory = parent.kind === "mem";
   if (run.addressOverlaps > MAX_ADDRESS_OVERLAPS) return;
   if (ascending(items, false)) return;
-  const intervals = items.map((item) => ({
+  const intervals = items.filter(isPresent).map((item) => ({
     item,
     access: memory ? undefined : registerAccess(item),
     start: item.address,

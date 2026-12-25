@@ -333,6 +333,31 @@ test.each([
   expect(properties?.sticky).toMatchObject({ value: { value: own === "sticky;" } });
 });
 test.each([
+  ["an address overlap", "reg {field {} f;} a @0;reg {ispresent=false;field {} f;} b @0;"],
+  ["a field overlap", "reg {field {ispresent=false;} f[3:0];field {} g[3:0];} a;"],
+  ["field bounds", "reg {field {} g;field {ispresent=false;} f[40:40];} a;"],
+  ["an empty register", "reg {ispresent=false;} a;reg {field {} f;} b;"],
+  [
+    "a wide virtual register",
+    "external mem {memwidth=8;mementries=4;reg {ispresent=false;field {} f;} a[9];reg {regwidth=8;field {} f;} b @0;} m;",
+  ],
+  [
+    "a component in an absent one",
+    "regfile {ispresent=false;reg {field {} f[40:40];} a @0;reg {field {} f;} b @0;} g;reg {field {} f;} c;",
+  ],
+  [
+    "an offset that tools read differently",
+    "reg {field {} f;} a[2]+=16;reg {ispresent=false;field {} f;} b;",
+  ],
+  ["a bit order", "reg {field {} f[0:3];} a;reg {ispresent=false;field {} f;} b;"],
+])("an absent component causes no diagnostic for %s", (_, body) => {
+  valid(top(body));
+});
+test("an absent register still takes its address", () => {
+  const { map } = valid(top("reg {ispresent=false;field {} f;} a[4];reg {field {} f;} b;"));
+  expect(map.find("top.b")?.address).toBe(16n);
+});
+test.each([
   ["an address", "reg {field {} f;} c @E::B;"],
   ["a sum in an address", "reg {field {} f;} c @(E::B+4);"],
   ["a dimension", "reg {field {} f;} c[E::B];"],

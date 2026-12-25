@@ -174,7 +174,7 @@ function bridges(run: Session) {
   const shared = new Map<Draft["declaration"], Set<Draft>>();
   for (const d of run.paths.values()) {
     if (d.kind === "addrmap" && flag(d, "bridge")) {
-      const views = d.children.filter((c) => c.kind !== "signal" && flag(c, "ispresent"));
+      const views = d.children.filter((c) => c.kind !== "signal" && c.present);
       if (d.parent || views.length < 2 || views.some((c) => c.kind !== "addrmap"))
         run.report(
           "bridge.invalid",
@@ -182,7 +182,7 @@ function bridges(run: Session) {
           d.syntax.range,
         );
     }
-    if (d.kind !== "reg" || !flag(d, "shared") || !flag(d, "ispresent")) continue;
+    if (d.kind !== "reg" || !flag(d, "shared") || !d.present) continue;
     let view = d.parent;
     while (view?.parent && !flag(view.parent, "bridge")) view = view.parent;
     if (!view?.parent || view.kind !== "addrmap") {
@@ -200,6 +200,7 @@ function bridges(run: Session) {
 export function validate(run: Session) {
   bridges(run);
   for (const d of run.paths.values()) {
+    if (!d.present) continue;
     properties(run, d);
     if (d.kind === "field") field(run, d);
     if (d.alias) alias(run, d);

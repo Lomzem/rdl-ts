@@ -59,7 +59,7 @@ function registerOrder(run: Session, d: Draft, fields: readonly Draft[], map: bo
     own ??= msb0;
   }
   if (own === undefined) return map;
-  if (own !== map)
+  if (own !== map && d.present)
     run.warn("field.bit-order", "The register and its address map differ in bit order.", d.syntax);
   return own;
 }
@@ -76,7 +76,11 @@ function position(run: Session, d: Draft, f: Draft, next: bigint, msb0: boolean)
   }
   const low = f.lsb < f.msb ? f.lsb : f.msb,
     high = f.lsb > f.msb ? f.lsb : f.msb;
-  if (low < 0n || high >= int(d, "regwidth") || width < 1n)
+  if (f.present) checkPosition(run, d, f, low, high);
+  return msb0 ? low - 1n : high + 1n;
+}
+function checkPosition(run: Session, d: Draft, f: Draft, low: bigint, high: bigint) {
+  if (low < 0n || high >= int(d, "regwidth") || int(f, "fieldwidth", 1n) < 1n)
     run.report("field.bounds", "Field lies outside its register.", f.syntax.range);
   const access = int(d, "accesswidth");
   if (
@@ -86,7 +90,6 @@ function position(run: Session, d: Draft, f: Draft, next: bigint, msb0: boolean)
     low / access !== high / access
   )
     run.warn("field.accesswidth", "Writable field crosses an access subword boundary.", f.syntax);
-  return msb0 ? low - 1n : high + 1n;
 }
 function registerLayout(run: Session, d: Draft, map: boolean) {
   const width = int(d, "regwidth", 32n),
@@ -116,7 +119,7 @@ function registerLayout(run: Session, d: Draft, map: boolean) {
   let next = msb0 ? width - 1n : 0n;
   for (const field of fields) next = position(run, d, field, next, msb0);
   checkFields(run, fields);
-  if (!fields.length)
+  if (!fields.length && d.present)
     run.report("component.empty", "A register must contain fields.", d.declaration.range);
 }
 function memory(run: Session, d: Draft, registers: Draft[]) {
@@ -133,12 +136,13 @@ function memory(run: Session, d: Draft, registers: Draft[]) {
   d.size = entry * entries;
   if (!d.external) run.report("memory.external", "Memories must be external.", d.syntax.range);
   for (const r of registers) {
+    if (!r.present) continue;
     if (r.size > entry)
       run.report("memory.regwidth", "Virtual register exceeds a memory entry.", r.syntax.range);
     if (r.address + r.occupiedSize > d.size)
       run.report("memory.bounds", "Virtual register exceeds memory capacity.", r.syntax.range);
     for (const f of r.children) {
-      if (f.kind !== "field") continue;
+      if (f.kind !== "field" || !f.present) continue;
       if (f.lsb >= width || f.msb >= width)
         run.report("memory.fieldwidth", "Virtual field exceeds memory width.", f.syntax.range);
       if (member(f, "sw") !== member(d, "sw"))
@@ -167,7 +171,7 @@ function container(run: Session, d: Draft, mode: string, alignment: bigint) {
     const syntax = child.syntax;
     if (syntax.kind !== "instance") continue;
     const stride = numberOf(run, d.scope, syntax.stride);
-    if (stride !== undefined && stride < child.size)
+    if (stride !== undefined && stride < child.size && child.present)
       run.report(
         virtual ? "memory.stride" : "array.stride",
         "Stride is smaller than the element size.",
@@ -184,7 +188,7 @@ function container(run: Session, d: Draft, mode: string, alignment: bigint) {
     const least = requested !== undefined && requested > alignment ? requested : alignment;
     allocations.push({ child, address, stride, least });
     child.address = address ?? align(next, child, child.size, child.occupiedSize, mode, least);
-    if (alignment > 0n && child.address % alignment !== 0n)
+    if (alignment > 0n && child.address % alignment !== 0n && child.present)
       run.report(
         "address.alignment",
         "Address must be a multiple of the alignment of its container.",
@@ -198,7 +202,7 @@ function container(run: Session, d: Draft, mode: string, alignment: bigint) {
   if (virtual) return memory(run, d, items);
   d.size = size;
   if (otherSize !== size) d.otherSize = otherSize;
-  if (!items.length)
+  if (!items.length && d.present)
     run.report("component.empty", "Expected addressable components.", d.declaration.range);
 }
 export function layout(run: Session, d: Draft, msb0 = false, mode = "regalign", alignment = 1n) {

@@ -99,7 +99,7 @@ export function checkReference(
   if (!run.udps.has(name)) hardwareReference(run, d, target, name, v);
   if (componentKinds.has(expected) && target.kind !== expected)
     run.report("reference.type", "Expected a " + expected + " reference.", d.syntax.range);
-  if (flag(d, "ispresent") && !flag(target, "ispresent"))
+  if (!target.present)
     run.report(
       "reference.absent",
       "Reference targets absent instance '" + path + "'.",

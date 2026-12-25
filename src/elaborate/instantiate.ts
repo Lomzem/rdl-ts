@@ -118,6 +118,7 @@ function instantiate(
     bound: 0,
     settled: false,
     plainRange: plainRange(run, syntax),
+    present: true,
     external,
     properties: defaults(kind, name),
     assigned: [],
