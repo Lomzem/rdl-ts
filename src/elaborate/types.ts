@@ -76,6 +76,8 @@ export interface Draft {
   /** False if `ispresent` is false here or in an outer instance. Known after `inherit`. */
   present: boolean;
   external: boolean;
+  /** What a regfile with a storage keyword makes of `external` for everything in it (12.2 f). */
+  imposed?: boolean;
   alias?: string;
   primary?: Draft;
   interruptType?: FieldInstance["interruptType"];

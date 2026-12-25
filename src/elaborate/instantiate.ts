@@ -101,9 +101,9 @@ function instantiate(
   const local = new Scope(definition?.scope ?? caller),
     path = parent ? parent.path + "." + name : name;
   const storage = syntax.storage ?? decl.storage;
-  const external = storage
-    ? storage === "external"
-    : !!parent && parent.external && ["reg", "mem", "regfile"].includes(parent.kind);
+  const own = storage ? storage === "external" : undefined,
+    imposed = ["reg", "regfile"].includes(kind) ? parent?.imposed : undefined;
+  const inherited = !!parent && parent.external && ["reg", "mem", "regfile"].includes(parent.kind);
   const d: Draft = {
     name,
     path,
@@ -119,7 +119,8 @@ function instantiate(
     settled: false,
     plainRange: plainRange(run, syntax),
     present: true,
-    external,
+    external: imposed ?? own ?? inherited,
+    imposed: kind === "regfile" ? (imposed ?? own) : undefined,
     properties: defaults(kind, name),
     assigned: [],
     children: none,
@@ -135,7 +136,7 @@ function instantiate(
   if (syntax.kind === "instance" && syntax.alias) {
     d.alias = syntax.alias;
     d.primary = run.paths.get((parent ? parent.path + "." : "") + syntax.alias);
-    if (!storage && d.primary) d.external = d.primary.external;
+    if ((imposed ?? own) === undefined && d.primary) d.external = d.primary.external;
   }
   parameters(run, d, caller);
   register(run, local, body);

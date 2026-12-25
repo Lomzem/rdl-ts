@@ -388,3 +388,17 @@ test.each([
 ])("%s: %s enables a write that cannot occur", (code, properties) => {
   expect(codes(top(`reg {field {${properties}} f;} ctrl;`))).toEqual([code]);
 });
+test("12.2 the storage of the outermost regfile applies to every register in it", () => {
+  const { map } = valid(
+    top(
+      "external regfile {internal reg {field {} f;} a;internal regfile {" +
+        word +
+        "} in;} ext;internal regfile {external reg {field {} f;} a;} own;" +
+        "regfile {external reg {field {} f;} a;" +
+        word +
+        "} free;",
+    ),
+  );
+  const external = [...map.registers()].filter((r) => r.external).map((r) => r.path);
+  expect(external).toEqual(["top.ext.a", "top.ext.in.ctrl", "top.free.a"]);
+});
