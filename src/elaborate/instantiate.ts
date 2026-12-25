@@ -142,7 +142,7 @@ function instantiate(
   run.paths.add(d);
   if (syntax.kind === "instance" && syntax.alias) {
     d.alias = syntax.alias;
-    d.primary = run.paths.get((parent ? parent.path + "." : "") + syntax.alias);
+    d.primary = run.paths.child(parent, syntax.alias);
     if ((imposed ?? own) === undefined && d.primary) d.external = d.primary.external;
   }
   parameters(run, d, caller);

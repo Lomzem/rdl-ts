@@ -29,11 +29,17 @@ export function identifier(node: SyntaxNode) {
     return node.instances[0]?.nameRange ?? node.range;
   return node.nameRange ?? node.range;
 }
-export function instancePath(s: Scope, name: string): string | undefined {
+/** Finds what a name stands for as an instance, which can come later in the source. */
+export function placeOf(s: Scope, name: string) {
   for (let current: Scope | undefined = s; current; current = current.parent) {
-    if (current.name(name)?.instance) return current.owner ? current.owner.path + "." + name : name;
-    if (current.owner?.name === name) return current.owner.path;
+    if (current.name(name)?.instance) return { outer: current.owner, name };
+    if (current.owner?.name === name) return { outer: current.owner.parent, name };
   }
+}
+export function pathTo(outer: Draft | undefined, name: string) {
+  const names = [name];
+  for (let d = outer; d; d = d.parent) names.push(d.name);
+  return names.reverse().map((key) => ({ name: key }));
 }
 /** The time that a part of an elaboration takes, in the time of one instance. */
 export const COST = {

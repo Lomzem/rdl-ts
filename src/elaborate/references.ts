@@ -76,27 +76,25 @@ export function checkReference(
     return;
   }
   if (v.kind !== "reference") return;
-  let path = "";
-  for (const segment of v.path) {
-    path += (path ? "." : "") + segment.name;
-    const { indices } = segment;
-    if (!indices || !run.spend(COST.step + path.length * COST.character)) continue;
-    const a = run.paths.get(path);
+  let target: Draft | undefined;
+  for (const [i, { name: part, indices }] of v.path.entries()) {
+    if (!run.spend(COST.scope)) return;
+    target = i && !target ? undefined : run.paths.child(target, part);
+    if (!target || !indices || !run.spend(indices.length * COST.step)) continue;
+    const { dimensions } = target;
     if (
-      a &&
-      (indices.length !== a.dimensions.length ||
-        indices.some((x, i) => x >= (a.dimensions[i] ?? 0n)))
+      indices.length !== dimensions.length ||
+      indices.some((index, k) => index >= (dimensions[k] ?? 0n))
     )
       run.report("reference.index", "Array index is outside its dimensions.", d.syntax.range);
   }
-  if (!run.spend(v.path.length * COST.scope)) return;
-  const target = run.paths.get(path);
+  const path = () => v.path.map((part) => part.name).join(".");
   if (!target)
-    return run.report("reference.missing", "Unknown target '" + path + "'.", d.syntax.range);
+    return run.report("reference.missing", "Unknown target '" + path() + "'.", d.syntax.range);
   if (v.property && !exists(run, target, v.property))
     run.report(
       "reference.property",
-      "No referenceable property '" + v.property + "' on '" + path + "'.",
+      "No referenceable property '" + v.property + "' on '" + path() + "'.",
       d.syntax.range,
     );
   if (!run.udps.has(name)) hardwareReference(run, d, target, name, v);
@@ -105,7 +103,7 @@ export function checkReference(
   if (!target.present)
     run.report(
       "reference.absent",
-      "Reference targets absent instance '" + path + "'.",
+      "Reference targets absent instance '" + path() + "'.",
       d.syntax.range,
     );
 }

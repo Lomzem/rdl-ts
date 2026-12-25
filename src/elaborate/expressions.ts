@@ -14,7 +14,16 @@ import {
   type RdlValue,
   type EnumMemberValue,
 } from "../values/index.js";
-import { COST, lookup, identifier, instancePath, parameterScope, type Session } from "./session.js";
+import {
+  COST,
+  lookup,
+  identifier,
+  parameterScope,
+  pathTo,
+  placeOf,
+  type Session,
+} from "./session.js";
+import type { Draft } from "./types.js";
 import { convert, literal, members } from "./structs.js";
 import type { Scope } from "./scope.js";
 import { ADDRESS_LIMIT } from "./allocation.js";
@@ -78,8 +87,8 @@ export function enumeration(run: Session, s: Scope, node: EnumNode) {
 }
 function resolve(run: Session, s: Scope, name: string, typeOnly: boolean): RdlValue | undefined {
   if (!typeOnly) {
-    const path = instancePath(s, name);
-    if (path) return { kind: "reference", path: path.split(".").map((key) => ({ name: key })) };
+    const place = placeOf(s, name);
+    if (place) return { kind: "reference", path: pathTo(place.outer, name) };
   }
   const found = lookup(s, name, typeOnly);
   if (found?.node.kind === "enum") {
@@ -176,7 +185,8 @@ export function numberOf(run: Session, s: Scope, e?: ExpressionSyntax) {
   if (v) run.report("layout.integer", "Expected an integer.", e?.range);
 }
 interface Selection {
-  path?: string;
+  /** Has no draft if no instance exists yet. */
+  instance?: { readonly draft?: Draft };
   type?: string;
 }
 function indexName(
@@ -194,11 +204,11 @@ function indexName(
       run.use(name, p.nameRange ?? p.range, range);
       return { type: p.type.replace(/\[\]$/u, "") };
     }
-    const path = instancePath(s, name);
-    if (path) {
-      const actual = run.paths.get(path);
-      if (actual) run.use(name, identifier(actual.syntax), range);
-      return { path };
+    const place = placeOf(s, name);
+    if (place) {
+      const draft = run.paths.child(place.outer, name);
+      if (draft) run.use(name, identifier(draft.syntax), range);
+      return { instance: { draft } };
     }
   }
   const found = lookup(s, name, typeOnly);
@@ -227,11 +237,11 @@ export function indexExpression(
         if (udp?.range) run.use(ast.name, udp.range, ast.nameRange);
         break;
       }
-      if (base.path) {
-        const path = base.path + "." + ast.name,
-          target = run.paths.get(path);
-        if (target) run.reference(ast.name, identifier(target.syntax), ast.nameRange);
-        return { path };
+      if (base.instance) {
+        const outer = base.instance.draft;
+        const draft = outer && run.paths.child(outer, ast.name);
+        if (draft) run.reference(ast.name, identifier(draft.syntax), ast.nameRange);
+        return { instance: { draft } };
       }
       const type = base.type ?? "",
         node = lookup(s, type, ast.operator === "::")?.node;

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { heapStats } from "bun:jsc";
 import assert from "node:assert/strict";
 import { open, type ProjectInput, type PropertyValue } from "../../src/index.js";
 function analyze(text: string, extra: Partial<ProjectInput> = {}) {
@@ -390,6 +391,22 @@ test.each([
 ])("the limit also stops repeated work without instances: %s", (_name, text) => {
   const { diagnostics } = analyze(text, { limits: { repeatedInstances: 1_000 } });
   expect(diagnostics.filter((d) => d.phase === "resource")).toHaveLength(1);
+});
+test("a long name takes memory once, and not for each instance below it", () => {
+  const text = (name: string) =>
+    "regfile T0 {reg {field {} a;field {next=a;} b;} q;};" +
+    list(10, (i) => `regfile T${i + 1} {T${i} a;T${i} b;};`) +
+    `addrmap top {T10 ${name};};`;
+  const used = () => {
+    Bun.gc(true);
+    const { heapSize, extraMemorySize } = heapStats();
+    return heapSize + extraMemorySize;
+  };
+  analyze(text("whole"));
+  const before = used();
+  const result = analyze(text("n".repeat(10_000)));
+  expect(used() - before).toBeLessThan(60_000_000);
+  expect(result.status).toBe("valid");
 });
 test("a use of a parameter takes the same time in a long parameter list", () => {
   const count = 20_000;

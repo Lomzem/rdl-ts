@@ -10,15 +10,7 @@ import type { AssignmentNode, ExpressionNode, ExpressionSyntax } from "../syntax
 import { integerValue, reservedEnumValue, smallDecimal } from "../values/index.js";
 import { FieldProperties, unset } from "./field-properties.js";
 import { builtinProperties } from "./properties.js";
-import {
-  builtin,
-  COST,
-  enabled,
-  identifier,
-  instancePath,
-  value,
-  type Session,
-} from "./session.js";
+import { builtin, COST, enabled, identifier, placeOf, value, type Session } from "./session.js";
 import { evaluate, numberOf, toNumber } from "./expressions.js";
 import { convert } from "./structs.js";
 import type { Draft, Setter } from "./types.js";
@@ -238,8 +230,8 @@ export function dynamic(run: Session, s: Scope, node: AssignmentNode) {
       true,
     );
   if (head.kind !== "identifier") return;
-  const first = instancePath(s, head.name) ?? head.name;
-  let target = run.paths.get(first);
+  const place = placeOf(s, head.name);
+  let target = run.paths.child(place?.outer, head.name);
   if (target) {
     const definition = identifier(target.syntax);
     run.reference(head.name, definition, head.range);
@@ -252,7 +244,7 @@ export function dynamic(run: Session, s: Scope, node: AssignmentNode) {
   }
   for (const part of tail.reverse()) {
     if (!target) break;
-    target = run.paths.get(target.path + "." + part.name);
+    target = run.paths.child(target, part.name);
     if (target) run.reference(part.name, identifier(target.syntax), part.nameRange);
   }
   if (!target)

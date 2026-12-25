@@ -8,6 +8,7 @@ interface Name {
   instance?: InstanceNode;
   /** The component that declares the instance in its own statement. */
   inline?: ComponentNode;
+  draft?: Draft;
 }
 interface Tables {
   names?: Map<string, Name>;
@@ -20,7 +21,6 @@ const none: ReadonlyMap<string, never> = new Map<string, never>();
 /** The names that one component body declares. Most bodies declare nothing, so tables start absent. */
 export class Scope {
   private snapshot?: Scope;
-  /** The number of scopes around this one. */
   readonly depth: number;
   defaults: Defaults = none;
   constructor(
@@ -55,9 +55,12 @@ export class Scope {
     entry.inline = inline;
     return true;
   }
-  /** How many parameters have no value. */
   get unknownParameters() {
     return this.tables?.unknown ?? 0;
+  }
+  setDraft(draft: Draft) {
+    const entry = this.tables?.names?.get(draft.name);
+    if (entry) entry.draft = draft;
   }
   setParameter(name: string, value?: RdlValue) {
     const tables = this.shared();
@@ -83,7 +86,13 @@ export class Scope {
     const names = (this.shared().names ??= new Map<string, Name>());
     let entry = names.get(name);
     if (!entry) {
-      entry = { type: undefined, anonymous: undefined, instance: undefined, inline: undefined };
+      entry = {
+        type: undefined,
+        anonymous: undefined,
+        instance: undefined,
+        inline: undefined,
+        draft: undefined,
+      };
       names.set(name, entry);
     }
     return entry;

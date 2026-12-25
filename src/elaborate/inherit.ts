@@ -1,4 +1,4 @@
-import { builtin, flag, type Session } from "./session.js";
+import { builtin, flag, pathTo, type Session } from "./session.js";
 import { derivedTrue, setProperty } from "./assignments.js";
 import type { Draft } from "./types.js";
 
@@ -41,7 +41,7 @@ export function inherit(run: Session) {
       setProperty(d, "resetsignal", {
         state: "known",
         origin: "default",
-        value: { kind: "reference", path: reset.path.split(".").map((name) => ({ name })) },
+        value: { kind: "reference", path: pathTo(reset.parent, reset.name) },
       });
     if (flag(d, "intr")) {
       d.interruptType ??= "level";

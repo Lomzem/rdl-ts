@@ -167,7 +167,7 @@ function alias(run: Session, d: Draft) {
   compare(run, d, p);
   for (const f of d.children) {
     if (f.kind !== "field") continue;
-    const target = run.paths.get(p.path + "." + f.name);
+    const target = run.paths.child(p, f.name);
     if (target) compare(run, f, target);
     if (!target || target.kind !== "field" || f.lsb !== target.lsb || f.msb !== target.msb)
       run.report(
