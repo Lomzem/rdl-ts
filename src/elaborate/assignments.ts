@@ -243,7 +243,11 @@ export function bindConstants(run: Session, d: Draft) {
     d.bound++;
   }
   const { syntax } = d;
-  d.settled = syntax.kind === "instance" && !syntax.reset && !syntax.dimensions.length;
+  d.settled =
+    syntax.kind === "instance" &&
+    !syntax.reset &&
+    !syntax.dimensions.length &&
+    !d.scope.defaults.size;
 }
 export function bind(run: Session, d: Draft, caller: Scope) {
   inheritDefaults(run, d);

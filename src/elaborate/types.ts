@@ -70,7 +70,7 @@ export interface Draft extends Item {
   typeName?: string;
   /** How many leading body items need no more work to bind their properties. */
   bound: number;
-  /** True if the component has nothing left to bind and no dynamic assignments. */
+  /** True if the component has nothing left to bind, no dynamic assignments and no defaults. */
   settled: boolean;
   /** The positions from the source, if it gives a range. */
   plainRange?: { readonly left: bigint; readonly right: bigint };
