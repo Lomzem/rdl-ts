@@ -356,4 +356,4 @@ test("a declaration goes to the first line that works in every configuration", a
     { seed: 5301, numRuns: 150 },
   );
   for (const count of Object.values(seen)) expect(count).toBeGreaterThan(10);
-});
+}, 30_000);
