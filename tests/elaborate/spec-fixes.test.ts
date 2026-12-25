@@ -380,3 +380,11 @@ test("10.1 a read-only field can overlap a field that software writes once", () 
     "field.overlap",
   );
 });
+test.each([
+  ["field.hw-access", "hw=r;we;"],
+  ["field.hw-access", "hw=na;wel;"],
+  ["field.write-access", "sw=r;swwe;"],
+  ["field.write-access", "sw=r;swwel;"],
+])("%s: %s enables a write that cannot occur", (code, properties) => {
+  expect(codes(top(`reg {field {${properties}} f;} ctrl;`))).toEqual([code]);
+});

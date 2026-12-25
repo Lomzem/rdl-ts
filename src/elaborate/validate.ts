@@ -88,6 +88,7 @@ const counterLimits = new Set(
     " ",
   ),
 );
+const enables = new Set(["we", "wel", "swwe", "swwel"]);
 const counterWidths = new Set(["incrwidth", "decrwidth"]);
 const hasWideMember = (v: RdlValue, width: bigint) =>
   v.kind === "enumType" && v.members.some((m) => exceeds(m.value, width));
@@ -106,6 +107,12 @@ function field(run: Session, d: Draft) {
     run.report("field.write-access", "Write side effects require software write access.", range);
   if (hw === "w1" || hw === "rw1")
     run.report("field.hw-access", "Hardware cannot use write-once access.", range);
+  if (touches(d, enables)) {
+    if ((enabled(value(d, "we")) || enabled(value(d, "wel"))) && hw !== "w" && hw !== "rw")
+      run.report("field.hw-access", "A write enable requires hardware write access.", range);
+    if ((enabled(value(d, "swwe")) || enabled(value(d, "swwel"))) && !canWrite)
+      run.report("field.write-access", "swwe and swwel require software write access.", range);
+  }
   if (touches(d, counterLimits))
     for (const name of counterLimits)
       if (exceeds(int(d, name), width))
