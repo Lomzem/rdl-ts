@@ -10,6 +10,8 @@ export interface Outline extends Statements {
   readonly balance: number;
   readonly depthLimit: number;
   readonly open: readonly Open[];
+  /** Offsets of the comments in the text. */
+  readonly comments: TokenList["comments"];
   /** True if the nesting limit cut off a statement. Then the source has no reliable structure. */
   readonly blocked: boolean;
   /** True if the source has more errors than the parser reports. */
@@ -47,6 +49,7 @@ export function readOutline(text: string, limits: Partial<Limits> = {}): Outline
     balance,
     depthLimit: reading.depthLimit,
     open: tokens.open,
+    comments: tokens.comments,
     blocked: reader.blocked,
     stopped: reader.stopped,
   };

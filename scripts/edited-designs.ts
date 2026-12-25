@@ -164,9 +164,12 @@ export class EditedDesign extends Random {
   private readonly broken: { readonly line: Line; readonly text: string }[] = [];
   /** Whether malformed statements hold several declarations, which few edits repair. */
   private readonly isJoined: boolean;
+  /** An edit far from the start of a text reads only a part of the text before it. */
+  private readonly padding: string;
   constructor(seed: number) {
     super(seed);
     this.isJoined = seed % 11 === 5;
+    this.padding = seed % 2 ? "" : `/*${" padding".repeat(150)} */\n`;
     const all = [...new Set(themes.flat())];
     const extra = Array.from({ length: this.below(3) }, () => this.one(all));
     this.kinds = [...(themes[seed % themes.length] ?? []), ...extra];
@@ -185,7 +188,7 @@ export class EditedDesign extends Random {
   get input(): ProjectInput {
     const { limits, parameters, selected } = this;
     const join = (lines: readonly Line[]) => lines.map(({ text }) => `${text}\n`).join("");
-    const text = `${join([...this.root, this.head, ...this.top])}};\n${this.tail.text}\n`;
+    const text = `${this.padding}${join([...this.root, this.head, ...this.top])}};\n${this.tail.text}\n`;
     const includes = [{ from: "main", to: "types", request: "types" }];
     return {
       files: [

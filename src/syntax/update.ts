@@ -165,7 +165,26 @@ class Update {
     return this.replace(depth, window, statements, context - level.base, {
       balance,
       open,
+      comments: this.commentsWith(tokens, window, context),
     });
+  }
+  /** A comment is never partly in a window, because a window has whole statements. */
+  private commentsWith({ comments }: TokenList, { start, oldEnd, newEnd }: Window, origin: number) {
+    const { old } = this,
+      shift = newEnd - oldEnd;
+    const move = (by: number) => (comment: { start: number; end: number }) => ({
+      start: comment.start + by,
+      end: comment.end + by,
+    });
+    const after = old.comments.slice(countLeading(old.comments, (c) => c.start < oldEnd));
+    return [
+      ...old.comments.slice(
+        0,
+        countLeading(old.comments, (c) => c.start < start),
+      ),
+      ...comments.map(move(origin)),
+      ...(shift ? after.map(move(shift)) : after),
+    ];
   }
   private moved(offset: number) {
     const { start, oldEnd, newEnd } = this.damage;
@@ -254,7 +273,7 @@ class Update {
     window: Window,
     read: Statements,
     offset: number,
-    state: Pick<Outline, "balance" | "open">,
+    state: Pick<Outline, "balance" | "open" | "comments">,
   ): Outline {
     const { old, text, levels } = this;
     const shift = window.newEnd - window.oldEnd;

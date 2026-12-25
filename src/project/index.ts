@@ -54,7 +54,7 @@ class Project {
         const old = previous ? previous.#sources.get(file.id) : undefined;
         const source = old?.isFor(file, input.limits)
           ? old
-          : new Source(file.id, file.text, input.limits);
+          : new Source(file.id, file.text, input.limits, old);
         sources.set(file.id, source);
         return documentOf(source, file.writable ?? true);
       }),

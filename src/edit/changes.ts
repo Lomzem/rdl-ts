@@ -9,7 +9,7 @@ import {
 } from "../source/index.js";
 import {
   hasNode,
-  walkSyntax,
+  pathAt,
   type AssignmentNode,
   type ComponentNode,
   type SyntaxNode,
@@ -75,8 +75,9 @@ const assignmentKey = (property: string, target = "") => target + "->" + propert
 function declaredComponents(documents: Iterable<SourceDocument>) {
   const declared = new Map<string, Set<string>>();
   for (const document of documents)
-    for (const node of walkSyntax(document)) {
-      if (node.kind !== "property") continue;
+    for (const { index } of document.text.matchAll(/\bproperty\b/gu)) {
+      const node = pathAt(document, index).at(-1);
+      if (node?.kind !== "property" || node.range.start !== index) continue;
       const known = declared.get(node.name) ?? new Set();
       for (const component of node.components) known.add(component);
       declared.set(node.name, known);

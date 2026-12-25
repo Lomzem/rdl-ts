@@ -6,10 +6,12 @@ export {
   tokenizeExpression,
   walkSyntax,
   hasNode,
+  pathAt,
 } from "./parse.js";
 export { declaredNames, isInstanceName } from "./names.js";
 export { validateGrammar } from "./grammar.js";
 export { readOutline, diagnosticsOf, type Outline } from "./outline.js";
 export { updateOutline } from "./update.js";
+export { documentOf } from "./document.js";
 export { dropNodes, nodesAt, nodesIn, withStatements, shellOf } from "./nodes.js";
 export type { Statement, Statements } from "./statements.js";

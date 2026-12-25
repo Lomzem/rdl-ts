@@ -30,6 +30,17 @@ export function hasNode(document: ParsedDocument, node: SyntaxNode): boolean {
   }
   return false;
 }
+/** The nodes around an offset, from the outermost one. It reads no other parts of the document. */
+export function pathAt(document: ParsedDocument, offset: number): readonly SyntaxNode[] {
+  const path: SyntaxNode[] = [];
+  let level: readonly SyntaxNode[] = document.nodes;
+  for (;;) {
+    const found = level[countLeading(level, ({ range }) => range.start <= offset) - 1];
+    if (!found || offset >= found.range.end) return path;
+    path.push(found);
+    level = found.children;
+  }
+}
 export function* walkSyntax(input: ParsedDocument | readonly SyntaxNode[]): Generator<SyntaxNode> {
   for (const node of "nodes" in input ? input.nodes : input) {
     yield node;

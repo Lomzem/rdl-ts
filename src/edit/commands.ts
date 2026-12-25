@@ -1,5 +1,5 @@
 import { ok } from "../source/index.js";
-import { walkSyntax, parseDocument, type SyntaxNode, type InstanceNode } from "../syntax/index.js";
+import { pathAt, parseDocument, type SyntaxNode, type InstanceNode } from "../syntax/index.js";
 import type { SourceDocument } from "../project/index.js";
 import { failure, sameRange, type Changes, type Outcome } from "./changes.js";
 import { assign, override, editDeclaration } from "./properties.js";
@@ -81,13 +81,15 @@ function slot(node: SyntaxNode, key: Command<"replaceExpression">["slot"]) {
   return node[key];
 }
 function deleteInstance(changes: Changes, doc: SourceDocument, node: InstanceNode): Outcome {
-  const nodes = [...walkSyntax(doc)];
-  const owner = nodes.find((n) => n.kind === "component" && n.instances.includes(node));
+  const path = pathAt(doc, node.range.start),
+    parent = path[path.indexOf(node) - 1];
+  const owner =
+    parent?.kind === "component" && parent.instances.includes(node) ? parent : undefined;
   const type = node.typeRange;
   let siblings: readonly SyntaxNode[] = [node];
-  if (owner?.kind === "component") siblings = owner.instances;
+  if (owner) siblings = owner.instances;
   else if (type)
-    siblings = nodes.filter(
+    siblings = (parent?.children ?? doc.nodes).filter(
       (n) => n.kind === "instance" && n.typeRange && sameRange(n.typeRange, type),
     );
   if (owner?.recovered || siblings.some((n) => n.recovered))
@@ -97,7 +99,7 @@ function deleteInstance(changes: Changes, doc: SourceDocument, node: InstanceNod
     previous = siblings[index - 1];
   if (next) return changes.add({ ...node.range, end: next.range.start }, "", true);
   if (previous) return changes.add({ ...node.range, start: previous.range.end }, "", true);
-  const range = owner?.kind === "component" && owner.anonymous ? owner.range : node.range;
+  const range = owner?.anonymous ? owner.range : node.range;
   return changes.add(range, "", true);
 }
 function duplicate(changes: Changes, doc: SourceDocument, node: SyntaxNode, name: string): Outcome {
