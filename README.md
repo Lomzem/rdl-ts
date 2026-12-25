@@ -83,4 +83,4 @@ bun run test:browser
 bun run bench --check
 ```
 
-For the optional compiler comparison, install `systemrdl-compiler==1.32.2` and run `bun run test:reference`. Set `RDL_REFERENCE_PYTHON` to select the interpreter. See [third-party notices](THIRD_PARTY_NOTICES.md).
+For the optional compiler comparison, install `systemrdl-compiler==1.32.2` and run `bun run test:reference`. To compare the files of a directory instead, run `bun run test:corpus <directory>`. It lists each design that is not complete here or has another map. Set `RDL_REFERENCE_PYTHON` to select the interpreter. See [third-party notices](THIRD_PARTY_NOTICES.md).

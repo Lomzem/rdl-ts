@@ -1,25 +1,9 @@
 import { readFileSync } from "node:fs";
-import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { addressDesigns } from "./address-designs.js";
 import { parameterDesigns } from "./parameter-designs.js";
-import { apply, compile, literal, openSource, prepare, type Instance } from "../src/index.js";
-function listFrom(value: unknown): unknown[] {
-  assert(Array.isArray(value));
-  return value;
-}
-function recordsFrom(value: unknown) {
-  return listFrom(value).map((row) => {
-    assert(row && typeof row === "object" && "path" in row && typeof row.path === "string");
-    const record: Record<string, string> = { path: row.path };
-    const entries: [string, unknown][] = Object.entries(row);
-    for (const [key, value] of entries) {
-      assert(typeof value === "string");
-      record[key] = value;
-    }
-    return record;
-  });
-}
+import { mapDifference, runReference } from "./comparison.js";
+import { apply, compile, literal, openSource, prepare } from "../src/index.js";
 function edited(text: string) {
   const opened = openSource(text);
   assert(opened.ok);
@@ -114,6 +98,14 @@ function* designs() {
     "backward",
     "Word a @0x20;Word b[2] @0;Word c;regfile {Word d @0x40;Word e @0;Word f;} g;Word h;",
   );
+  yield design(
+    "public-designs",
+    `enum mode {off=0;on=1;};signal {field_reset;activehigh;} near;
+    reg {signal {field_reset;activelow;} own;field {} \\rw;field {counter;hw=na;} count[4]=mode::on;
+      field {sw=r;hw=w;} full;full->next=count->overflow;field {} step[2];count->incrvalue=step;} a;
+    reg {accesswidth=8;default sw=rw;default hw=r;field {} wide[16];field {sw=r;hw=w;} last;last->next=wide->anded;} b;
+    reg {shared;field {signal {} s;hw=w;} f;} c;`,
+  );
   yield design("alias", "Word primary;alias primary Word mirror @0x20;");
   for (const order of ["msb0", "lsb0"])
     yield design(
@@ -122,121 +114,13 @@ function* designs() {
       reg {regwidth=64;field {sw=rw;hw=r;} flag; field {sw=rw;hw=r;} payload[37];} packed;`,
     );
 }
-const python = process.env.RDL_REFERENCE_PYTHON ?? "python3";
 const all = [...designs(), ...parameterDesigns(300), ...addressDesigns(300)];
-const reference = spawnSync(python, ["scripts/reference.py"], {
-  encoding: "utf8",
-  input: JSON.stringify(all.map(({ text }) => text)),
-  maxBuffer: 64 * 1024 * 1024,
-});
-if (reference.error) throw new Error(`Reference compiler failed: ${reference.error.message}`);
-if (reference.status !== 0) throw new Error(`Reference compiler failed: ${reference.stderr}`);
-const results = listFrom(JSON.parse(reference.stdout));
-assert.equal(results.length, all.length);
+const results = runReference(all.map(({ text }) => text));
 for (const [i, { name, text }] of all.entries()) {
-  const report = compile(text, { top: "top" });
-  const expected = recordsFrom(results[i]);
+  const report = compile(text, { top: "top" }),
+    expected = results[i];
   assert(report.status === "valid", JSON.stringify(report.diagnostics));
-  const records: Record<string, string>[] = [];
-  for (const node of report.map.walk()) records.push(describe(node));
-  const byPath = (a: Record<string, string>, b: Record<string, string>) =>
-    (a.path ?? "").localeCompare(b.path ?? "");
-  records.sort(byPath);
-  expected.sort(byPath);
-  // Only an array with gaps or a bridge can have another size, which is not a fault.
-  const sizes = !/\+=|bridge/.test(text);
-  assert.deepEqual(
-    records.map((record) => withoutPlace(record, sizes)),
-    expected.map((record) => withoutPlace(record, sizes)),
-    name,
-  );
-  const warned = report.diagnostics.flatMap(({ code, message }) => {
-    const [, what, child, later = "0"] =
-      /^The (\w+) of '(\w+)' .*?gives \S+\.(?: (\d+) later .*)?$/.exec(message) ?? [];
-    return code.endsWith(".tool-dependent") ? `${what} of ${child}, then ${later}` : [];
-  });
-  assert.deepEqual(
-    new Set(warned),
-    new Set(causesOf(report.map.roots, expected)),
-    `${name}: each cause of another place needs one warning\n${text}`,
-  );
+  assert(expected?.accepted, JSON.stringify(expected));
+  assert.equal(mapDifference(report, expected.records, text), undefined, `${name}\n${text}`);
   console.log(`Compiler comparison passed: ${name}`);
-}
-
-function withoutPlace(record: Record<string, string>, size: boolean) {
-  const kept = { ...record };
-  for (const key of ["address", "stride", "lsb", "msb", ...(size ? [] : ["size"])])
-    delete kept[key];
-  return kept;
-}
-interface Cause {
-  readonly place: string;
-  later: number;
-}
-/**
- * The causes of the places that differ. In one body, components at the same distance from the
- * reference share a cause. All fields of an address map share one, which is its bit order.
- */
-function causesOf(roots: readonly Instance[], expected: readonly Record<string, string>[]) {
-  const other = new Map(expected.map((record) => [record.path, record]));
-  const causes: Cause[] = [];
-  const add = (place: string) => {
-    const cause = { place, later: 0 };
-    causes.push(cause);
-    return cause;
-  };
-  function visit(children: readonly Instance[], outer: bigint, map: { cause?: Cause }) {
-    let shift = { distance: 0n, cause: add("") };
-    for (const node of children) {
-      const there = other.get(node.path);
-      assert(there);
-      if (node.kind === "field" && `${node.lsb} ${node.msb}` !== `${there.lsb} ${there.msb}`) {
-        if (map.cause) map.cause.later++;
-        else map.cause = add(`position of ${node.name}`);
-      }
-      if (!("address" in node)) continue;
-      const moved = BigInt(there.address ?? 0) - node.address,
-        distance = moved - outer;
-      if (distance === shift.distance) shift.cause.later++;
-      else shift = { distance, cause: add(distance ? `offset of ${node.name}` : "") };
-      if (node.dimensions.length && String(node.stride) !== there.stride)
-        add(`stride of ${node.name}`);
-      visit(node.children, moved, node.kind === "addrmap" ? {} : map);
-    }
-  }
-  visit(roots, 0n, {});
-  return causes.flatMap(({ place, later }) => (place ? `${place}, then ${later}` : []));
-}
-function describe(node: Instance) {
-  const record: Record<string, string> = { path: node.path };
-  if ("address" in node) {
-    record.address = String(node.address);
-    record.size = String(node.size);
-    if (node.dimensions.length) {
-      record.dimensions = node.dimensions.join(",");
-      record.stride = String(node.stride);
-    }
-  }
-  if (node.kind === "reg") {
-    record.virtual = String(node.virtual);
-    if (node.aliasTarget) record.aliasTarget = node.aliasTarget;
-  }
-  if (node.kind === "field") {
-    const encoding = node.properties.encode;
-    if (encoding?.state === "known" && encoding.value.kind === "enumType")
-      record.encode = encoding.value.members.map((m) => m.name + "=" + m.value).join(",");
-    record.lsb = String(node.lsb);
-    record.msb = String(node.msb);
-  }
-  if (node.properties.flag_p?.state === "unset") record.flag_p = "unset";
-  const udp = node.properties.p;
-  if (udp?.state === "known" && udp.value.kind === "enum") record.p = udp.value.memberName;
-  for (const prop of ["reset", "owner", "count", "desc"]) {
-    const p = node.properties[prop];
-    if (p?.state === "known" && (p.value.kind === "integer" || p.value.kind === "string"))
-      record[prop] = String(p.value.value);
-    if (p?.state === "known" && p.value.kind === "array")
-      record[prop] = JSON.stringify(p.value.elements.map((e) => e.kind === "string" && e.value));
-  }
-  return record;
 }

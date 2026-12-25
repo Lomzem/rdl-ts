@@ -26,6 +26,7 @@
     "check": "bun run typecheck && bun run lint && bun test && bun run build",
     "test:browser": "bun scripts/browser.ts",
     "test:reference": "bun scripts/reference.ts",
+    "test:corpus": "bun scripts/corpus.ts",
     "test:node": "node scripts/node.mjs"
   },
   "dependencies": {
