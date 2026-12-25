@@ -43,7 +43,7 @@ A warning with a code that ends in `.tool-dependent` shows where another tool ca
 - `address.tool-dependent`: an address or a size, or a design that `systemrdl-compiler` refuses because of one. There is one exception without a warning: the size of a component that ends with an array whose stride is larger than its element, if no address changes with it.
 - `alias.tool-dependent`: an alias that `systemrdl-compiler` refuses.
 - `field.tool-dependent`: the bits of a field.
-- `property.tool-dependent`: the value of a property, or a property that `systemrdl-compiler` refuses beside another one.
+- `property.tool-dependent`: the value of a property, or a property that `systemrdl-compiler` refuses where it stands.
 - `type.tool-dependent`: a type name that an anonymous component also has.
 
 ## Analyze a text again after each change
@@ -109,6 +109,8 @@ if (opened.ok) {
 ```
 
 For a single source string, use `openSource(text)` and `project.analyze("default")`. For multiple files, give each configuration its ordered roots and include bindings. Use syntax nodes from `project.documents` for source edits. For dynamic overrides, pass an instance from the project's analysis map to `setInstanceProperty`.
+
+`candidate.layoutChanges` lists each instance that gets another address or size, also one that only moves because the statement before it is new or gone. If a refusal has a place in the source, `ranges` of the error gives it, for example the names that a `rename` cannot decide. With `partial: true`, `rename` leaves these names as they are and gives a warning for each one.
 
 By default, `prepare` analyzes every configuration. To select a subset, pass `{ mode: "configured", configurations: ["device"] }`. Run any application checks on `candidate.analyses` before calling `apply`. Checked application requires every selected analysis to be valid. Use `apply(project, candidate, "draft")` to accept incomplete or invalid results or a preview prepared with `{ mode: "sourceOnly" }`.
 
