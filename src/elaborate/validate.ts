@@ -183,6 +183,12 @@ function alias(run: Session, d: Draft) {
     run.report("alias.width", "Alias width must match primary.", d.syntax.range);
   if (d.external !== p.external)
     run.report("alias.storage", "Alias storage must match primary.", d.syntax.range);
+  if (p.dimensions.length && p.dimensions.join() !== d.dimensions.join())
+    run.warn(
+      "alias.tool-dependent",
+      `systemrdl-compiler refuses '${d.name}', because the array '${p.name}' has other dimensions.`,
+      d.syntax,
+    );
   compare(run, d, p);
   for (const f of d.children) {
     if (f.kind !== "field") continue;

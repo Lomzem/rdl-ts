@@ -75,7 +75,7 @@ export function compareAddresses(
     end = next;
   }
   for (const shift of shifts) warn(run, shift);
-  if (others.size && canConflict)
+  if (canConflict)
     refuse(
       run,
       items.map(({ child }) => child),

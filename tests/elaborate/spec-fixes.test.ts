@@ -135,18 +135,20 @@ test("composite regalign rounds up to the next power of two", () => {
 });
 const reg = "reg Word {field {} f;};";
 test("only the declared alias target can overlap", () => {
-  valid(reg + top("Word a @0; alias a Word copy @0;"));
+  const { status, diagnostics } = compile(reg + top("Word a @0; alias a Word copy @0;"));
+  expect(status).toBe("valid");
+  expect(diagnostics.map(({ code }) => code)).toEqual(["address.tool-dependent"]);
   expect(codes(reg + top("Word a @0; Word b @4; alias a Word copy @4;"))).toContain(
     "address.overlap",
   );
 });
-function memory(registers: string, props = "") {
-  return top("external mem {mementries=3;" + props + registers + "} ram;");
+function memory(registers: string, props = "", entries = 3) {
+  return top("external mem {mementries=" + entries + ";" + props + registers + "} ram;");
 }
 test("virtual register size, stride, occupied span and overlap", () => {
   expect(codes(memory(word, "memwidth=16;"))).toContain("memory.regwidth");
   expect(codes(memory("reg {field {} f;} data[2] +=2;"))).toContain("memory.stride");
-  const { map } = valid(memory("reg {field {} f;} data[2] +=8;"));
+  const { map } = valid(memory("reg {field {} f;} data[2] +=8;", "", 4));
   expect(map.find("top.ram.data")).toMatchObject({ occupiedSize: 12n, virtual: true });
   expect(codes(memory("reg {field {} f;} data[2] @1 +=8;"))).toContain("memory.bounds");
   expect(codes(memory("reg {field {} f;} a @0,b @2;"))).toContain("memory.overlap");

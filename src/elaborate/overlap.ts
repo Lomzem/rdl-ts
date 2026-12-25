@@ -93,12 +93,18 @@ interface Range {
   readonly start: bigint;
   readonly end: bigint;
 }
-/** The pairs of present items that share an address and that software cannot tell apart. */
-function* conflicts(items: readonly Item[], memory: boolean, rangeOf: (item: Item) => Range) {
-  const primaries = primariesOf(items);
+interface Rules {
+  /** Whether software can tell a register that it can only read from one that it can only write. */
+  readonly direction: boolean;
+  /** Whether an alias can share the addresses of its primary register. */
+  readonly alias: boolean;
+}
+/** The pairs of present items that share an address and that the rules do not allow. */
+function* conflicts(items: readonly Item[], rules: Rules, rangeOf: (item: Item) => Range) {
+  const primaries = rules.alias ? primariesOf(items) : new Map<Item, Item>();
   const intervals = items.filter(isPresent).map((item) => ({
     item,
-    access: memory ? undefined : registerAccess(item),
+    access: rules.direction ? registerAccess(item) : undefined,
     ...rangeOf(item),
   }));
   const active = new Set<(typeof intervals)[number]>();
@@ -111,7 +117,7 @@ function* conflicts(items: readonly Item[], memory: boolean, rangeOf: (item: Ite
       }
       const { item } = current,
         other = prior.item;
-      if (!memory && (primaries.get(item) === other || primaries.get(other) === item)) continue;
+      if (primaries.get(item) === other || primaries.get(other) === item) continue;
       if (current.access && prior.access && current.access !== prior.access) continue;
       yield { current, prior };
     }
@@ -128,7 +134,11 @@ export function checkAddresses(run: Session, parent: Draft, items: readonly Item
   if (run.addressOverlaps > MAX_ADDRESS_OVERLAPS) return false;
   if (areInOrder(items)) return true;
   let isFree = true;
-  for (const { current, prior } of conflicts(items, memory, ownRange)) {
+  for (const { current, prior } of conflicts(
+    items,
+    { direction: !memory, alias: !memory },
+    ownRange,
+  )) {
     isFree = false;
     run.part.overlaps++;
     if (++run.addressOverlaps > MAX_ADDRESS_OVERLAPS) {
@@ -144,8 +154,10 @@ export function checkAddresses(run: Session, parent: Draft, items: readonly Item
   }
   return isFree;
 }
-/** The first conflict if `systemrdl-compiler` gives some items other ranges. */
+/** The first conflict for `systemrdl-compiler`, which gives some items other ranges. */
 export function conflictIn(items: readonly Item[], ranges: ReadonlyMap<Item, Range>) {
-  for (const conflict of conflicts(items, false, (item) => ranges.get(item) ?? ownRange(item)))
+  if (!ranges.size && areInOrder(items)) return;
+  const rules = { direction: true, alias: false };
+  for (const conflict of conflicts(items, rules, (item) => ranges.get(item) ?? ownRange(item)))
     return conflict;
 }

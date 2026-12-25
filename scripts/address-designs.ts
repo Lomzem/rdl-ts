@@ -159,4 +159,33 @@ export function* gapDesigns() {
     for (const middle of ["", `${kind} m;`])
       for (let at = 0; at < 72; at += 4)
         yield `addrmap top {${bridge}${array}${middle}${kind} b @${at};${kind} c;};`;
+  yield* aliasDesigns();
+  yield* memoryDesigns();
+}
+/** Puts an alias at each place around its primary register. */
+function* aliasDesigns() {
+  const types = "reg A {field {} f;};reg B {field {sw=r;} f;};reg C {field {sw=w;} f;};",
+    primaries = ["A a", "B a", "C a"].flatMap((a) => [a, a + "[2]", a + "[2] += 16"]);
+  const aliases = ["", " @0", " @4", " @8", " @20", " @28", " @64"].flatMap((place) =>
+    ["", "[2]", "[1][2]"].map((size) => size + place).concat(`[2]${place} += 16`),
+  );
+  for (const primary of primaries)
+    for (const alias of aliases) {
+      const type = { A: "A", B: "C", C: "B" }[primary.charAt(0)];
+      yield `${types}addrmap top {${primary};alias a ${type} b${alias};${type} c;};`;
+    }
+}
+/** Fills memories of different sizes with registers around an array with gaps. */
+function* memoryDesigns() {
+  const register = "reg {field {} f[32];}";
+  const bodies = ["a[1] += 16;", "a[2] += 16;", "a[2];"].flatMap((array) =>
+    ["", `${register} b;`, `${register} b @4;`, "a->ispresent=false;"].map(
+      (body) => register + array + body,
+    ),
+  );
+  for (let entries = 1; entries < 12; entries++)
+    for (const body of bodies) {
+      const memory = `external mem {mementries=${entries};memwidth=32;${body}} m;${register} c;`;
+      yield* [`addrmap top {${memory}};`, `addrmap top {${memory}m->ispresent=false;};`];
+    }
 }

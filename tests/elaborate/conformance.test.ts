@@ -486,6 +486,25 @@ describe("independent SystemRDL conformance fixtures", () => {
         "systemrdl-compiler refuses 'b' at 0x14, because it ends 'a' at 0x20.",
       ],
     ]);
+    const refuses = (code: string, what: string) => [
+      code + ".tool-dependent",
+      "warning",
+      "systemrdl-compiler refuses " + what,
+    ];
+    const dimensions = refuses("alias", "'b', because the array 'a' has other dimensions.");
+    expect(warnings("T a[2];alias a T b;")).toEqual([dimensions]);
+    expect(warnings("T a[2] += 16;alias a T b @0x18;")).toEqual([
+      refuses("address", "'b' at 0x18, because it ends 'a' at 0x20."),
+      dimensions,
+    ]);
+    expect(warnings("T a;alias a T b @0;")).toEqual([
+      refuses("address", "'b' at 0x0, because it ends 'a' at 0x4."),
+    ]);
+    expect(warnings("T a;alias a T b[2];")).toEqual([]);
+    expect(warnings("external mem {mementries=5;T a[2] += 16;} m;")).toEqual([
+      refuses("address", "'m', because its registers end at 0x20, after its end."),
+    ]);
+    expect(warnings("external mem {mementries=8;T a[2] += 16;} m;")).toEqual([]);
     const both = analyze("addrmap top {reg {field {} f;} a[2] += 16;reg {field {} f;} b @0x10;};");
     expect(both.diagnostics.map(({ code }) => code)).toEqual(["address.overlap"]);
     const absent = "reg {ispresent=false;field {} f;} x;";

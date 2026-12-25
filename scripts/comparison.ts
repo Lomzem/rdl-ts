@@ -88,9 +88,11 @@ export function gapFault(report: Analysis, reference: Reference, text: string) {
   // A component that has another address can overlap one that has none in the reference.
   if (report.status !== "valid")
     return reference.accepted && !warned ? "Refused without a warning" : undefined;
-  if (reference.accepted) return mapDifference(report, reference.records, text);
-  if (!report.diagnostics.some(({ message }) => message.startsWith("systemrdl-compiler refuses")))
-    return `Accepted without a warning. Reference: ${reference.errors[0]}`;
+  const refused = report.diagnostics.find(({ message }) =>
+    message.startsWith("systemrdl-compiler refuses"),
+  );
+  if (reference.accepted) return refused?.message ?? mapDifference(report, reference.records, text);
+  if (!refused) return `Accepted without a warning. Reference: ${reference.errors[0]}`;
 }
 /**
  * What is wrong with the result for a design that repeats a few names. The reference also refuses

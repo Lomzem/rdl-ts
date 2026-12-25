@@ -132,7 +132,8 @@ function registerLayout(run: Session, d: Draft, map: boolean) {
   if (!fields.length && d.present)
     run.report("component.empty", "A register must contain fields.", d.declaration.range);
 }
-function memory(run: Session, d: Draft, registers: Draft[]) {
+/** `otherEnd` is where `systemrdl-compiler` ends the last register. */
+function memory(run: Session, d: Draft, registers: Draft[], otherEnd: bigint) {
   if (d.properties.memwidth?.state === "unset") {
     const widths = registers.map((r) => int(r, "regwidth"));
     const value = integerValue(widths.reduce((a, b) => (a > b ? a : b), 0n));
@@ -149,12 +150,15 @@ function memory(run: Session, d: Draft, registers: Draft[]) {
     d.size = ADDRESS_LIMIT;
   }
   if (!d.external) run.report("memory.external", "Memories must be external.", d.syntax.range);
+  let fits = d.present;
   for (const r of registers) {
     if (!r.present) continue;
     if (r.size > entry)
       run.report("memory.regwidth", "Virtual register exceeds a memory entry.", r.syntax.range);
-    if (r.address + r.occupiedSize > d.size)
+    if (r.address + r.occupiedSize > d.size) {
+      fits = false;
       run.report("memory.bounds", "Virtual register exceeds memory capacity.", r.syntax.range);
+    }
     for (const f of r.children) {
       if (f.kind !== "field" || !f.present) continue;
       if (f.lsb >= width || f.msb >= width)
@@ -173,6 +177,12 @@ function memory(run: Session, d: Draft, registers: Draft[]) {
         );
     }
   }
+  if (fits && otherEnd > d.size)
+    run.warn(
+      "address.tool-dependent",
+      `systemrdl-compiler refuses '${d.name}', because its registers end at 0x${otherEnd.toString(16)}, after its end.`,
+      d.syntax,
+    );
 }
 /** Reads where the source places an instance. */
 function placementOf(run: Session, d: Draft, child: Draft): Placement {
@@ -231,7 +241,7 @@ function container(
   }
   const canConflict = !bridge && checkAddresses(run, d, items);
   const otherSize = compareAddresses(run, allocations, mode, canConflict);
-  if (d.kind === "mem") return memory(run, d, d.children.filter(isAddressable));
+  if (d.kind === "mem") return memory(run, d, d.children.filter(isAddressable), otherSize);
   d.size = size;
   if (otherSize !== size) d.otherSize = otherSize;
   if (!items.length && d.present)

@@ -135,7 +135,8 @@ test("an edit keeps other registers although many overlap", () => {
   }
 });
 test("a map answers questions about each of two instances with one path", () => {
-  const block = (offset: number) => `regfile {reg {field {reset=${offset};} f[2];} inner[2];} same[2]`;
+  const block = (offset: number) =>
+    `regfile {reg {field {reset=${offset};} f[2];} inner[2];} same[2]`;
   const text = `addrmap top {${block(0)} @0;${block(1)} @64;};`;
   const analysis = opened(text).analyze("default");
   assert(analysis.ok && analysis.value.status === "partial");
