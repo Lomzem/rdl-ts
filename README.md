@@ -32,7 +32,7 @@ A partial analysis has a map and coverage gaps. A failed analysis has no map. JS
 
 Addresses, sizes, dimensions, and integer property values are of type `bigint`. Widths and bit positions are of type `number`.
 
-The `range` of a diagnostic gives offsets in the text. `project.locate(range)` gives the line and the column, which both start at 0. If the parser needs one symbol, the diagnostic has it as `expected`. If a syntax error can be the reason for another error, that error has the range of the syntax error as `cause`.
+The `range` of a diagnostic gives offsets in the text. After `open` or `openSource`, `project.locate(range)` gives a `Result` with the line and the column, which both start at 0. If the parser needs one symbol, the diagnostic has it as `expected`. If a syntax error can be the reason for another error, that error has the range of the syntax error as `cause`.
 
 `RegisterMap.walk()`, `registers()`, and `fields()` iterate over declarations without expanding arrays. Use `find(path)` for an indexed element and `at(address)` for all address hits. Use `parentOf(instance)` and `effectiveProperty(instance, name)` to inspect an instance. `source(instance)`, `definition(instance)`, and `propertySource(instance, name)` give its places in the source. A map returns `undefined` for an instance of another map.
 
@@ -61,7 +61,7 @@ if (first.ok) {
 }
 ```
 
-Give the last project to `openSource` or `open` as the option `previous`. The analysis is equal to one without `previous`, but it elaborates only the statements in the top address map that the change can affect. An instance that did not change is the same object in both maps. A change to a default, to a property declaration, to the parameters of the top, or to a type or macro with many uses takes as long as a new analysis.
+Give the last project to `openSource` or `open` as the option `previous`. The analysis is equal to one without `previous`. If only the body of the top address map changed, the analysis elaborates only the statements that the change can affect. An instance that did not change is the same object in both maps. A change outside the body of the top, or one that affects many statements, such as a change to a default, takes as long as a new analysis.
 
 In a Worker, keep the last project between two messages, and analyze it before you open the next one. Only its finished analyses can be reused:
 
