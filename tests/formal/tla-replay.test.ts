@@ -32,6 +32,7 @@ import elaboration from "../../spec/tla/vectors/Elaborate.json" with { type: "js
 import addresses from "../../spec/tla/vectors/Address.json" with { type: "json" };
 import layouts from "../../spec/tla/vectors/Layout.json" with { type: "json" };
 import projects from "../../spec/tla/vectors/Project.json" with { type: "json" };
+import reuse from "../../spec/tla/vectors/Reuse.json" with { type: "json" };
 import edits from "../../spec/tla/vectors/Edit.json" with { type: "json" };
 import exportsCases from "../../spec/tla/vectors/Export.json" with { type: "json" };
 import comparisons from "../../spec/tla/vectors/Compare.json" with { type: "json" };
@@ -472,6 +473,65 @@ test("Project: cached and fresh analysis agree after every revision", () => {
     expect(p.serialize()).toMatchObject(input(v.address).files);
     expect(original.serialize()).toMatchObject(input(v.original).files);
     expect(Object.isFrozen(original.documents)).toBe(true);
+  }
+});
+
+type Versions = (typeof reuse)[number]["values"];
+/** Each declaration decides the value of one register or, for the two types, of one field. */
+function declarations(v: Versions) {
+  const text = `\`define MACRO ${v.macro}
+    property owner {component=reg;type=longint unsigned;default=${v.property};};
+    field Inner {reset=${v.inner};};
+    reg Type {Inner inner;field {} own = ${v.type};};
+    addrmap top #(longint P=${v.parameter}) {
+      default desc="${v.default}";
+      reg {field {} f;} other;
+      reg {field {reset=\`MACRO;} f;} with_macro;
+      reg {field {} f;owner;} with_property;
+      reg {field {reset=P;} f;} with_parameter;
+      Type with_type;
+      reg {field {} f;} with_sibling;
+      with_sibling.f->reset=${v.sibling};
+    };`;
+  return { files: [{ id: "main", text }], configurations: [configuration] };
+}
+function versionsIn(project: Project): Versions {
+  const map = registerMap(unwrap(project.analyze("cfg")));
+  const read = (path: string, name: string) => {
+    const property = map.find(`top.${path}`)?.properties[name];
+    assert(property?.state === "known");
+    assert(property.value.kind === "integer" || property.value.kind === "string");
+    return Number(property.value.value);
+  };
+  return {
+    macro: read("with_macro.f", "reset"),
+    default: read("other", "desc"),
+    property: read("with_property", "owner"),
+    parameter: read("with_parameter.f", "reset"),
+    type: read("with_type.own", "reset"),
+    inner: read("with_type.inner", "reset"),
+    sibling: read("with_sibling.f", "reset"),
+  };
+}
+test("Reuse: an analysis sees each declaration that an edit changed", () => {
+  const zero = {
+    macro: 0,
+    default: 0,
+    property: 0,
+    parameter: 0,
+    type: 0,
+    inner: 0,
+    sibling: 0,
+  };
+  for (const { first, second, analyzed, older, values } of reuse) {
+    const original = unwrap(open(declarations(zero)));
+    expect(versionsIn(original)).toEqual(zero);
+    const once = { ...zero, [first]: 1 };
+    const edited = unwrap(open(declarations(once), original));
+    if (analyzed) expect(versionsIn(edited)).toEqual(once);
+    const twice = { ...once, [second]: first === second ? 0 : 1 };
+    const last = unwrap(open(declarations(twice), older ? original : edited));
+    expect(versionsIn(last)).toEqual(values);
   }
 });
 

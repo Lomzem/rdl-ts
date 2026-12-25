@@ -17,6 +17,7 @@ const specs = [
   "Address",
   "Layout",
   "Project",
+  "Reuse",
   "Edit",
   "Export",
   "Compare",
