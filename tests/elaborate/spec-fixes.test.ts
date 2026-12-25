@@ -323,14 +323,18 @@ test("unused components still respect parameter scope and dynamic target order",
 });
 test("a component without an instance has no dynamic assignment to an instance that it lacks", () => {
   const messages = (body: string) =>
-    compile(`regfile Unused {reg {field {} f;} a, b[2];${body}};${top(word)}`, {
-      top: "top",
-    }).diagnostics.map(({ code, message }) => `${code} ${message}`);
-  expect(messages('a.f->desc="x";b[1].f->desc="x";')).toEqual([]);
-  expect(messages('c.f->desc="x";c->desc="x";')).toEqual([
-    "reference.missing Unknown dynamic target 'c.f'.",
-    "reference.missing Unknown dynamic target 'c'.",
-  ]);
+    compile(
+      `reg T {field {} f;};regfile Unused {reg {field {} f;} a, b[2];T t;` +
+        `regfile {T a;reg {field {} f;} b;} c;${body}};${top(word)}`,
+      { top: "top" },
+    ).diagnostics.map(({ code, message }) => `${code} ${message}`);
+  const assigned = (...paths: string[]) => paths.map((path) => `${path}->desc="x";`).join("");
+  const known = ["a", "a.f", "b[1].f", "t.f", "c.a", "c.a.f", "c.b.f"];
+  expect(messages(assigned(...known))).toEqual([]);
+  const missing = ["d", "d.f", "a.g", "a.f.g", "t.g", "c.d", "c.d.f", "c.b.g"];
+  expect(messages(assigned(...missing))).toEqual(
+    missing.map((path) => `reference.missing Unknown dynamic target '${path}'.`),
+  );
 });
 test("a parameter cannot include an instance inside an array", () => {
   expect(codes("signal {} pin;addrmap top #(ref pins[]='{pin}){" + word + "};")).toContain(
