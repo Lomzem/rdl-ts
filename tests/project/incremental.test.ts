@@ -18,6 +18,7 @@ const plain = `reg {${field}} a;reg {${field}} b;`;
 const typed = `reg C {${field}f->nope=1;default sw=zz;} a;\n`;
 const far = plain.replace("a;", "a @0xfffffffffffffffc;");
 const inside = `reg {${field}regfile {B x;} y;} c;`;
+const unclosed = `regfile {reg {${field}} r0;} a {\n${map(plain)}`;
 const deep = `drmap ${"{".repeat(63)}reg { f`;
 test.each<[string, (string | undefined)?, ...string[]]>([
   [
@@ -51,6 +52,12 @@ test.each<[string, (string | undefined)?, ...string[]]>([
     undefined,
     deep,
     `reg { field {addrmap {} f;${deep}`,
+  ],
+  [
+    "text after a malformed statement reaches the nesting limit",
+    undefined,
+    `${unclosed}${"regfile {".repeat(63)}x`,
+    `${unclosed}${"regfile {".repeat(64)}x`,
   ],
 ])("an analysis is right after an edit if %s", (_, top, ...texts) => {
   const configurations = [{ id: "default", roots: ["main"], top }];

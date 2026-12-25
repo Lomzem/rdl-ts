@@ -1,6 +1,6 @@
 import { countLeading, type Limits } from "../source/index.js";
 
-import { Kind, findClose, tokenize, type Open, type TokenList } from "./lexer.js";
+import { findClose, tokenize, type Open, type TokenList } from "./lexer.js";
 import { marksOf } from "./marks.js";
 import {
   balanceOf,
@@ -17,7 +17,6 @@ import {
   LONGEST_INDENTATION,
   StatementReader,
   indentation,
-  linesUp,
   type Body,
   type Statement,
   type Statements,
@@ -122,16 +121,6 @@ function sum(
   for (let i = first; i < last; i++) total += items[i]?.[key] ?? 0;
   return total;
 }
-/** False if a body ends at a `}` that a source with too many of them would skip. */
-function closesLineUp(text: string, { items, starts }: Statements, base: number): boolean {
-  return items.every(({ body }, i) => {
-    if (!body) return true;
-    const start = base + (starts[i] ?? 0);
-    const inside = closesLineUp(text, body, start);
-    return inside && linesUp(text, start + body.end, indentation(text, start));
-  });
-}
-
 type Attempt = Outline | "more" | "outer" | "all";
 class Update {
   constructor(
@@ -166,7 +155,6 @@ class Update {
       depthLimit: old.depthLimit,
       frozen: false,
       level: depth,
-      skipped: this.skippedBefore(depth, window.first),
     });
     const indent = depth > 0 ? indentation(text, level.base) : undefined;
     const statements = reader.statements(depth > 0, indent);
@@ -202,7 +190,6 @@ class Update {
       start: this.moved(open.start),
       until: this.moved(open.until),
     });
-    for (let i = 0; i < tokens.length; i++) if (tokens.kinds[i] === Kind.BrokenPerl) return;
     const before: Open[] = [];
     for (const open of old.open) {
       if (open.start >= start) break;
@@ -238,40 +225,20 @@ class Update {
       text.slice(damage.start - 1, damage.newEnd + 1);
     return close === "*/" ? /[*/]/.test(changed) : /["\\\r\n]/.test(changed);
   }
-  private skippedBefore(depth: number, first: number) {
-    if (this.old.balance >= 0) return 0;
-    let total = 0;
-    for (const [i, { statements }] of this.levels.entries()) {
-      const last = i === depth ? first : (this.levels[i + 1]?.index ?? 0);
-      if (i <= depth) total += sum(statements.items, "skipped", 0, last);
-    }
-    return total;
-  }
   /** Whether a statement outside the window was read for another number of `{` and `}`. */
   private isStale(depth: number, window: Window, balance: number, read: readonly Statement[]) {
-    const { old, text, levels } = this;
-    if (Math.min(balance, old.balance) < 0 && this.isIndented()) return true;
-    const items = levels[depth]?.statements.items ?? [];
-    if (
-      balance > 0 === old.balance > 0 &&
-      Math.max(0, -balance) === Math.max(0, -old.balance) &&
-      sum(read, "skipped") === sum(items, "skipped", window.first, window.last)
-    )
-      return false;
-    const shift = window.newEnd - window.oldEnd;
-    for (const [i, level] of levels.slice(0, depth + 1).entries()) {
+    const { old, levels } = this;
+    if (balance < 0 || old.balance < 0) {
+      const items = levels[depth]?.statements.items ?? [];
+      const skipped = sum(items, "skipped", window.first, window.last);
+      return balance !== old.balance || sum(read, "skipped") !== skipped || this.isIndented();
+    }
+    if (balance > 0 === old.balance > 0) return false;
+    return levels.slice(0, depth + 1).some(({ statements }, i) => {
       const from = i === depth ? window.first : (levels[i + 1]?.index ?? 0),
         to = i === depth ? window.last : from + 1;
-      const { items, starts } = level.statements;
-      if (items.some((item, k) => item.dependent && (k < from || k >= to))) return true;
-      if (balance >= 0) continue;
-      const before = { items: items.slice(0, from), starts };
-      const after = { items: items.slice(to), starts: starts.slice(to) };
-      if (!closesLineUp(text, before, level.base)) return true;
-      if (!closesLineUp(text, after, level.base + shift)) return true;
-      if (i > 0 && !linesUp(text, level.end + shift, indentation(text, level.base))) return true;
-    }
-    return false;
+      return statements.items.some((item, k) => item.dependent && (k < from || k >= to));
+    });
   }
   /** Whether the edit changes the indentation of the text after it on the same line. */
   private isIndented() {

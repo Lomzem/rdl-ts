@@ -68,11 +68,12 @@ test.each([
   const { diagnostics } = parseDocument(marked.replace("^", ""));
   expect(positions(diagnostics, "syntax.expression")).toContainEqual([gap, gap]);
 });
-test.each(['addrmap top { name = "abc', "addrmap top { reg { field {} f["])(
-  "a value cut off by the end of the file is one syntax error: %s",
-  (text) => {
-    const errors = parseDocument(text).diagnostics.filter((d) => d.range?.start === text.length);
-    expect(errors.map((d) => d.code)).toEqual(["syntax.parse"]);
+test.each(['addrmap top { name = ^"abc', "addrmap top { reg { field {} f[^"])(
+  "a value cut off by the end of the file is one syntax error where it is absent: %s",
+  (marked) => {
+    const gap = marked.indexOf("^");
+    const { diagnostics } = parseDocument(marked.replace("^", ""));
+    expect(positions(diagnostics, "syntax.parse")).toEqual([[gap, gap]]);
   },
 );
 test.each(valid)("each truncated source finishes with every range inside its file: %#", (text) => {

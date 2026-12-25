@@ -10,11 +10,6 @@ import { CLOSE, Reader } from "./reader.js";
 import { Records } from "./records.js";
 import { parserInput } from "./tokens.js";
 
-/** Where the input ends if it ends after a token. */
-function endAfter(tokens: TokenList, last: number) {
-  return last + 1 < tokens.length ? (tokens.starts[last + 1] ?? 0) : tokens.text.length;
-}
-
 class ItemReaderAt extends Reader {
   constructor(tokens: TokenList, place: Place, issues: Issues, last: number) {
     super(tokens, place, false, issues);
@@ -25,6 +20,8 @@ class ItemReaderAt extends Reader {
 export interface Extent {
   readonly first: number;
   readonly last: number;
+  /** Where the next statement starts, or the end of the source. */
+  readonly end: number;
   /** The number of syntax errors in the source before it. */
   readonly errors: number;
 }
@@ -36,10 +33,10 @@ export function recoverStatement(
   tokens: TokenList,
   place: Place,
   diagnostics: Diagnostic[],
-  { first, last, errors }: Extent,
+  { first, last, end, errors }: Extent,
   reader: Reader,
 ): SyntaxNode[] {
-  const ranges = new Ranges(tokens.text, place, endAfter(tokens, last));
+  const ranges = new Ranges(tokens.text, place, end);
   const items = new Map<number, { index: number; nodes: readonly SyntaxNode[]; end: number }>();
   let index = first;
   const [follower] =
@@ -76,18 +73,18 @@ export function recoverComponent(
   tokens: TokenList,
   place: Place,
   diagnostics: Diagnostic[],
-  { kind, first, open, close, last, errors }: Shell,
+  { kind, first, open, close, last, end, errors }: Shell,
   body: readonly SyntaxNode[],
 ): SyntaxNode[] {
-  const ranges = new Ranges(tokens.text, place, endAfter(tokens, last));
+  const ranges = new Ranges(tokens.text, place, end);
   const input = [...parserInput(tokens, first, open), ...parserInput(tokens, close, last)];
   const cst = parse(input, ranges, diagnostics, { errors });
   const nodes = new Records(ranges, new Issues(diagnostics), diagnostics).items(cst);
   const owner = nodes.find((node) => node.kind === "component" && node.componentKind === kind);
-  const end = (tokens.ends[last] ?? 0) - place.origin;
+  const own = (tokens.ends[last] ?? 0) - place.origin;
   return nodes.map((node) => {
     if (node !== owner || node.kind !== "component") return node;
-    const range = { ...node.range, end: Math.max(node.range.end, end) };
+    const range = { ...node.range, end: Math.max(node.range.end, own) };
     const children = [...body, ...node.instances];
     return { ...node, range, body, children, recovered: true };
   });

@@ -17,7 +17,7 @@ import {
   isGroup,
   storages,
 } from "./reader.js";
-import { recoverComponent, recoverStatement, type Shell } from "./recovery.js";
+import { recoverComponent, recoverStatement } from "./recovery.js";
 
 /** The statements of a document, or of the body of an address map, a register file or a memory. */
 export interface Statements {
@@ -65,8 +65,6 @@ export interface Reading {
   readonly frozen: boolean;
   /** The number of bodies around the first statement. */
   readonly level?: number;
-  /** The number of `}` that were skipped before the first statement. */
-  readonly skipped?: number;
 }
 /** Looks at this many characters at most, so that a file without line breaks takes linear time. */
 export const LONGEST_INDENTATION = 1000;
@@ -121,7 +119,7 @@ export class StatementReader extends Reader {
   ) {
     super(tokens, document, reading.frozen, noIssues);
     this.unclosed = reading.balance > 0;
-    this.excess = Math.max(0, -reading.balance) - (reading.skipped ?? 0);
+    this.excess = Math.max(0, -reading.balance);
     this.level = reading.level ?? 0;
   }
 
@@ -244,10 +242,11 @@ export class StatementReader extends Reader {
     return { ...common, diagnostics, dependent, settled, balance, skipped, faulty: true };
   }
   private recover(first: number, last: number) {
-    const { tokens, place, diagnostics, limit, errors } = this;
+    const { tokens, place, diagnostics, limit, errors } = this,
+      end = this.startAfter(last);
     this.limit = last + 1;
     this.issues = diagnostics.length ? new Issues(diagnostics) : noIssues;
-    const nodes = recoverStatement(tokens, place, diagnostics, { first, last, errors }, this);
+    const nodes = recoverStatement(tokens, place, diagnostics, { first, last, end, errors }, this);
     this.limit = limit;
     this.count(diagnostics);
     return nodes;
@@ -267,6 +266,12 @@ export class StatementReader extends Reader {
   }
   private end(index: number) {
     return this.tokens.ends[index] ?? 0;
+  }
+  /** Where the statement after this one starts. Its marks must have been taken. */
+  private startAfter(last: number) {
+    const { starts, length, text } = this.tokens;
+    const next = last + 1 < length ? starts[last + 1] : undefined;
+    return Math.min(next ?? text.length, this.marks[this.mark]?.start ?? text.length);
   }
   private balance(first: number, last: number) {
     let balance = 0;
@@ -360,7 +365,8 @@ export class StatementReader extends Reader {
       for (const d of this.takeMarks(this.end(last))) diagnostics.push(d);
       // The end of the file already stopped a statement in the body, which reports it.
       const errors = frame.cut ? [...diagnostics] : diagnostics;
-      const shell: Shell = { kind, first, open: frame.open, close, last, errors: this.errors };
+      const end = this.startAfter(last);
+      const shell = { kind, first, open: frame.open, close, last, end, errors: this.errors };
       nodes = frame.deep
         ? none
         : recoverComponent(this.tokens, place, errors, shell, frame.nodes ?? none);
