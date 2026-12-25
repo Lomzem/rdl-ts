@@ -34,14 +34,20 @@ export interface InstanceSpec {
   readonly external?: boolean;
   readonly range?: { readonly msb: string; readonly lsb: string };
 }
-/** A part after the name of an instance. The part `expression` is the reset value. */
-export type InstancePart = "expression" | "address" | "stride" | "alignment";
+/**
+ * A part after the name of an instance. Only a field has a `reset`, and only a component with an
+ * address has the others.
+ */
+export type InstancePart = "reset" | "address" | "stride" | "alignment";
 export type EditCommand =
   | {
       readonly kind: "replaceExpression";
       readonly target: SyntaxNode;
       readonly expression: string;
-      /** If an instance does not have an `InstancePart`, the command adds it. */
+      /**
+       * Absent for the value of an assignment or an enumeration member. If an instance does not have
+       * an `InstancePart`, the command adds it.
+       */
       readonly slot?:
         | InstancePart
         | { readonly dimension: number }
@@ -53,10 +59,10 @@ export type EditCommand =
   | {
       readonly kind: "removeExpression";
       readonly target: SyntaxNode;
-      readonly slot?: InstancePart;
+      readonly slot: InstancePart;
     }
   | {
-      /** For an instance of a field or a signal, with or without a range or a width. */
+      /** For an instance of a field, with or without a range or a width. */
       readonly kind: "setBitRange";
       readonly target: SyntaxNode;
       readonly msb: string;

@@ -53,7 +53,7 @@ function insert(
   return append(changes, doc, lines, parent);
 }
 function slot(node: SyntaxNode, key: Command<"replaceExpression">["slot"]) {
-  if (!key || key === "expression") {
+  if (!key) {
     if (node.kind === "assignment") return node.expression;
     if (node.kind === "enumMember") return node.value;
     return;
@@ -116,7 +116,7 @@ export function execute(changes: Changes, c: EditCommand): Outcome {
     case "editPropertyDeclaration":
       return editDeclaration(changes, doc, node, c.property);
     case "removeExpression":
-      return removePart(changes, doc, node, c.slot ?? "expression");
+      return removePart(changes, doc, node, c.slot);
     case "setBitRange":
       return setBitRange(changes, doc, node, c);
     case "replaceExpression": {

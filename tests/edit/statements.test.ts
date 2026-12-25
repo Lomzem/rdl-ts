@@ -38,8 +38,8 @@ const tokensOf = (text: string) => tokenizeExpression(text).map((token) => token
 const instance = (name: string): InstanceSpec => ({ kind: "instance", type: "T", name });
 const documentId = "main.rdl";
 
-const slots = ["expression", "address", "stride", "alignment"] as const;
-const operators = { expression: "=", address: "@", stride: "+=", alignment: "%=" };
+const slots = ["reset", "address", "stride", "alignment"] as const;
+const operators = { reset: "=", address: "@", stride: "+=", alignment: "%=" };
 const gap = fc.constantFrom("", " ", " /* ; = @ */ ", " // , += %=\n ");
 const part = fc.constantFrom(undefined, "1", "(2+3)", "c ? 4 : 5", "S'{a:1, b:'{2,3}}", "f(@)");
 test("each part of an instance can be added, replaced and removed, in the order of the grammar", () => {
@@ -92,6 +92,24 @@ test("each part of an instance can be added, replaced and removed, in the order 
   );
 });
 test.each([
+  ["field {} x;", "reset"],
+  ["signal {} x;", ""],
+  ["reg {field {} f;} x[2];", "address stride alignment"],
+  ["regfile {T a;} x[2];", "address stride alignment"],
+  ["external mem {} x[2];", "address stride alignment"],
+  ["addrmap {T a;} x[2];", "address stride alignment"],
+  ["T x[2];", "address stride alignment"],
+  ["Unknown x[2];", "reset address stride alignment"],
+])("%s accepts only its own parts", (source, accepted) => {
+  const project = opened(`reg T {field {} f;};addrmap Unused {${source}};`);
+  const target = node(project, "x");
+  const known = slots.filter((slot) => {
+    const result = edit(project, [{ kind: "replaceExpression", target, slot, expression: "8" }]);
+    return result !== "invalid-target";
+  });
+  expect(known.join(" ")).toBe(accepted);
+});
+test.each([
   ["f = 1", "f[5:2] = 1"],
   ["f[8]", "f[5:2]"],
   ["f[ 7 /* high */ : 0 ] = 1", "f[ 5 /* high */ : 2 ] = 1"],
@@ -108,12 +126,16 @@ test.each([
     );
   }
 });
-test("only a field or a signal gets a bit range", () => {
-  const project = opened("reg R {field {} f;};addrmap top {R a[2];};");
+test("only a field gets a bit range", () => {
+  const project = opened("reg R {field {} f;};addrmap top {R a[2];signal {} s;};");
   const target = node(project, "a");
-  const range = { kind: "setBitRange", target, msb: "5", lsb: "2" } as const;
-  expect(edit(project, [range])).toBe("invalid-target");
-  expect(edit(project, [{ kind: "removeExpression", target }])).toBe("missing-target");
+  for (const other of [target, node(project, "s")]) {
+    const range = { kind: "setBitRange", target: other, msb: "5", lsb: "2" } as const;
+    expect(edit(project, [range])).toBe("invalid-target");
+  }
+  expect(edit(project, [{ kind: "removeExpression", target, slot: "reset" }])).toBe(
+    "missing-target",
+  );
 });
 
 /** Statements with the comments that describe them. An anchor is a name in the statement. */

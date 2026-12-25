@@ -111,13 +111,13 @@ function propertySpec(p: ExternalProperty): ExternalProperty | undefined {
     return declared;
 }
 type Slot = Extract<EditCommand, { kind: "replaceExpression" }>["slot"];
-function copySlot(slot: Slot) {
-  if (slot === undefined) return "expression" as const;
+function copySlot(slot: NonNullable<Slot>) {
   if (typeof slot === "string")
     return isPart(slot) || slot === "msb" || slot === "lsb" ? slot : undefined;
   if (!record(slot)) return;
   if ("argument" in slot && typeof slot.argument === "string") return { argument: slot.argument };
-  if ("parameter" in slot && typeof slot.parameter === "string") return { parameter: slot.parameter };
+  if ("parameter" in slot && typeof slot.parameter === "string")
+    return { parameter: slot.parameter };
   if ("dimension" in slot && Number.isSafeInteger(slot.dimension) && slot.dimension >= 0)
     return { dimension: slot.dimension };
 }
@@ -166,13 +166,13 @@ export function capture(c: EditCommand): EditCommand | undefined {
     case "delete":
       return { kind, target: c.target };
     case "replaceExpression": {
-      const slot = copySlot(c.slot);
-      if (slot && expression(c.expression))
-        return { kind, target: c.target, slot, expression: c.expression };
-      return;
+      const { target, expression: value } = c,
+        slot = c.slot && copySlot(c.slot);
+      if (!expression(value) || (c.slot !== undefined && !slot)) return;
+      return { kind, target, slot, expression: value };
     }
     case "removeExpression": {
-      const { slot = "expression", target } = c;
+      const { slot, target } = c;
       return isPart(slot) ? { kind, target, slot } : undefined;
     }
     case "setBitRange": {
