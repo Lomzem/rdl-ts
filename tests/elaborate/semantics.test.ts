@@ -451,3 +451,16 @@ test("a long name takes memory once, and not for each instance below it", () => 
   expect(used() - before).toBeLessThan(60_000_000);
   expect(result.status).toBe("valid");
 });
+test("two raised limits permit 65,536 registers from a small macro", () => {
+  const digits = [..."0123456789abcdef"];
+  const levels = list(4, (i) => {
+    const calls = digits.map((digit) => `\`R${i}(n\`\`${digit})`).join(" ");
+    return `\`define R${i + 1}(n) ${calls}\n`;
+  });
+  const report = analyze(
+    `\`define R0(n) reg {field {} f;} r\`\`n;\n${levels}addrmap top {\`R4(x)};`,
+    { limits: { repeatedCharacters: 32_000_000, repeatedInstances: 600_000 } },
+  );
+  assert(report.status === "valid");
+  expect(report.map.find("top.rxffff")).toMatchObject({ address: 0x3fffcn });
+}, 60_000);
