@@ -6,7 +6,7 @@ import {
   type StructEntry,
 } from "./expr-ast.js";
 import { unescape } from "./cst.js";
-import { IMAGES, Kind, isWord, kindOf, type TokenList } from "./lexer.js";
+import { IMAGES, Kind, isPropertyKind, isWord, kindOf, type TokenList } from "./lexer.js";
 
 type Select = Extract<ExpressionNode, { kind: "select" }>;
 const OPEN = kindOf("{"),
@@ -25,6 +25,7 @@ const OPEN = kindOf("{"),
   UNSIGNED = kindOf("unsigned"),
   TRUE = kindOf("true"),
   FALSE = kindOf("false");
+const PARTS: ReadonlySet<number> = new Set([LBRACKET, DOT, SCOPE, ARROW]);
 const unary = new Map(unaryOperators.map((op) => [kindOf(op), op]));
 const binary = new Map(binaryOperators.map((op) => [kindOf(op), op]));
 const strength = new Uint8Array(IMAGES.length);
@@ -231,7 +232,9 @@ export class ExpressionReader {
   }
   private select(base: ExpressionNode, operator: Select["operator"]): Select | undefined {
     const index = ++this.next;
-    if (!isWord(this.kind())) return;
+    const isName =
+      operator === "->" ? isPropertyKind(this.kind()) : this.kind() === Kind.Identifier;
+    if (!isName) return;
     this.next++;
     const nameRange = this.span(index, index);
     return this.finish({
@@ -248,6 +251,8 @@ export class ExpressionReader {
       kind = this.tokens.kinds[first],
       image = this.tokens.image(first),
       range = this.span(first, first);
+    // A keyword is a value, and only a name can have a part.
+    if (kind !== Kind.Identifier && PARTS.has(this.kind())) return;
     let base: ExpressionNode | undefined = this.subscripts(
       kind === TRUE || kind === FALSE
         ? this.finish({ kind: "boolean", raw: image, range })

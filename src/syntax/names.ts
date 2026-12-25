@@ -1,9 +1,8 @@
-import { KEYWORDS, Kind, kindOf, tokenize } from "./lexer.js";
+import { KEYWORDS, Kind, PROPERTY_KEYWORDS, kindOf, tokenize } from "./lexer.js";
 import { CLOSE, LPAREN, OPEN, RPAREN, components, definitions } from "./reader.js";
 
 const keywords: ReadonlySet<string> = new Set(KEYWORDS);
-/** The keywords that are also properties (B.8). */
-const properties = new Set(["sw", "hw", "rclr", "rset", "woclr", "woset", "encode"]);
+const properties: ReadonlySet<string> = new Set(PROPERTY_KEYWORDS);
 /** Whether a text can be the name of a new declaration without an escape. */
 export const isName = (text: string) => /^[A-Za-z_]\w*$/.test(text) && !keywords.has(text);
 export const isPropertyName = (text: string) => isName(text) || properties.has(text);

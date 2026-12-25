@@ -1,6 +1,7 @@
 import type { CstNode, IToken } from "chevrotain";
-import type { SourceRange } from "../source/index.js";
+import type { Diagnostic, SourceRange } from "../source/index.js";
 import { nodes, tokens, token, child, unescape, type Ranges } from "./cst.js";
+import { KEYWORDS, PROPERTY_KEYWORDS } from "./lexer.js";
 export const unaryOperators = ["+", "-", "!", "~", "&", "~&", "|", "~|", "^", "~^", "^~"] as const;
 export const binaryOperators = [
   "**",
@@ -76,7 +77,21 @@ export type ExpressionNode = { readonly range: SourceRange } & (
   | { readonly kind: "parenthesized"; readonly expression: ExpressionNode }
 );
 export class ExpressionBuilder {
-  constructor(private readonly ranges: Ranges) {}
+  constructor(
+    private readonly ranges: Ranges,
+    private readonly diagnostics: Diagnostic[],
+  ) {}
+  /** Reports a keyword at a place where the grammar has only names, except for the given ones. */
+  checkName({ image }: IToken, range: SourceRange, others: readonly string[] = []) {
+    if (!KEYWORDS.includes(image) || others.includes(image)) return;
+    this.diagnostics.push({
+      code: "syntax.reserved-word",
+      message: `'${image}' is a reserved word. As a name, it needs an escape: '\\${image}'.`,
+      severity: "error",
+      phase: "syntax",
+      range,
+    });
+  }
   build(node?: CstNode): ExpressionNode | undefined {
     if (!node) return;
     const range = this.ranges.node(node);
@@ -207,6 +222,7 @@ export class ExpressionBuilder {
   }
   private select(base: ExpressionNode, t: IToken, operator: "." | "::" | "->"): ExpressionNode {
     const nameRange = this.ranges.token(t);
+    this.checkName(t, nameRange, operator === "->" ? PROPERTY_KEYWORDS : []);
     return {
       kind: "select",
       operator,
@@ -218,9 +234,15 @@ export class ExpressionBuilder {
   }
   private reference(node: CstNode): ExpressionNode | undefined {
     let base: ExpressionNode | undefined;
-    for (const [i, segment] of nodes(node, "segment").entries()) {
+    const member = token(node, "member"),
+      property = token(node, "property"),
+      segments = nodes(node, "segment");
+    for (const [i, segment] of segments.entries()) {
       const t = token(segment, "Word");
       if (!t) return;
+      // Without a part after it, a keyword is a value or a type.
+      const hasPart = member ?? property ?? segments[1] ?? child(segment, "subscript");
+      if (!i && hasPart) this.checkName(t, this.ranges.token(t));
       if (base) base = this.select(base, t, ".");
       else if (t.image === "true" || t.image === "false")
         base = { kind: "boolean", raw: t.image, range: this.ranges.token(t) };
@@ -233,10 +255,8 @@ export class ExpressionBuilder {
         };
       base = this.subscripts(segment, base);
       if (!base) return;
-      const member = token(node, "member");
       if (!i && member) base = this.select(base, member, "::");
     }
-    const property = token(node, "property");
     return base && property ? this.select(base, property, "->") : base;
   }
 }

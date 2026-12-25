@@ -28,6 +28,10 @@ export const IMAGES: readonly string[] = [
 export const kindOf = (image: string) => IMAGES.indexOf(image);
 const FIRST_KEYWORD = kindOf("addrmap");
 export const isWord = (kind: number) => kind === Kind.Identifier || kind >= FIRST_KEYWORD;
+/** The keywords that are also properties (B.8). */
+export const PROPERTY_KEYWORDS = ["sw", "hw", "rclr", "rset", "woclr", "woset", "encode"];
+const propertyKinds: ReadonlySet<number> = new Set(PROPERTY_KEYWORDS.map(kindOf));
+export const isPropertyKind = (kind: number) => kind === Kind.Identifier || propertyKinds.has(kind);
 
 const IDENTIFIER = 1,
   DIGIT = 2,

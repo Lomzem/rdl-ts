@@ -25,6 +25,7 @@ import {
   type Ranges,
 } from "./cst.js";
 import type { Issues } from "./issues.js";
+import { PROPERTY_KEYWORDS } from "./lexer.js";
 const kinds: ComponentKind[] = ["reg", "regfile", "addrmap", "field", "signal", "mem"];
 const modifiers: Modifier[] = ["level", "posedge", "negedge", "bothedge", "nonsticky"];
 function storage(node: CstNode): Storage | undefined {
@@ -42,7 +43,7 @@ export class Records {
     private readonly diagnostics: Diagnostic[],
     private readonly readItem?: (start: number) => readonly SyntaxNode[] | undefined,
   ) {
-    this.builder = new ExpressionBuilder(ranges);
+    this.builder = new ExpressionBuilder(ranges, diagnostics);
   }
   private span(node: CstNode) {
     return this.ranges.node(node);
@@ -165,6 +166,7 @@ export class Records {
           .flat()
           .find((e): e is CstNode => "children" in e);
       const previous = this.diagnostics.length;
+      if (node?.name === "assignment" && !this.ranges.recovered.has(item)) this.checkProperty(node);
       const decoded = node ? this.decode(node, this.span(item)) : [];
       const recovered =
         this.ranges.recovered.has(item) ||
@@ -330,6 +332,12 @@ export class Records {
       attributes,
       children: attributes,
     };
+  }
+  private checkProperty(node: CstNode) {
+    const left = child(node, "left"),
+      segment = left && !token(left, "property") && child(left, "segment");
+    const t = segment && token(segment, "Word");
+    if (t) this.builder.checkName(t, this.ranges.token(t), PROPERTY_KEYWORDS);
   }
   private assignment(node: CstNode, range: SourceRange): AssignmentNode {
     const left = child(node, "left");
