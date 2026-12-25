@@ -73,6 +73,8 @@ export class TokenList {
   length = 0;
   readonly comments: { readonly start: number; readonly end: number }[] = [];
   readonly invalid: { readonly start: number; readonly end: number }[] = [];
+  /** Where a string or a block comment starts that never ends. Each has its own closing text. */
+  readonly open = new Map<string, number>();
   constructor(readonly text: string) {
     this.kinds = new Uint8Array(text.length);
     this.starts = new Int32Array(text.length);
@@ -90,10 +92,10 @@ export class TokenList {
   }
 }
 
-export function tokenize(text: string): TokenList {
+export function tokenize(text: string, from = 0): TokenList {
   const list = new TokenList(text);
   const { length } = text;
-  for (let i = 0; i < length;) {
+  for (let i = from; i < length;) {
     const start = i;
     const c = text.charCodeAt(i);
     const group = c < 128 ? classes[c] : 0;
@@ -168,18 +170,26 @@ function symbol(list: TokenList, start: number, c: number) {
 }
 function comment(list: TokenList, start: number, line: boolean) {
   const { text } = list;
-  lineEnd.lastIndex = start;
-  const close = line ? (lineEnd.exec(text)?.index ?? text.length) : text.indexOf("*/", start + 2);
-  const end = line ? close : close + 2;
-  if (close < 0) {
-    list.invalid.push({ start, end: text.length });
-    return text.length;
-  }
+  const close = line || list.open.has("*/") ? -1 : text.indexOf("*/", start + 2);
+  if (!line && close < 0) return unterminated(list, start, "*/");
+  const end = line ? endOfLine(text, start) : close + 2;
   list.comments.push({ start, end });
+  return end;
+}
+function endOfLine(text: string, start: number) {
+  lineEnd.lastIndex = start;
+  return lineEnd.exec(text)?.index ?? text.length;
+}
+/** Limits the damage to one line, so that the statements after it stay as they were. */
+function unterminated(list: TokenList, start: number, close: string) {
+  const end = endOfLine(list.text, start);
+  if (!list.open.has(close)) list.open.set(close, start);
+  list.invalid.push({ start, end });
   return end;
 }
 function quoted(list: TokenList, start: number) {
   const { text } = list;
+  if (list.open.has('"')) return unterminated(list, start, '"');
   let i = start + 1;
   for (; i < text.length; i++) {
     const c = text.charCodeAt(i);
@@ -191,8 +201,7 @@ function quoted(list: TokenList, start: number) {
     if (i + 1 === text.length) break;
     i++;
   }
-  list.invalid.push({ start, end: i });
-  return i;
+  return unterminated(list, start, '"');
 }
 function perl(list: TokenList, start: number) {
   const close = list.text.indexOf("%>", start + 2);

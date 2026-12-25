@@ -33,14 +33,23 @@ for (const [i, group] of "||,&&,|,^ ~^ ^~,&,== !=,< <= > >=,<< >>,+ -,* / %,**"
   .entries())
   for (const op of group.split(" ")) strength[kindOf(op)] = i + 1;
 
+/** What the ranges of a node count from: the start of a document, or of a statement in it. */
+export interface Place {
+  readonly documentId: string;
+  readonly origin: number;
+}
 /** Reads well-formed expressions. Returns undefined for anything else. */
 export class ExpressionReader {
   protected next = 0;
+  /** The index after the last token to read. */
+  protected limit: number;
   constructor(
     protected readonly tokens: TokenList,
-    protected readonly documentId: string,
+    protected place: Place,
     protected readonly frozen: boolean,
-  ) {}
+  ) {
+    this.limit = tokens.length;
+  }
   get position() {
     return this.next;
   }
@@ -50,12 +59,12 @@ export class ExpressionReader {
   complete(): ExpressionNode | undefined {
     this.next = 0;
     const ast = this.conditional();
-    if (this.next === this.tokens.length) return ast;
+    if (this.next === this.limit) return ast;
   }
   /** The kind of a token ahead, or -1 after the last token. */
   protected kind(ahead = 0): number {
     const index = this.next + ahead;
-    return index < this.tokens.length ? (this.tokens.kinds[index] ?? -1) : -1;
+    return index < this.limit ? (this.tokens.kinds[index] ?? -1) : -1;
   }
   protected take(kind: number): boolean {
     if (this.kind() !== kind) return false;
@@ -63,10 +72,13 @@ export class ExpressionReader {
     return true;
   }
   protected range(start: number, end: number): SourceRange {
-    return this.finish({ documentId: this.documentId, start, end });
+    return this.finish({ documentId: this.place.documentId, start, end });
+  }
+  protected at(offset = 0) {
+    return offset - this.place.origin;
   }
   protected span(first: number, last: number): SourceRange {
-    return this.range(this.tokens.starts[first] ?? 0, this.tokens.ends[last] ?? 0);
+    return this.range(this.at(this.tokens.starts[first]), this.at(this.tokens.ends[last]));
   }
   protected conditional(): ExpressionNode | undefined {
     const condition = this.operation(0);
@@ -95,7 +107,7 @@ export class ExpressionReader {
   private unary(): ExpressionNode | undefined {
     const operator = unary.get(this.kind());
     if (!operator) return this.primary();
-    const start = this.tokens.starts[this.next++] ?? 0;
+    const start = this.at(this.tokens.starts[this.next++]);
     const operand = this.unary();
     if (!operand) return;
     const range = this.range(start, operand.range.end);
@@ -212,7 +224,7 @@ export class ExpressionReader {
       const ranged = this.take(COLON),
         endIndex = ranged ? this.conditional() : undefined;
       if (!index || (ranged && !endIndex) || this.kind() !== RBRACKET) return;
-      const range = this.range(base.range.start, this.tokens.ends[this.next++] ?? 0);
+      const range = this.range(base.range.start, this.at(this.tokens.ends[this.next++]));
       base = this.finish({ kind: "index", base, index, endIndex, range });
     }
     return base;

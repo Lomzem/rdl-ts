@@ -102,7 +102,12 @@ export class ExpressionBuilder {
         for (const t of tokens(node, "operator").reverse()) {
           const operator = unaryOperators.find((op) => op === t.image);
           if (!operator || !operand) return;
-          operand = { kind: "unary", operator, operand, range: { ...range, start: t.startOffset } };
+          operand = {
+            kind: "unary",
+            operator,
+            operand,
+            range: { ...range, start: this.ranges.token(t).start },
+          };
         }
         return operand;
       }

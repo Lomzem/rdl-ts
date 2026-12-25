@@ -12,21 +12,30 @@ import type {
 import type { Issues } from "./issues.js";
 import { targetName, unescape } from "./cst.js";
 import { readDefinition } from "./definition.js";
-import { ExpressionReader } from "./expression-reader.js";
+import { ExpressionReader, type Place } from "./expression-reader.js";
 import { Kind, isWord, kindOf, type TokenList } from "./lexer.js";
 
 const table = <T extends string>(...images: T[]) => new Map(images.map((i) => [kindOf(i), i]));
-const components = table<ComponentKind>("addrmap", "regfile", "reg", "field", "mem", "signal");
+export const components = table<ComponentKind>(
+  "addrmap",
+  "regfile",
+  "reg",
+  "field",
+  "mem",
+  "signal",
+);
 const modifiers = table<Modifier>("posedge", "negedge", "bothedge", "level", "nonsticky");
-const storages = table<Storage>("external", "internal");
-const definitions = new Set(["property", "enum", "struct", "abstract", "constraint"].map(kindOf));
-const OPEN = kindOf("{"),
+export const storages = table<Storage>("external", "internal");
+export const definitions = new Set(
+  ["property", "enum", "struct", "abstract", "constraint"].map(kindOf),
+);
+export const OPEN = kindOf("{"),
   CLOSE = kindOf("}"),
-  LPAREN = kindOf("("),
-  RPAREN = kindOf(")"),
-  LBRACKET = kindOf("["),
-  RBRACKET = kindOf("]"),
   SEMI = kindOf(";"),
+  LPAREN = kindOf("("),
+  RPAREN = kindOf(")");
+const LBRACKET = kindOf("["),
+  RBRACKET = kindOf("]"),
   COMMA = kindOf(","),
   COLON = kindOf(":"),
   HASH = kindOf("#"),
@@ -46,22 +55,28 @@ interface Naming {
   readonly type?: number;
 }
 
+const groups = new Set<ComponentKind>(["addrmap", "regfile", "mem"]);
+/** Components that can contain registers. */
+export const isGroup = (kind?: ComponentKind) => kind !== undefined && groups.has(kind);
+/** Components that the body of a register, a field or a signal cannot contain. */
+export const isContainer = (kind?: ComponentKind) => kind === "reg" || isGroup(kind);
+
 /** Reads well-formed items in one pass. Returns undefined for input that needs error recovery. */
 export class Reader extends ExpressionReader {
+  /** True if the source has more `{` than `}`. Then a body ends before a component it cannot contain. */
+  protected unclosed = false;
+  /** True after a read whose result depends on the numbers of `{` and `}` in the whole source. */
+  protected dependent = false;
   private parsing = false;
   private readonly failed = new Set<number>();
   private readonly definitions = new Map<number, readonly SyntaxNode[] | undefined>();
   constructor(
     tokens: TokenList,
-    documentId: string,
+    place: Place,
     frozen: boolean,
-    private readonly issues: Issues,
+    protected issues: Issues,
   ) {
-    super(tokens, documentId, frozen);
-  }
-  document(): SyntaxNode[] | undefined {
-    this.next = 0;
-    return this.items(-1);
+    super(tokens, place, frozen);
   }
   /**
    * Reads the item at a token and leaves `next` after it. While the parser runs, it cannot also read a
@@ -71,14 +86,26 @@ export class Reader extends ExpressionReader {
     this.next = index;
     this.parsing = parsing;
     const nodes: SyntaxNode[] = [];
-    return this.read(nodes) ? nodes : undefined;
+    const read = this.read(nodes);
+    this.parsing = false;
+    return read ? nodes : undefined;
   }
-  private items(close: number): SyntaxNode[] | undefined {
+  /** Reads the items of a component up to its `}`. */
+  protected body(kind: ComponentKind): SyntaxNode[] | undefined {
     const result: SyntaxNode[] = [];
-    while (this.kind() !== close) if (!this.read(result)) return;
+    while (this.kind() !== CLOSE) {
+      if (isContainer(this.componentAhead()) && !isGroup(kind)) {
+        this.dependent = true;
+        if (this.unclosed) return;
+      }
+      if (!this.read(result)) return;
+    }
     return result;
   }
-  private read(into: SyntaxNode[]): boolean {
+  protected componentAhead() {
+    return components.get(this.kind(storages.has(this.kind()) ? 1 : 0));
+  }
+  protected read(into: SyntaxNode[]): boolean {
     const first = this.next;
     if (this.failed.has(first)) return false;
     const read = this.item(into);
@@ -98,7 +125,7 @@ export class Reader extends ExpressionReader {
     let last = first;
     for (let depth = 0; ; last++) {
       const k = this.tokens.kinds[last];
-      if (last >= this.tokens.length) return false;
+      if (last >= this.limit) return false;
       if (k === OPEN) depth++;
       else if (k === CLOSE) depth--;
       else if (k === SEMI && depth <= 0) break;
@@ -120,7 +147,7 @@ export class Reader extends ExpressionReader {
   private definition(first: number, last: number) {
     const known = this.definitions.get(first);
     if (known || this.parsing) return known;
-    const nodes = readDefinition(this.tokens, this.documentId, this.issues, first, last);
+    const nodes = readDefinition(this.tokens, this.place, this.issues, first, last);
     this.definitions.set(first, this.frozen ? freezeNew(nodes) : nodes);
     return nodes;
   }
@@ -132,7 +159,7 @@ export class Reader extends ExpressionReader {
     if (node) into.push(node);
     return node !== undefined;
   }
-  private list<T>(items: T[]): readonly T[] {
+  protected list<T>(items: T[]): readonly T[] {
     return items.length ? this.finish(items) : none;
   }
   private opaque(index: number): SyntaxNode {
@@ -147,7 +174,7 @@ export class Reader extends ExpressionReader {
   }
   private base(range: SourceRange, nameRange?: SourceRange, bodyRange?: SourceRange) {
     return {
-      documentId: this.documentId,
+      documentId: this.place.documentId,
       range,
       nameRange,
       bodyRange,
@@ -162,7 +189,7 @@ export class Reader extends ExpressionReader {
       diagnostics = this.finish(this.issues.within(range));
     return this.finish({
       range,
-      text: this.tokens.text.slice(range.start, range.end),
+      text: this.slice(range),
       ast: diagnostics.length ? undefined : ast,
       diagnostics,
     });
@@ -171,27 +198,38 @@ export class Reader extends ExpressionReader {
   private slot(kind: number): ExpressionSyntax | undefined | null {
     return this.take(kind) ? (this.expression() ?? null) : undefined;
   }
-  private component(first: number, componentKind: ComponentKind, before?: Storage) {
+  protected slice({ start, end }: SourceRange) {
+    const { origin } = this.place;
+    return this.tokens.text.slice(start + origin, end + origin);
+  }
+  /** What the ranges after the `}` of a component count from. */
+  protected tail(_: number): Place {
+    return this.place;
+  }
+  protected component(first: number, componentKind: ComponentKind, before?: Storage) {
     const named = this.kind() === Kind.Identifier ? this.next++ : undefined;
     const parameters = this.kind() === HASH ? this.parameters() : none;
     const open = this.next;
     if (!parameters || !this.take(OPEN)) return;
-    const body = this.items(CLOSE);
-    if (!body) return;
+    const body = this.body(componentKind);
+    if (!body || this.kind() !== CLOSE) return;
     const close = this.next++;
+    const head = this.place;
+    this.place = this.tail(close);
     const after = storages.get(this.kind());
     if (after) this.next++;
     const storage = before ?? after;
     const instances =
       this.kind() === SEMI ? none : this.instances({ componentKind, storage, type: named });
+    this.place = head;
     if (!instances || (named === undefined && !instances.length) || !this.take(SEMI)) return;
     const { starts, ends } = this.tokens;
     const range = this.span(first, this.next - 1);
     const node: SyntaxNode = {
-      documentId: this.documentId,
+      documentId: this.place.documentId,
       range,
       nameRange: named === undefined ? undefined : this.span(named, named),
-      bodyRange: this.range(ends[open] ?? 0, starts[close] ?? 0),
+      bodyRange: this.range(this.at(ends[open]), this.at(starts[close])),
       recovered: this.issues.any(range),
       children: body.length ? this.list(body.concat(instances)) : instances,
       kind: "component",
@@ -276,7 +314,7 @@ export class Reader extends ExpressionReader {
   }
   /** An instance that shares its statement with others covers only its own tokens. */
   private ownRange({ nameRange }: InstanceNode) {
-    const range = this.range(nameRange?.start ?? 0, this.tokens.ends[this.next - 1] ?? 0);
+    const range = this.range(nameRange?.start ?? 0, this.at(this.tokens.ends[this.next - 1]));
     return { range, recovered: this.issues.any(range) };
   }
   private instance(naming: Naming, args: readonly ArgumentSyntax[], enclosing?: SourceRange) {
@@ -301,7 +339,7 @@ export class Reader extends ExpressionReader {
     if (reset === null || address === null || stride === null || alignment === null) return;
     const range = enclosing ?? this.span(first, this.next - 1);
     const node: InstanceNode = {
-      documentId: this.documentId,
+      documentId: this.place.documentId,
       range,
       nameRange: this.span(first, first),
       bodyRange: undefined,
@@ -342,7 +380,7 @@ export class Reader extends ExpressionReader {
     const expression = this.slot(EQUALS);
     if (expression === null) return;
     const node: AssignmentNode = {
-      documentId: this.documentId,
+      documentId: this.place.documentId,
       range,
       nameRange: left?.nameRange ?? this.span(property, property),
       bodyRange: undefined,
@@ -354,7 +392,7 @@ export class Reader extends ExpressionReader {
       property: left?.name ?? unescape(this.tokens.image(property)),
       targetAst,
       targetRange,
-      target: targetRange && targetName(this.tokens.text.slice(targetRange.start, targetRange.end)),
+      target: targetRange && targetName(this.slice(targetRange)),
       modifier,
       expression,
     };
