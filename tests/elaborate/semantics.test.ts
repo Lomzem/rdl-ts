@@ -300,3 +300,48 @@ test("an instance name hides a reserved enumerator only inside that instance", (
   );
   expect(access).toEqual(["known", "known", "unavailable", "known"]);
 });
+const doubled = (body: string, declarations = "") =>
+  declarations +
+  `regfile T0 { reg { ${body} field {} f; } first; };` +
+  Array.from({ length: 16 }, (_, i) => `regfile T${i + 1} { T${i} a; T${i} b; };`).join("") +
+  "addrmap top { T16 whole; };";
+const list = (count: number, item: (i: number) => string) =>
+  Array.from({ length: count }, (_, i) => item(i)).join("");
+test.each([
+  ["types that contain a type twice", doubled("")],
+  ["an enumeration in a repeated type", doubled(`enum E { ${list(1_000, (i) => `e${i};`)} };`)],
+  [
+    "a long expression in a repeated type",
+    doubled(
+      `name = "a"; count = 1${"+1".repeat(500)};`,
+      "property count { type = longint unsigned; component = reg; };",
+    ),
+  ],
+  [
+    "defaults of many properties",
+    doubled(
+      "",
+      list(
+        300,
+        (i) => `property p${i} { type = longint unsigned; component = all; };default p${i} = 1;`,
+      ),
+    ),
+  ],
+  [
+    "numbers with many bits",
+    `addrmap top { ${list(100, (i) => `reg { field {} f = {900000{1'b1}} % 7; } r${i};`)} };`,
+  ],
+  [
+    "a long chain of structs",
+    list(1_000, (i) => `struct S${i} ${i ? `: S${i - 1}` : ""} { bit m${i}; };`) +
+      "addrmap top { reg { field {} f; } r; };",
+  ],
+])("elaboration stops at one limit: %s", (_name, text) => {
+  const result = analyze(text, { limits: { repeatedInstances: 1_000 } });
+  const resources = result.diagnostics.filter((d) => d.phase === "resource");
+  expect(resources.map((d) => d.message)).toEqual([
+    "Elaboration limit exceeded. Raise repeatedInstances to allow more.",
+  ]);
+  expect(result.diagnostics.at(-1)).toBe(resources[0]);
+  expect(result.status).not.toBe("valid");
+});

@@ -3,7 +3,6 @@ import type { ExpressionNode } from "../syntax/index.js";
 import type { Evaluation, ExpressionContext, RdlValue } from "./types.js";
 import {
   Budget,
-  bitLength,
   bool,
   coerceValue,
   fail,
@@ -74,7 +73,7 @@ class Evaluator {
     const value = computed.value;
     if (value.kind === "integer" || value.kind === "enum") {
       const bits = widthOf(value);
-      if (!this.budget.fits(bits) || value.value < 0n || bitLength(value.value) > bits) return;
+      if (!this.budget.fits(bits) || value.value >> BigInt(bits) !== 0n) return;
     }
     return computed;
   }
@@ -322,7 +321,9 @@ class Evaluator {
   }
 }
 export function evaluateExpression(expr: ExpressionNode, ctx: ExpressionContext = {}): Evaluation {
-  const result = new Evaluator(ctx).evaluate(expr);
+  const evaluator = new Evaluator(ctx);
+  const result = evaluator.evaluate(expr);
+  ctx.spend?.(evaluator.budget.steps, evaluator.budget.bits);
   if (result.ok) return result;
   return err({ ...result.error, range: result.error.range ?? expr.range });
 }

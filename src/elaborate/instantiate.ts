@@ -1,7 +1,7 @@
-import { DEFAULT_LIMITS, none } from "../source/index.js";
+import { none } from "../source/index.js";
 import type { ComponentNode, InstanceNode, SyntaxNode, ExpressionSyntax } from "../syntax/index.js";
 import { smallDecimal, type RdlValue } from "../values/index.js";
-import { lookup, typeName, type Session } from "./session.js";
+import { COST, lookup, typeName, type Session } from "./session.js";
 import { audit, register, instancesOf } from "./declarations.js";
 import { defaults, bind, bindConstants, dynamic } from "./assignments.js";
 import { evaluate, parseOption, indexExpression } from "./expressions.js";
@@ -80,10 +80,10 @@ function instantiate(
   syntax: InstanceNode | ComponentNode,
   caller: Scope,
 ): Draft | undefined {
-  if (++run.count > (run.input.limits?.instances ?? DEFAULT_LIMITS.instances)) {
-    run.report("resource.instances", "Instance analysis limit exceeded.", syntax.range, true);
-    return;
-  }
+  const { body } = decl;
+  const cost =
+    COST.instance + decl.parameters.length * COST.parameter + body.length * COST.statement;
+  if (!run.spend(cost, syntax.range, 1)) return;
   if (run.building.size >= 128) {
     run.report(
       "resource.instantiation-depth",
@@ -147,11 +147,11 @@ function instantiate(
     if (!storage && d.primary) d.external = d.primary.external;
   }
   parameters(run, d, caller);
-  register(run, local, decl.body);
-  audit(run, local, decl.body);
+  register(run, local, body);
+  audit(run, local, body);
   bindConstants(run, d);
-  d.children = children(run, local, decl.body);
-  auditUnused(run, local, decl.body);
+  d.children = children(run, local, body);
+  auditUnused(run, local, body);
   run.building.delete(decl);
   return d;
 }
@@ -189,7 +189,7 @@ export function build(run: Session, nodes: readonly SyntaxNode[]) {
     if (top !== undefined && run.root.name(top)?.instance)
       run.report("configuration.top-kind", "The top must be an address map.");
     else if (top !== undefined) run.report("top.unknown", "Unknown top '" + top + "'.");
-    else if (!roots.length && !run.diagnostics.some((d) => d.severity === "error"))
+    else if (!roots.length && ![...run.diagnostics.values()].some((d) => d.severity === "error"))
       run.report("top.missing", "No address map is available.");
   } else if (selected.kind !== "component" || selected.componentKind !== "addrmap")
     run.report("configuration.top-kind", "The top must be an address map.", selected.range);

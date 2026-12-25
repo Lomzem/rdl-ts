@@ -1,4 +1,4 @@
-import { deepFreeze, freezeNew, none, nullRecord, type Diagnostic } from "../source/index.js";
+import { deepFreeze, freezeNew, none, nullRecord } from "../source/index.js";
 import { preprocess, type ExpandedUnit } from "../preprocess/index.js";
 import { readSyntax, type SyntaxNode } from "../syntax/index.js";
 import { adoptMap, type Analysis, type Instance } from "../map/index.js";
@@ -95,22 +95,13 @@ function parse(run: Session, unit: ExpandedUnit) {
     cached?.text === unit.text ? cached : readSyntax(unit.text, unit.root, run.input.limits);
   for (const diag of parsed.diagnostics) {
     const provenance = diag.range && run.provenance(diag.range);
-    run.diagnostics.push({ ...diag, range: provenance?.range, provenance });
+    run.diagnose({ ...diag, range: provenance?.range, provenance });
     if (diag.severity === "error")
       run.gaps.push({ code: diag.code, message: diag.message, range: provenance?.range });
   }
   const local = run.root.withoutDefaults();
   register(run, local, parsed.nodes);
   return parsed.nodes;
-}
-function unique(items: Diagnostic[]) {
-  const result = new Map<string, Diagnostic>();
-  for (const d of items)
-    result.set(
-      JSON.stringify([d.code, d.range?.documentId, d.range?.start, d.range?.end, d.message]),
-      d,
-    );
-  return [...result.values()];
 }
 export function elaborate(input: ElaborateInput): Analysis {
   const expanded = preprocess({ ...input.configuration, files: input.files, limits: input.limits });
@@ -131,7 +122,7 @@ export function elaborate(input: ElaborateInput): Analysis {
       "All root components have ispresent=false.",
       selected && identifier(selected),
     );
-  const diagnostics = unique(run.diagnostics),
+  const diagnostics = [...run.diagnostics.values()],
     gaps = run.gaps;
   const topSelection =
     selected && input.configuration.top

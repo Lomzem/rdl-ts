@@ -12,6 +12,8 @@ export const invalidType = () => fail("type", "Expected compatible operand types
 export const resource = () => fail("resource", "Expression exceeds the work or bit width limit.");
 export class Budget {
   private remaining: number;
+  steps = 0;
+  bits = 0;
   readonly width: number;
   constructor(limits?: Partial<Limits>) {
     this.remaining = limits?.expressionWork ?? DEFAULT_LIMITS.expressionWork;
@@ -21,6 +23,8 @@ export class Budget {
   spend(work: number) {
     if (!Number.isSafeInteger(work) || work < 0 || !(this.remaining >= work)) return false;
     this.remaining -= work;
+    this.steps++;
+    this.bits += work;
     return true;
   }
   fits(width: number) {
@@ -39,7 +43,11 @@ export function integerValue(value: bigint, width = 64): IntegerValue {
 }
 /** Zero has one digit. */
 export function bitLength(value: bigint) {
-  if (value < 0n || value > 0xffff_ffffn) return value.toString(2).length;
+  if (value < 0n) return value.toString(2).length;
+  if (value > 0xffff_ffffn) {
+    const digits = value.toString(16);
+    return digits.length * 4 - Math.clz32(parseInt(digits.charAt(0), 16)) + 28;
+  }
   return Math.max(1, 32 - Math.clz32(Number(value)));
 }
 export const bool = (value: boolean): BooleanValue => ({ kind: "boolean", value });

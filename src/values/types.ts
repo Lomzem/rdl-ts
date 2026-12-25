@@ -73,5 +73,7 @@ export interface ExpressionContext {
   readonly hasMember?: (type: string, member: string) => boolean;
   readonly isSubtype?: (derived: string, base: string) => boolean;
   readonly limits?: Partial<Limits>;
+  /** Receives the number of steps of an evaluation and of the bits that they read. */
+  readonly spend?: (steps: number, bits: number) => void;
 }
 export type Evaluation = Result<RdlValue, ExpressionError>;

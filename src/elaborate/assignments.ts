@@ -10,7 +10,7 @@ import type { AssignmentNode, ExpressionNode, ExpressionSyntax } from "../syntax
 import { integerValue, reservedEnumValue, smallDecimal } from "../values/index.js";
 import { FieldProperties, unset } from "./field-properties.js";
 import { builtinProperties } from "./properties.js";
-import { builtin, identifier, instancePath, value, type Session } from "./session.js";
+import { builtin, COST, identifier, instancePath, value, type Session } from "./session.js";
 import { evaluate, numberOf } from "./expressions.js";
 import { convert } from "./structs.js";
 import type { Draft } from "./types.js";
@@ -50,7 +50,9 @@ export function defaults(kind: ComponentKind, name: string): Record<string, Prop
   return props;
 }
 export function setProperty(d: Draft, name: string, value: PropertyValue) {
-  if (!d.assigned.includes(name)) d.assigned.push(name);
+  const old = d.properties[name];
+  const initial = !old || old === unset || (old.state === "known" && old.origin === "builtin");
+  if (initial) d.assigned.push(name);
   if (value.state === "known") freezeNew(value.value);
   d.properties[name] = Object.freeze(value);
 }
@@ -111,7 +113,7 @@ export function assign(
     b = builtinProperties[name],
     udp = run.udps.get(name),
     rule = b ?? udp;
-  if (!rule) return;
+  if (!rule || !run.spend(COST.value)) return;
   if (b ? !d.properties[name] : !allows(rule.components, d.kind)) {
     if (origin !== "default")
       run.report(

@@ -1,4 +1,5 @@
 import {
+  DEFAULT_LIMITS,
   freezeNew,
   provenanceForRange,
   type Diagnostic,
@@ -34,13 +35,15 @@ export function instancePath(s: Scope, name: string): string | undefined {
     if (current.owner?.name === name) return current.owner.path;
   }
 }
-/** Serializes macro history only when there is some, because a large map has many references. */
-function referenceKey({ name, definition, range, provenance }: SymbolReference) {
-  const { documentId, start, end } = definition;
-  const history = provenance?.chain || provenance?.logical ? JSON.stringify(provenance) : "";
-  const files = JSON.stringify([documentId, range.documentId]);
-  return `${name} ${start} ${end} ${range.start} ${range.end} ${provenance?.generated} ${files}${history}`;
-}
+/** The time that a part of an elaboration takes, in the time of one instance. */
+export const COST = {
+  instance: 1,
+  statement: 0.1,
+  value: 0.3,
+  parameter: 0.5,
+  step: 0.05,
+  bit: 1 / 4000,
+};
 export class Session {
   readonly root = new Scope();
   readonly udps = new Map<string, Udp>();
@@ -53,19 +56,25 @@ export class Session {
   /** The value of each assignment that is the same for all instances of a repeated component. */
   readonly constants = new Map<object, PropertyValue>();
   readonly evaluating = new Set<SyntaxNode>();
-  readonly diagnostics: Diagnostic[];
+  readonly diagnostics = new Map<string, Diagnostic>();
   readonly gaps: CoverageGap[];
   readonly references = new Map<string, SymbolReference>();
   private readonly units = new Map<string, ExpandedUnit>();
   private readonly order = new Map<string, number>();
-  count = 0;
+  private readonly ids = new Map<unknown, number>();
+  exhausted = false;
+  private instances: number;
+  private work: number;
   addressOverlaps = 0;
   constructor(
     readonly input: ElaborateInput,
     expanded: PreprocessResult,
   ) {
-    this.diagnostics = [...expanded.diagnostics];
+    for (const diagnostic of expanded.diagnostics) this.diagnose(diagnostic);
     this.gaps = [...expanded.gaps];
+    const { instances, repeatedInstances } = { ...DEFAULT_LIMITS, ...input.limits };
+    this.instances = instances;
+    this.work = input.files.reduce((sum, { text }) => sum + text.length, repeatedInstances);
     for (const [i, unit] of expanded.units.entries()) {
       this.units.set(unit.root, unit);
       this.order.set(unit.root, i);
@@ -85,9 +94,28 @@ export class Session {
       b = this.order.get(use.documentId);
     return a === undefined || b === undefined || a < b || (a === b && def.start <= use.start);
   }
+  /** Keeps one of the diagnostics that say the same about the same place. */
+  diagnose(diagnostic: Diagnostic) {
+    const { code, message, range } = diagnostic;
+    const place = range && `${this.id(range.documentId)} ${range.start} ${range.end}`;
+    this.diagnostics.set(`${code} ${place} ${message}`, diagnostic);
+  }
+  /** Returns false if no time or instance is left. After that, nothing is added or reported. */
+  spend(work: number, range?: SourceRange, instances = 0) {
+    if (this.exhausted) return false;
+    this.work -= work;
+    this.instances -= instances;
+    if (this.work >= 0 && this.instances >= 0) return true;
+    const limit = this.work < 0 ? "repeatedInstances" : "instances";
+    const message = `Elaboration limit exceeded. Raise ${limit} to allow more.`;
+    this.report("resource.instances", message, range, true);
+    this.exhausted = true;
+    return false;
+  }
   report(code: string, message: string, range?: SourceRange, gap = false) {
+    if (this.exhausted) return;
     const provenance = range && this.provenance(range);
-    this.diagnostics.push({
+    this.diagnose({
       code,
       message,
       severity: "error",
@@ -96,6 +124,12 @@ export class Session {
       provenance,
     });
     if (gap) this.gaps.push({ code, message, range: provenance?.range });
+  }
+  /** Numbers strings and histories, which can be long, so that no key contains them. */
+  private id(item: unknown) {
+    const id = this.ids.get(item) ?? this.ids.size;
+    this.ids.set(item, id);
+    return id;
   }
   reference(name: string, definition: SourceRange, use?: SourceRange) {
     if (!use) return;
@@ -107,7 +141,12 @@ export class Session {
       generated: provenance.generated,
       provenance,
     };
-    this.references.set(referenceKey(ref), ref);
+    const { chain, logical, generated } = provenance;
+    const places = [ref.definition, ref.range].map(
+      (r) => `${this.id(r.documentId)} ${r.start} ${r.end}`,
+    );
+    const history = `${generated} ${this.id(chain)} ${this.id(logical?.file)} ${logical?.line}`;
+    this.references.set(`${this.id(name)} ${places.join(" ")} ${history}`, ref);
   }
   use(name: string, definition: SourceRange, use?: SourceRange) {
     this.reference(name, definition, use);

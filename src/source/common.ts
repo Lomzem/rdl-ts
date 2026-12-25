@@ -26,6 +26,11 @@ export interface Limits {
    */
   readonly repeatedCharacters: number;
   readonly instances: number;
+  /**
+   * The number of `instances` that types can multiply a small source into. A larger source permits
+   * more, and long parameter lists, defaults and expressions permit less.
+   */
+  readonly repeatedInstances: number;
   readonly syntaxDepth: number;
   readonly expressionWork: number;
   readonly bitWidth: number;
@@ -35,6 +40,7 @@ export const DEFAULT_LIMITS: Limits = Object.freeze({
   expandedCharacters: 32_000_000,
   repeatedCharacters: 1_000_000,
   instances: 600_000,
+  repeatedInstances: 200_000,
   syntaxDepth: 64,
   expressionWork: 8_000_000,
   bitWidth: 1_000_000,

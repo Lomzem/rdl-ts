@@ -50,7 +50,7 @@ export function checkReference(
     return;
   }
   if (v.kind === "struct") {
-    const defs = members(d.scope, v.structType);
+    const defs = members(run, d.scope, v.structType);
     for (const [key, item] of Object.entries(v.fields)) {
       const m = defs.get(key);
       checkReference(run, d, name, item, m ? memberType(m) : "");
