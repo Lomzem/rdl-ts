@@ -12,7 +12,7 @@ import {
   type RdlValue,
   type EnumMemberValue,
 } from "../values/index.js";
-import { COST, lookup, identifier, instancePath, type Session } from "./session.js";
+import { COST, lookup, identifier, instancePath, parameterScope, type Session } from "./session.js";
 import { convert, literal, members } from "./structs.js";
 import type { Scope } from "./scope.js";
 
@@ -74,8 +74,8 @@ export function enumeration(run: Session, s: Scope, node: EnumNode) {
 }
 function resolve(run: Session, s: Scope, name: string, typeOnly: boolean): RdlValue | undefined {
   if (!typeOnly) {
-    const parameter = s.parameters.get(name);
-    if (parameter) return parameter;
+    const owner = parameterScope(s, name);
+    if (owner) return owner.parameters.get(name);
     const path = instancePath(s, name);
     if (path) return { kind: "reference", path: path.split(".").map((key) => ({ name: key })) };
   }
@@ -154,7 +154,8 @@ function indexName(
   typeOnly = false,
 ): Selection {
   if (!typeOnly) {
-    const p = s.owner?.declaration.parameters.find((item) => item.name === name);
+    const { owner } = parameterScope(s, name) ?? s;
+    const p = owner?.declaration.parameters.find((item) => item.name === name);
     if (p) {
       run.use(name, p.nameRange ?? p.range, range);
       return { type: p.type.replace(/\[\]$/u, "") };

@@ -18,9 +18,11 @@ export {
 } from "./properties.js";
 
 const noNames = Object.freeze(nullRecord<never>());
-function record<V>(entries: ReadonlyMap<string, V>): Readonly<Record<string, V>> {
+function record<V>(entries: ReadonlyMap<string, V | undefined>): Readonly<Record<string, V>> {
   if (!entries.size) return noNames;
-  return freezeNew(Object.assign(nullRecord<V>(), Object.fromEntries(entries)));
+  const known = nullRecord<V>();
+  for (const [name, entry] of entries) if (entry !== undefined) known[name] = entry;
+  return freezeNew(known);
 }
 function enums(run: Session, d: Draft) {
   const encode = value(d, "encode");

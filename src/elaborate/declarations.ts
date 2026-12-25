@@ -2,12 +2,21 @@ import type {
   SyntaxNode,
   AssignmentNode,
   ComponentNode,
+  ExpressionNode,
   InstanceNode,
   PropertyDeclarationNode,
   StructNode,
 } from "../syntax/index.js";
 import { collectExpressionReferences } from "../values/index.js";
-import { componentKinds, identifier, lookup, typeName, type Session } from "./session.js";
+import {
+  componentKinds,
+  hasUnknownParameter,
+  identifier,
+  lookup,
+  parameterScope,
+  typeName,
+  type Session,
+} from "./session.js";
 import type { Udp } from "./types.js";
 import type { Scope } from "./scope.js";
 import { builtinProperties, isBuiltinPropertyType } from "./properties.js";
@@ -68,8 +77,8 @@ export function validateUdps(run: Session) {
     if (v) convert(run, p.scope, p.type, v, p.range);
   }
 }
-function addInstance(run: Session, s: Scope, node: InstanceNode) {
-  if (s.declareInstance(node)) run.declare(node.name);
+function addInstance(run: Session, s: Scope, node: InstanceNode, inline?: ComponentNode) {
+  if (s.declareInstance(node, inline)) run.declare(node.name);
   else {
     run.paths.markAmbiguous();
     run.report("name.duplicate", "Duplicate instance '" + node.name + "'.", identifier(node));
@@ -84,7 +93,8 @@ export function register(run: Session, s: Scope, nodes: readonly SyntaxNode[]) {
       else if (name)
         run.report("name.duplicate", "Duplicate declaration '" + name + "'.", identifier(node));
     }
-    if (node.kind === "component") for (const inst of node.instances) addInstance(run, s, inst);
+    if (node.kind === "component")
+      for (const inst of node.instances) addInstance(run, s, inst, node);
     if (node.kind === "instance") addInstance(run, s, node);
     if (node.kind === "assignment" && node.default) {
       if (s.defaults.has(node.property))
@@ -132,6 +142,17 @@ export function instancesOf(node: SyntaxNode): readonly InstanceNode[] {
   if (node.kind === "instance") return [node];
   return node.kind === "component" ? node.instances : [];
 }
+/** Whether an expression needs a parameter that has no value without an instance. */
+function isUnknown(s: Scope, ast: ExpressionNode) {
+  return collectExpressionReferences(ast).some(({ kind, name }) => {
+    if (kind === "identifier") {
+      const scope = parameterScope(s, name);
+      if (scope) return scope.parameters.get(name) === undefined;
+    }
+    const type = kind === "identifier" || kind === "type" ? lookup(s, name) : undefined;
+    return type?.node.kind === "enum" && hasUnknownParameter(type.scope);
+  });
+}
 function auditUninstantiated(
   run: Session,
   s: Scope,
@@ -156,13 +177,7 @@ function auditUninstantiated(
   if (!node.default && !rule.components.some((c) => c === "all" || c === component.componentKind))
     run.report("property.component", "Invalid property '" + node.property + "'.", node.range);
   const ast = node.expression?.ast;
-  if (!ast) return;
-  const parameters = new Set(component.parameters.map((p) => p.name));
-  if (
-    parameters.size &&
-    collectExpressionReferences(ast).some((r) => r.kind === "identifier" && parameters.has(r.name))
-  )
-    return;
+  if (!ast || isUnknown(s, ast)) return;
   const v = evaluate(run, s, ast, true, rule.type);
   if (v) convert(run, udp?.scope ?? s, rule.type, v, node.range, s);
 }
@@ -177,7 +192,7 @@ export function audit(
   for (const node of nodes) {
     if (node.kind === "component") checkParameters(run, s, node);
     if (node.kind === "struct") checkStruct(run, s, node, (done ??= new Set()));
-    if (node.kind === "enum" && (!unused || !unused.parameters.length)) enumeration(run, s, node);
+    if (node.kind === "enum" && (!unused || !hasUnknownParameter(s))) enumeration(run, s, node);
     if (node.kind === "instance") {
       const decl = lookup(s, node.typeName);
       if (decl) run.use(node.typeName, identifier(decl.node), node.typeRange);

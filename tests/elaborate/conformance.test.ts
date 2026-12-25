@@ -233,6 +233,85 @@ describe("independent SystemRDL conformance fixtures", () => {
       "property.duplicate",
     );
   });
+  const countProperty = "property count {type=longint unsigned;component=all;};";
+  test.each([
+    ["a property", "addrmap top #(longint unsigned P=3) {reg {count=P;field {} f;} a;};"],
+    ["a named type", "addrmap top #(longint unsigned P=3) {reg T {count=P;field {} f;};T a;};"],
+    [
+      "a level between",
+      "addrmap top #(longint unsigned P=3) {regfile {reg {count=P;field {} f;} a;} b;};",
+    ],
+    [
+      "a default for a later level",
+      "addrmap top #(longint unsigned P=3) {default count=P;reg {field {} f;} a;};",
+    ],
+    [
+      "an inner default value",
+      "addrmap top #(longint unsigned P=2) {reg T #(longint unsigned Q=P+1) {count=Q;field {} f;};T a;};",
+    ],
+    [
+      "an inner parameter of the same name",
+      "addrmap top #(longint unsigned P=9) {reg T #(longint unsigned P=3) {count=P;field {} f;};T a;};",
+    ],
+    [
+      "the default of an inner parameter that comes before the one that hides it",
+      "addrmap top #(longint unsigned P=3) {reg T #(longint unsigned Q=P,longint unsigned P=9) {count=Q;field {} f;};T a;};",
+    ],
+    [
+      "an outer register of the same name",
+      "addrmap top #(longint unsigned P=3) {regfile {reg {field {} f;} P;reg {count=P;field {} f;} a;} b;};",
+    ],
+    [
+      "a member of a structure",
+      "struct S {longint unsigned n;};addrmap top #(S P=S'{n:3}) {reg {count=P.n;field {} f;} a;};",
+    ],
+  ])("5.1.1.2 a nested definition reads an outer parameter in %s", (_, source) => {
+    const report = analyze(countProperty + source);
+    expect(errors(report)).toEqual([]);
+    assert(report.status === "valid");
+    const count = [...report.map.registers()].find(({ name }) => name === "a")?.properties.count;
+    expect(known(count)).toMatchObject({ value: 3n });
+  });
+  test("5.1.1.2 each instance passes its own parameters to its nested definitions", () => {
+    const report = analyze(
+      "regfile T #(longint unsigned P=1) {reg {field {} f[P ? 8 : 4];} a[P+1];};" +
+        "addrmap top {T one;T #(.P(0)) two;T #(.P(2)) three;};",
+    );
+    expect(errors(report)).toEqual([]);
+    assert(report.status === "valid");
+    const { map } = report;
+    const sizes = ["one", "two", "three"].map((name) => {
+      const field = map.find("top." + name + ".a.f");
+      return [map.find("top." + name + ".a")?.dimensions, field?.kind === "field" && field.width];
+    });
+    expect(sizes).toEqual([
+      [[2n], 8],
+      [[1n], 4],
+      [[3n], 8],
+    ]);
+  });
+  test("5.1.1.2 a definition does not see the parameters around its instance", () => {
+    rejects(
+      "reg T {regwidth=P;field {} f;};addrmap top #(longint P=32) {T a;};",
+      "expression.name",
+    );
+  });
+  test("5.1.1.2 a signal hides an outer parameter of the same name", () => {
+    const report = analyze(
+      "addrmap top #(longint P=1) {reg {signal {} P;field {reset=P;} f;} ctrl;};",
+    );
+    expect(known(find(report, "f").properties.reset)).toMatchObject({ kind: "reference" });
+  });
+  test("5.1.1.2 a reference to an outer parameter leads to the nearest declaration", () => {
+    const source =
+      "addrmap top #(longint P=8) {reg A {regwidth=P;field {} f;};reg B #(longint P=16) {regwidth=P;field {} f;};A a;B b;};";
+    const report = analyze(source);
+    assert(report.status === "valid");
+    const definitions = report.references
+      .filter(({ name }) => name === "P")
+      .map(({ definition }) => definition.start);
+    expect(definitions).toEqual([source.indexOf("P=8"), source.indexOf("P=16")]);
+  });
   test("5.1.3.1 accepts a default and an assignment of one property in one scope", () => {
     const report = analyze('addrmap top {default desc="a"; desc="b"; reg {field {} f;} ctrl;};');
     expect(errors(report)).toEqual([]);
