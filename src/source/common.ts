@@ -46,6 +46,18 @@ export const DEFAULT_LIMITS: Limits = Object.freeze({
   bitWidth: 1_000_000,
 });
 export const none: readonly never[] = Object.freeze([]);
+/** The number of items at the start of a sorted list that satisfy the condition. */
+export function countLeading<T>(items: readonly T[], condition: (item: T) => boolean): number {
+  let low = 0,
+    high = items.length;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2),
+      item = items[mid];
+    if (item !== undefined && condition(item)) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
 export function nullRecord<V>(): Record<string, V> {
   const empty: (prototype: null) => Record<string, V> = Object.create;
   return empty(null);

@@ -61,6 +61,11 @@ export type EditCommand =
       readonly property: string;
       readonly expression: string;
     }
+  | {
+      readonly kind: "removeInstanceProperty";
+      readonly target: Instance;
+      readonly property: string;
+    }
   | { readonly kind: "delete"; readonly target: SyntaxNode }
   | { readonly kind: "duplicate"; readonly target: SyntaxNode; readonly name: string }
   | {

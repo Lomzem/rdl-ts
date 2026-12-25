@@ -49,11 +49,11 @@ for node in root.descendants(unroll=False):
         record["flag_p"] = "unset"
     if "p" in node.list_properties():
         record["p"] = node.get_property("p").name
-    for prop in ("reset", "owner", "count"):
+    for prop in ("reset", "owner", "count", "desc"):
         if prop not in available:
             continue
         value = node.get_property(prop)
         if value is not None:
-            record[prop] = str(value)
+            record[prop] = json.dumps(value, separators=(",", ":")) if isinstance(value, list) else str(value)
     records.append(record)
 print(json.dumps(records))

@@ -10,7 +10,7 @@ import { collectExpressionReferences } from "../values/index.js";
 import { componentKinds, identifier, lookup, typeName, type Session } from "./session.js";
 import type { Udp } from "./types.js";
 import type { Scope } from "./scope.js";
-import { builtinProperties } from "./properties.js";
+import { builtinProperties, isBuiltinPropertyType } from "./properties.js";
 import { evaluate, parseOption, enumeration } from "./expressions.js";
 import { checkStruct, checkType, convert } from "./structs.js";
 
@@ -59,21 +59,7 @@ export function validateUdps(run: Session) {
   for (const p of run.udps.values()) {
     const type = p.type.replace(/\[\]$/u, ""),
       decl = lookup(p.scope, type)?.node;
-    if (
-      (!componentKinds.has(type) || type === "signal") &&
-      ![
-        "number",
-        "bit",
-        "bit unsigned",
-        "longint",
-        "longint unsigned",
-        "string",
-        "boolean",
-        "ref",
-      ].includes(type) &&
-      decl?.kind !== "enum" &&
-      decl?.kind !== "struct"
-    )
+    if (!isBuiltinPropertyType(type) && decl?.kind !== "enum" && decl?.kind !== "struct")
       run.report("udp.type", "Unknown property type '" + type + "'.", p.range);
     if (decl && p.typeRange) run.use(type, identifier(decl), p.typeRange);
     if (p.constraint && (p.constraint !== "componentwidth" || !["number", "bit"].includes(p.type)))

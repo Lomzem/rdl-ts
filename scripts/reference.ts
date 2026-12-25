@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
-import { compile, type Instance } from "../src/index.js";
+import { apply, compile, literal, openSource, prepare, type Instance } from "../src/index.js";
 function recordsFrom(text: string) {
   const parsed: unknown = JSON.parse(text);
   assert(Array.isArray(parsed));
@@ -16,6 +16,34 @@ function recordsFrom(text: string) {
     }
     return record;
   });
+}
+function edited(text: string) {
+  const opened = openSource(text);
+  assert(opened.ok);
+  const analysis = opened.value.analyze("default");
+  assert(analysis.ok && analysis.value.status === "valid");
+  const { map } = analysis.value;
+  const ctrl = map.find("top.ctrl"),
+    status = map.find("top.status");
+  assert(ctrl && status && opened.value.documents[0]);
+  const candidate = prepare(opened.value, [
+    {
+      kind: "declareProperty",
+      documentId: opened.value.documents[0].id,
+      property: { name: "owner", type: "string[]", components: ["reg"], origin: "editor" },
+    },
+    {
+      kind: "setInstanceProperty",
+      target: ctrl,
+      property: "owner",
+      expression: literal(["SDI", 'a "b" \\ c\n\td\\']),
+    },
+    { kind: "removeInstanceProperty", target: status, property: "desc" },
+  ]);
+  assert(candidate.ok);
+  const saved = apply(opened.value, candidate.value);
+  assert(saved.ok && saved.value.documents[0]);
+  return saved.value.documents[0].text;
 }
 function* designs() {
   for (const name of ["basic", "udp", "parameters", "arrays"])
@@ -74,6 +102,10 @@ function* designs() {
     text: `enum state {idle=0;busy=1;};
       property p {type=state;component=field;};
       addrmap top { reg { field { p = state::busy; } data; } state; };`,
+  };
+  yield {
+    name: "edited",
+    text: edited(design("", 'Word ctrl; Word status; status->desc = "old";').text),
   };
   yield design("alias", "Word primary;alias primary Word mirror @0x20;");
   for (const order of ["msb0", "lsb0"])
@@ -158,10 +190,12 @@ function describe(node: Instance) {
   if (node.properties.flag_p?.state === "unset") record.flag_p = "unset";
   const udp = node.properties.p;
   if (udp?.state === "known" && udp.value.kind === "enum") record.p = udp.value.memberName;
-  for (const prop of ["reset", "owner", "count"]) {
+  for (const prop of ["reset", "owner", "count", "desc"]) {
     const p = node.properties[prop];
     if (p?.state === "known" && (p.value.kind === "integer" || p.value.kind === "string"))
       record[prop] = String(p.value.value);
+    if (p?.state === "known" && p.value.kind === "array")
+      record[prop] = JSON.stringify(p.value.elements.map((e) => e.kind === "string" && e.value));
   }
   return record;
 }

@@ -22,6 +22,7 @@ import {
 } from "./input.js";
 export type { ProjectInput, InputError, SourceOptions } from "./input.js";
 export type { Project };
+export { ReadingOrder, type Place } from "./reading-order.js";
 export interface SourceDocument extends ParsedDocument {
   readonly writable: boolean;
   readonly parsed: ParsedDocument;

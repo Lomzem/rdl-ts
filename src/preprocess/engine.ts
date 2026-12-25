@@ -9,7 +9,7 @@ import {
   type SourceRange,
   type Diagnostic,
 } from "../source/index.js";
-import type { ExpandedUnit, PreprocessInput, PreprocessResult } from "./types.js";
+import type { ExpandedUnit, PreprocessInput, PreprocessResult, ReadSpan } from "./types.js";
 import { Chains, type Chain } from "./chains.js";
 import { defineMacro, substitute, type Macro, type Report } from "./macros.js";
 import {
@@ -68,7 +68,8 @@ export function preprocess(input: PreprocessInput): PreprocessResult {
     const text = run.chunks.join("");
     const lines = run.origins.some((o) => o.logical) ? createLineIndex(text) : undefined;
     const provenance = createProvenanceIndex(run.origins, lines);
-    if (provenance) units.push({ root, text, origins: provenance.origins, provenance });
+    const { spans } = run;
+    if (provenance) units.push({ root, text, origins: provenance.origins, provenance, spans });
     else run.report("invalid-origins", "Expansion origins overlap.");
   }
   const gaps = diagnostics
@@ -84,6 +85,7 @@ class Expansion {
     readonly diagnostics: Diagnostic[],
     readonly budget: Budget,
   ) {
+    if (input.trace) this.spans = [];
     this.macros = new Map(
       Object.entries(input.macros ?? {}).map(([name, body]) => [name, { body }]),
     );
@@ -92,6 +94,7 @@ class Expansion {
   readonly chains = new Chains();
   readonly chunks: string[] = [];
   readonly origins: ExpansionOrigin[] = [];
+  readonly spans?: ReadSpan[];
   length = 0;
   callDepth = 0;
   repeating = false;
@@ -115,6 +118,19 @@ class Expansion {
     this.budget.work -= work;
     if (this.budget.work < 0) this.stop("Preprocessor work", "repeatedCharacters", range);
     return !this.budget.exhausted;
+  };
+  trace = (span: ReadSpan) => {
+    if (!this.spans) return;
+    const last = this.spans.at(-1);
+    const continues =
+      last &&
+      last.start < last.end &&
+      span.start < span.end &&
+      last.documentId === span.documentId &&
+      last.end === span.start &&
+      last.position + last.end - last.start === span.position;
+    if (continues) this.spans[this.spans.length - 1] = { ...last, end: span.end };
+    else this.spans.push(span);
   };
   fits = (length: number, repeated: boolean, range: SourceRange) => {
     const { budget } = this;
@@ -221,13 +237,18 @@ class Frame {
     const { repeating } = this.run;
     if (!this.generatedSource) this.enterFile();
     for (let i = 0; i < this.text.length && !this.run.budget.exhausted;) {
-      const character = this.active() ? 1 : COST.skipped;
-      const command = this.text[i] === "`";
+      const active = this.active(),
+        character = active ? 1 : COST.skipped;
+      const command = this.text[i] === "`",
+        position = this.run.length;
       const end = command ? this.command(i) : this.plain(i);
+      const copied = !command && this.run.length - position === end - i;
+      if (active) this.trace(i, copied ? end : i, position);
       const cost = (command ? COST.command : COST.step) + (end - i) * character;
       this.run.spend(cost, this.range(i, end));
       i = end;
     }
+    if (this.active()) this.trace(this.text.length, this.text.length, this.run.length);
     if (this.conditions.length)
       this.run.report(
         "unterminated-conditional",
@@ -238,6 +259,10 @@ class Frame {
     this.run.repeating = repeating;
   }
 
+  private trace(start: number, end: number, position: number) {
+    if (!this.generatedSource)
+      this.run.trace({ documentId: this.documentId, start, end, position });
+  }
   private plain(start: number): number {
     const { text } = this;
     if (text.startsWith("<%", start)) {
@@ -382,11 +407,12 @@ class Frame {
     return this.run.chains.extend(this.chain, links);
   }
   private capture(value: string, location: SourceRange, start: number, links: Set<SourceRange>) {
-    const { chunks, origins } = this.run;
+    const { chunks, origins, spans } = this.run;
     const oldLength = this.run.length;
     const { remaining, repeated } = this.run.budget;
     const chunkCount = chunks.length,
-      originCount = origins.length;
+      originCount = origins.length,
+      spanCount = spans?.length;
     new Frame(
       this.run,
       value,
@@ -398,6 +424,7 @@ class Frame {
       this.logicalAt(start),
     ).process();
     const result = chunks.splice(chunkCount).join("");
+    spans?.splice(spanCount ?? 0);
     const chains = new Set(origins.splice(originCount).map((origin) => origin.chain ?? none));
     for (const chain of chains) {
       this.run.spend(chain.length, location);

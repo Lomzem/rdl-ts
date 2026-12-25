@@ -10,7 +10,12 @@ import { layout } from "./layout.js";
 import { validate } from "./validate.js";
 import type { ElaborateInput, Draft } from "./types.js";
 export type { ElaborateInput, Configuration, ExternalProperty } from "./types.js";
-export { builtinProperties, isDynamicallyAssignable, type PropertyRule } from "./properties.js";
+export {
+  builtinProperties,
+  userTypesOf,
+  isDynamicallyAssignable,
+  type PropertyRule,
+} from "./properties.js";
 
 const noNames = Object.freeze(nullRecord<never>());
 function record<V>(entries: ReadonlyMap<string, V>): Readonly<Record<string, V>> {
