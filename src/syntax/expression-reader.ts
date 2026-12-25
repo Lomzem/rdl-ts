@@ -39,7 +39,7 @@ export class ExpressionReader {
   constructor(
     protected readonly tokens: TokenList,
     protected readonly documentId: string,
-    private readonly frozen: boolean,
+    protected readonly frozen: boolean,
   ) {}
   get position() {
     return this.next;

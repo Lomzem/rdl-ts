@@ -29,6 +29,7 @@ export function targetName(text: string) {
 }
 /** Builds every range that comes from the parser, which marks virtual input with offset -1. */
 export class Ranges {
+  readonly recovered = new Set<CstNode>();
   constructor(
     readonly documentId: string,
     private readonly length: number,
@@ -43,15 +44,24 @@ export class Ranges {
     const { startOffset, endOffset = NaN } = location ?? { startOffset: NaN };
     return { documentId: this.documentId, start: startOffset, end: endOffset + 1 };
   }
-  /** Moves each node that consumed no input to the token that stopped it. */
-  placeEmptyNodes(root: CstNode, input: readonly IToken[]) {
+  /**
+   * Finds the nodes that the parser recovered, and moves each node that consumed no input to the token
+   * that stopped it.
+   */
+  readRecovery(root: CstNode, input: readonly IToken[]) {
+    let recovered = false;
     const visit = (node: CstNode, from: number): number => {
-      const { location } = node;
+      const { location, children } = node;
       let reached = location && location.startOffset >= 0 ? location.startOffset : from;
-      for (const entry of Object.values(node.children).flat()) {
-        if ("children" in entry) reached = visit(entry, reached);
-        else if (!entry.isInsertedInRecovery) reached = this.token(entry).end;
-      }
+      const outside = recovered;
+      recovered = node.recoveredNode === true;
+      for (const name in children)
+        for (const entry of children[name] ?? [])
+          if ("children" in entry) reached = visit(entry, reached);
+          else if (entry.isInsertedInRecovery) recovered = true;
+          else reached = this.token(entry).end;
+      if (recovered) this.recovered.add(node);
+      recovered ||= outside;
       if (!location || location.startOffset >= 0) return reached;
       const position = input[firstFrom(input, reached)]?.startOffset ?? this.length;
       location.startOffset = position;
@@ -78,15 +88,3 @@ export function firstToken(cst?: CstNode): IToken | undefined {
       if (entry && "tokenType" in entry) return entry;
     }
 }
-export function hasRecovery(cst: CstNode): boolean {
-  const cached = recoveries.get(cst);
-  if (cached !== undefined) return cached;
-  const recovered =
-    cst.recoveredNode === true ||
-    Object.values(cst.children).some((entries) =>
-      entries.some((e) => ("children" in e ? hasRecovery(e) : e.isInsertedInRecovery === true)),
-    );
-  recoveries.set(cst, recovered);
-  return recovered;
-}
-const recoveries = new WeakMap<CstNode, boolean>();

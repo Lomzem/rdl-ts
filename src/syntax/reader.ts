@@ -1,4 +1,4 @@
-import { none, type ComponentKind, type SourceRange } from "../source/index.js";
+import { freezeNew, none, type ComponentKind, type SourceRange } from "../source/index.js";
 import type {
   ArgumentSyntax,
   AssignmentNode,
@@ -11,6 +11,7 @@ import type {
 } from "./types.js";
 import type { Issues } from "./issues.js";
 import { targetName, unescape } from "./cst.js";
+import { readDefinition } from "./definition.js";
 import { ExpressionReader } from "./expression-reader.js";
 import { Kind, isWord, kindOf, type TokenList } from "./lexer.js";
 
@@ -47,15 +48,14 @@ interface Naming {
 
 /** Reads well-formed items in one pass. Returns undefined for input that needs error recovery. */
 export class Reader extends ExpressionReader {
+  private parsing = false;
+  private readonly failed = new Set<number>();
+  private readonly definitions = new Map<number, readonly SyntaxNode[] | undefined>();
   constructor(
     tokens: TokenList,
     documentId: string,
     frozen: boolean,
     private readonly issues: Issues,
-    private readonly definition?: (
-      first: number,
-      last: number,
-    ) => readonly SyntaxNode[] | undefined,
   ) {
     super(tokens, documentId, frozen);
   }
@@ -63,16 +63,27 @@ export class Reader extends ExpressionReader {
     this.next = 0;
     return this.items(-1);
   }
-  /** Reads the item at a token and leaves `next` after it. */
-  itemAt(index: number): readonly SyntaxNode[] | undefined {
+  /**
+   * Reads the item at a token and leaves `next` after it. While the parser runs, it cannot also read a
+   * definition, so only known definitions are available.
+   */
+  itemAt(index: number, parsing: boolean): readonly SyntaxNode[] | undefined {
     this.next = index;
+    this.parsing = parsing;
     const nodes: SyntaxNode[] = [];
-    return this.item(nodes) ? nodes : undefined;
+    return this.read(nodes) ? nodes : undefined;
   }
   private items(close: number): SyntaxNode[] | undefined {
     const result: SyntaxNode[] = [];
-    while (this.kind() !== close) if (!this.item(result)) return;
+    while (this.kind() !== close) if (!this.read(result)) return;
     return result;
+  }
+  private read(into: SyntaxNode[]): boolean {
+    const first = this.next;
+    if (this.failed.has(first)) return false;
+    const read = this.item(into);
+    if (!read) this.failed.add(first);
+    return read;
   }
   private item(into: SyntaxNode[]): boolean {
     const first = this.next,
@@ -94,7 +105,7 @@ export class Reader extends ExpressionReader {
     }
     if (definitions.has(kind)) {
       this.next = last + 1;
-      return this.addAll(into, this.definition?.(first, last));
+      return this.addAll(into, this.definition(first, last));
     }
     const range = this.span(first, last);
     const explicit =
@@ -105,6 +116,13 @@ export class Reader extends ExpressionReader {
       ? this.explicit(into, range, storage)
       : this.add(into, this.assignment(range));
     return read && this.take(SEMI) && this.next === last + 1;
+  }
+  private definition(first: number, last: number) {
+    const known = this.definitions.get(first);
+    if (known || this.parsing) return known;
+    const nodes = readDefinition(this.tokens, this.documentId, this.issues, first, last);
+    this.definitions.set(first, this.frozen ? freezeNew(nodes) : nodes);
+    return nodes;
   }
   private addAll(into: SyntaxNode[], nodes?: readonly SyntaxNode[]): boolean {
     for (const node of nodes ?? none) into.push(node);

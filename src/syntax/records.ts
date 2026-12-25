@@ -20,12 +20,11 @@ import {
   child,
   clean,
   firstToken,
-  hasRecovery,
   targetName,
   unescape,
   type Ranges,
 } from "./cst.js";
-import { Issues } from "./issues.js";
+import type { Issues } from "./issues.js";
 const kinds: ComponentKind[] = ["reg", "regfile", "addrmap", "field", "signal", "mem"];
 const modifiers: Modifier[] = ["level", "posedge", "negedge", "bothedge", "nonsticky"];
 function storage(node: CstNode): Storage | undefined {
@@ -36,16 +35,15 @@ function name(node: CstNode, key = "name") {
   return unescape(token(node, key)?.image ?? "");
 }
 export class Records {
-  private readonly issues: Issues;
   private readonly builder: ExpressionBuilder;
   constructor(
     private readonly text: string,
     private readonly ranges: Ranges,
+    private readonly issues: Issues,
     private readonly diagnostics: Diagnostic[],
     private readonly readItem?: (start: number) => readonly SyntaxNode[] | undefined,
   ) {
     this.builder = new ExpressionBuilder(ranges);
-    this.issues = new Issues(diagnostics);
   }
   private span(node: CstNode) {
     return this.ranges.node(node);
@@ -62,7 +60,8 @@ export class Records {
     if (!node) return;
     const range = this.span(node),
       diagnostics = [...this.issues.within(range)];
-    const ast = hasRecovery(node) || diagnostics.length ? undefined : this.builder.build(node);
+    const ast =
+      this.ranges.recovered.has(node) || diagnostics.length ? undefined : this.builder.build(node);
     if (!ast && !diagnostics.length) {
       const d: Diagnostic = {
         code: "syntax.expression",
@@ -85,7 +84,7 @@ export class Records {
       range,
       nameRange: this.tokenRange(t),
       bodyRange,
-      recovered: hasRecovery(node) || this.issues.any(range),
+      recovered: this.ranges.recovered.has(node) || this.issues.any(range),
       children: [],
     };
   }
@@ -170,7 +169,8 @@ export class Records {
       const previous = this.diagnostics.length;
       const decoded = node ? this.decode(node, this.span(item)) : [];
       const recovered =
-        hasRecovery(item) || this.diagnostics.slice(previous).some((d) => d.severity === "error");
+        this.ranges.recovered.has(item) ||
+        this.diagnostics.slice(previous).some((d) => d.severity === "error");
       if (!decoded.length)
         result.push({ ...this.base(item), kind: "unknown", text: this.raw(item), recovered: true });
       for (const record of decoded)

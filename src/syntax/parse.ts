@@ -14,7 +14,7 @@ import { ExpressionReader } from "./expression-reader.js";
 import { Kind, kindOf, tokenize, type TokenList } from "./lexer.js";
 import { Issues } from "./issues.js";
 import { Reader } from "./reader.js";
-import { readDefinition, recoverDocument, recoverExpression } from "./recovery.js";
+import { recoverDocument, recoverExpression } from "./recovery.js";
 
 /** True if a document contains this node, and not only an equal one. Accepts any object. */
 export function hasNode(document: ParsedDocument, node: SyntaxNode): boolean {
@@ -120,12 +120,8 @@ function scan(text: string, documentId: string, limits: Partial<Limits>) {
 function read(text: string, documentId: string, limits: Partial<Limits>, frozen: boolean) {
   const { tokens, diagnostics, blocked } = scan(text, documentId, limits);
   if (blocked) return { tokens, diagnostics, nodes: [] };
-  const known = [...diagnostics];
-  const reader = new Reader(tokens, documentId, frozen, new Issues(known), (first, last) => {
-    const nodes = readDefinition(tokens, documentId, known, first, last);
-    return frozen ? freezeNew(nodes) : nodes;
-  });
-  const nodes = reader.document() ?? recoverDocument(tokens, documentId, diagnostics);
+  const reader = new Reader(tokens, documentId, frozen, new Issues(diagnostics));
+  const nodes = reader.document() ?? recoverDocument(tokens, documentId, diagnostics, reader);
   return { tokens, diagnostics, nodes };
 }
 /** Skips the cost of freezing nodes. For callers that do not expose the nodes. */

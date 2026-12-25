@@ -284,3 +284,17 @@ describe("expression fragments", () => {
     ]);
   });
 });
+
+test("the parser stops after a number of errors and keeps the structure before them", () => {
+  const body = "reg { field {} f; } first; " + "] a = 1; ".repeat(20_000);
+  const { nodes, diagnostics } = parse("addrmap top {" + body + "};");
+  expect(named(flatten(nodes), "first")).toBeDefined();
+  expect(diagnostics.length).toBeLessThan(1_100);
+  expect(diagnostics.map((d) => d.code)).toContain("resource.syntax-errors");
+});
+// The parser once read all the text after each error. That exceeds the time limit of a test.
+test("recovery from an error does not read all the text after it", () => {
+  const { diagnostics } = parse("} a = 1; ".repeat(900) + "1 ".repeat(1_500_000));
+  expect(diagnostics.length).toBeGreaterThan(900);
+  expect(diagnostics.map((d) => d.code)).not.toContain("resource.syntax-errors");
+});
