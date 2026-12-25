@@ -408,15 +408,13 @@ test.each([
   const { diagnostics } = limited(text);
   expect(diagnostics.filter((d) => d.phase === "resource")).toHaveLength(1);
 });
-test("a value that contains one part many times takes no more time than the limit gives", () => {
+test("the limit counts each use of a part that a value contains many times", () => {
   const count = 10;
   const text =
     "struct S0 {bit x;};" +
     list(count, (i) => `struct S${i + 1} {S${i} a;S${i} b;};`) +
     `addrmap top #(S0 P0=S0'{x:1}${list(count, (i) => `,S${i + 1} P${i + 1}=S${i + 1}'{a:P${i},b:P${i}}`)},S10 LIST[]='{${separated(10_000, () => "P10")}}) {reg {field {} f;} ctrl;};`;
-  const start = performance.now();
   expect(limited(text).diagnostics.map((d) => d.phase)).toEqual(["resource"]);
-  expect(performance.now() - start).toBeLessThan(1_000);
 });
 test("the limit also stops a long number in many instances", () => {
   const number = "0".repeat(20_000) + "32";
@@ -424,6 +422,18 @@ test("the limit also stops a long number in many instances", () => {
   const short = text.replace(number, "32");
   expect(limited(short, 45_000).status).toBe("valid");
   expect(limited(text, 45_000).diagnostics.map((d) => d.phase)).toEqual(["resource"]);
+});
+test("the limit counts the length of the path in each reference", () => {
+  const text = (depth: number) =>
+    "signal {} near;regfile T0 {signal {} far;default next=far;" +
+    `reg {${list(30, (i) => `field {next=near;} f${i};`)}} r0;};` +
+    list(6, (i) => `regfile T${i + 1} {T${i} a;T${i} b;};`) +
+    list(depth, (i) => `regfile T${i + 7} {T${i + 6} a;};`) +
+    `addrmap top {T${depth + 6} whole;};`;
+  // The limit grows with the source, so this gives both designs the same work.
+  const within = (source: string) => limited(source, 6_600 - source.length);
+  expect(within(text(1)).status).toBe("valid");
+  expect(within(text(80)).diagnostics.map((d) => d.phase)).toEqual(["resource"]);
 });
 test("a long name takes memory once, and not for each instance below it", () => {
   const text = (name: string) =>

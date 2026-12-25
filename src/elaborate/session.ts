@@ -36,9 +36,9 @@ export function placeOf(s: Scope, name: string) {
     if (current.owner?.name === name) return { outer: current.owner.parent, name };
   }
 }
-export function pathTo(outer: Draft | undefined, name: string) {
+export function pathTo(run: Session, outer: Draft | undefined, name: string) {
   const names = [name];
-  for (let d = outer; d; d = d.parent) names.push(d.name);
+  for (let d = outer; d && run.spend(COST.scope); d = d.parent) names.push(d.name);
   return names.reverse().map((key) => ({ name: key }));
 }
 /** The time that a part of an elaboration takes, in the time of one instance. */

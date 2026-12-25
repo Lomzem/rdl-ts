@@ -43,7 +43,7 @@ export function inherit(run: Session) {
       setProperty(d, "resetsignal", {
         state: "known",
         origin: "default",
-        value: { kind: "reference", path: pathTo(reset.parent, reset.name) },
+        value: { kind: "reference", path: pathTo(run, reset.parent, reset.name) },
       });
     if (flag(d, "intr")) {
       d.interruptType ??= "level";

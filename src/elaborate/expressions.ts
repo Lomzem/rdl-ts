@@ -105,7 +105,7 @@ function enumType(definition: EnumDefinition) {
 function resolve(run: Session, s: Scope, name: string, typeOnly: boolean): RdlValue | undefined {
   if (!typeOnly) {
     const place = placeOf(s, name);
-    if (place) return { kind: "reference", path: pathTo(place.outer, name) };
+    if (place) return { kind: "reference", path: pathTo(run, place.outer, name) };
   }
   const found = lookup(s, name, typeOnly);
   if (found?.node.kind === "enum") {

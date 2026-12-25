@@ -62,7 +62,6 @@ export function checkReference(
   v: RdlValue,
   expected: string,
 ) {
-  if (!run.spend(COST.scope)) return;
   if (v.kind === "array") {
     for (const item of v.elements)
       checkReference(run, d, name, item, expected.replace(/\[\]$/u, ""));
