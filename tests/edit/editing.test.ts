@@ -442,6 +442,8 @@ test("malformed nested input, recursive specs, positional arguments, and UDP inj
   const bad: unknown[] = [
     null,
     { kind: "setInstanceProperty" },
+    { kind: "removeExpression", target: target(p, "ctrl"), slot: "msb" },
+    { kind: "setBitRange", target: target(p, "data"), msb: "7" },
     { kind: "declareProperty", documentId: "main" },
     { kind: "createDocument", documentId: "new", components: {} },
     { kind: "createDocument", documentId: "new", components: [recursive] },

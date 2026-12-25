@@ -32,21 +32,33 @@ export interface InstanceSpec {
   readonly external?: boolean;
   readonly range?: { readonly msb: string; readonly lsb: string };
 }
+/** A part after the name of an instance. The part `expression` is the reset value. */
+export type InstancePart = "expression" | "address" | "stride" | "alignment";
 export type EditCommand =
   | {
       readonly kind: "replaceExpression";
       readonly target: SyntaxNode;
       readonly expression: string;
+      /** If an instance does not have an `InstancePart`, the command adds it. */
       readonly slot?:
-        | "expression"
-        | "address"
-        | "stride"
-        | "alignment"
+        | InstancePart
         | { readonly dimension: number }
         | "msb"
         | "lsb"
         | { readonly parameter: string }
         | { readonly argument: string };
+    }
+  | {
+      readonly kind: "removeExpression";
+      readonly target: SyntaxNode;
+      readonly slot?: InstancePart;
+    }
+  | {
+      /** For an instance of a field or a signal, with or without a range or a width. */
+      readonly kind: "setBitRange";
+      readonly target: SyntaxNode;
+      readonly msb: string;
+      readonly lsb: string;
     }
   | {
       readonly kind: "setProperty";

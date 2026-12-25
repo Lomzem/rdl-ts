@@ -339,9 +339,7 @@ test("a declaration goes to the first line that works in every configuration", a
         const set = use(project, type === "E" ? "E::x" : '"x"');
         const both = prepare(project, [command, set]);
         const next = unwrap(apply(project, unwrap(candidate)));
-        const later = unwrap(
-          prepare(next, [{ ...set, ...use(next, type === "E" ? "E::x" : '"x"') }]),
-        );
+        const later = unwrap(prepare(next, [use(next, type === "E" ? "E::x" : '"x"')]));
         if (!both.ok) {
           expect(both.error.code).toBe("used-before-declaration");
           expect(later.diagnostics).not.toEqual([]);

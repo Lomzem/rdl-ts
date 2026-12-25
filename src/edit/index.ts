@@ -4,6 +4,7 @@ import type { Analysis } from "../map/index.js";
 import { Changes, failure, type Outcome } from "./changes.js";
 import { checkUses } from "./declare.js";
 import { execute } from "./commands.js";
+import { partOrder } from "./instance.js";
 import { capture, list, record } from "./validate.js";
 import { checkBindings } from "./rename.js";
 import { compare } from "./layout-diff.js";
@@ -18,6 +19,14 @@ import type {
 export type * from "./types.js";
 export { literal } from "./render.js";
 
+/**
+ * The order of the commands has no meaning. A use needs to know the new declarations, and new parts
+ * of an instance come in the order of the grammar.
+ */
+function stepOf(c: EditCommand) {
+  if (c.kind === "declareProperty" || c.kind === "editPropertyDeclaration") return 0;
+  return c.kind === "replaceExpression" ? 2 + partOrder(c.slot) : 1;
+}
 const projects = new WeakMap<EditCandidate, Project>();
 function selected(project: Project, options?: PrepareOptions): Outcome<Map<string, Analysis>> {
   const results = new Map<string, Analysis>();
@@ -56,15 +65,9 @@ export function prepare(
     if (!c) return failure("invalid-command", "Malformed edit command or expression.");
     captured.push(c);
   }
-  const declares = ({ kind }: EditCommand) =>
-    kind === "declareProperty" || kind === "editPropertyDeclaration";
   let rename = false,
     complete = false;
-  // The order of the commands has no meaning, and a use needs to know the new declarations.
-  for (const c of [
-    ...captured.filter(declares),
-    ...captured.filter((command) => !declares(command)),
-  ]) {
+  for (const c of captured.sort((a, b) => stepOf(a) - stepOf(b))) {
     const result = execute(changes, c);
     if (!result.ok) return result;
     if (c.kind === "rename") {

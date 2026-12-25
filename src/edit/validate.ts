@@ -2,6 +2,7 @@ import { nullRecord, DEFAULT_LIMITS } from "../source/index.js";
 import { parseExpression, parseDocument } from "../syntax/index.js";
 import type { ExternalProperty } from "../elaborate/index.js";
 import { declaration } from "./render.js";
+import { isPart } from "./instance.js";
 import type { ComponentSpec, InstanceSpec, EditCommand } from "./types.js";
 
 export function record(value: unknown): boolean {
@@ -125,9 +126,7 @@ type Slot = Extract<EditCommand, { kind: "replaceExpression" }>["slot"];
 function copySlot(slot: Slot) {
   if (slot === undefined) return "expression" as const;
   if (typeof slot === "string")
-    return ["expression", "address", "stride", "alignment", "msb", "lsb"].includes(slot)
-      ? slot
-      : undefined;
+    return isPart(slot) || slot === "msb" || slot === "lsb" ? slot : undefined;
   if (!record(slot)) return;
   if ("argument" in slot && ident(slot.argument)) return { argument: slot.argument };
   if ("parameter" in slot && ident(slot.parameter)) return { parameter: slot.parameter };
@@ -149,14 +148,18 @@ export function capture(c: EditCommand): EditCommand | undefined {
     }
     case "insertComponent": {
       const component = spec(c.component);
-      if (component && component.kind !== "instance")
-        return { kind, documentId: c.documentId, parent: c.parent, before: c.before, component };
+      if (component && component.kind !== "instance") {
+        const { documentId, parent, before } = c;
+        return { kind, documentId, parent, before, component };
+      }
       return;
     }
     case "insertInstance": {
       const instance = spec(c.instance);
-      if (instance?.kind === "instance")
-        return { kind, documentId: c.documentId, parent: c.parent, before: c.before, instance };
+      if (instance?.kind === "instance") {
+        const { documentId, parent, before } = c;
+        return { kind, documentId, parent, before, instance };
+      }
       return;
     }
     case "declareProperty":
@@ -179,6 +182,14 @@ export function capture(c: EditCommand): EditCommand | undefined {
       if (slot && expression(c.expression))
         return { kind, target: c.target, slot, expression: c.expression };
       return;
+    }
+    case "removeExpression": {
+      const { slot = "expression", target } = c;
+      return isPart(slot) ? { kind, target, slot } : undefined;
+    }
+    case "setBitRange": {
+      const { target, msb, lsb } = c;
+      return expression(msb) && expression(lsb) ? { kind, target, msb, lsb } : undefined;
     }
     case "removeProperty":
       if (ident(c.property)) return { kind, target: c.target, property: c.property };

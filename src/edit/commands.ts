@@ -4,6 +4,7 @@ import type { SourceDocument } from "../project/index.js";
 import { failure, sameRange, type Changes, type Outcome } from "./changes.js";
 import { assign, override, editDeclaration } from "./properties.js";
 import { rename } from "./rename.js";
+import { isPart, removePart, setBitRange, setPart } from "./instance.js";
 import { render } from "./render.js";
 import { declare, use } from "./declare.js";
 import type { EditCommand } from "./types.js";
@@ -60,7 +61,6 @@ function slot(node: SyntaxNode, key: Command<"replaceExpression">["slot"]) {
   if (!key || key === "expression") {
     if (node.kind === "assignment") return node.expression;
     if (node.kind === "enumMember") return node.value;
-    if (node.kind === "instance") return node.reset;
     return;
   }
   if (typeof key === "object") {
@@ -76,9 +76,7 @@ function slot(node: SyntaxNode, key: Command<"replaceExpression">["slot"]) {
     }
     return;
   }
-  if (node.kind !== "instance") return;
-  if (key === "lsb" || key === "msb") return node.bitRange?.[key];
-  return node[key];
+  if (node.kind === "instance" && (key === "lsb" || key === "msb")) return node.bitRange?.[key];
 }
 function deleteInstance(changes: Changes, doc: SourceDocument, node: InstanceNode): Outcome {
   const path = pathAt(doc, node.range.start),
@@ -144,7 +142,13 @@ export function execute(changes: Changes, c: EditCommand): Outcome {
       return assign(changes, doc, node, c);
     case "editPropertyDeclaration":
       return editDeclaration(changes, doc, node, c.property);
+    case "removeExpression":
+      return removePart(changes, doc, node, c.slot ?? "expression");
+    case "setBitRange":
+      return setBitRange(changes, doc, node, c);
     case "replaceExpression": {
+      if (node.kind === "instance" && isPart(c.slot))
+        return setPart(changes, doc, node, c.slot, c.expression);
       const expr = slot(node, c.slot);
       return expr
         ? changes.add(expr.range, c.expression)
