@@ -5,7 +5,7 @@ import { numberOf } from "./expressions.js";
 import { derivedTrue, setProperty, setWidth } from "./assignments.js";
 import { checkFields, checkAddresses } from "./overlap.js";
 import { compareAddresses, comparePositions } from "./tool-differences.js";
-import { type Allocation, type BitOrder, align, power, roundUp, spanOf } from "./allocation.js";
+import { type Allocation, align, power, roundUp, spanOf } from "./allocation.js";
 import type { Draft } from "./types.js";
 const allowed: Record<ComponentKind, ComponentKind[]> = {
   addrmap: ["addrmap", "regfile", "reg", "mem", "signal"],
@@ -25,7 +25,8 @@ function firstField(d: Draft): Draft | undefined {
     if (found) return found;
   }
 }
-function bitOrder(run: Session, d: Draft): BitOrder {
+/** `inferred` is true if no property sets the order. */
+function bitOrder(run: Session, d: Draft) {
   if (!builtin(d, "msb0")) return { msb0: flag(d, "msb0"), inferred: false };
   if (!builtin(d, "lsb0")) return { msb0: !flag(d, "lsb0"), inferred: false };
   const first = firstField(d),
@@ -48,7 +49,7 @@ function readRange(run: Session, d: Draft, f: Draft) {
   if (left !== undefined && right !== undefined) f.plainRange = { left, right };
 }
 /** The bit order that explicit ranges give to a register, or else that of its address map. */
-function registerOrder(run: Session, d: Draft, fields: readonly Draft[], map: BitOrder): BitOrder {
+function registerOrder(run: Session, d: Draft, fields: readonly Draft[], map: boolean) {
   let own: boolean | undefined;
   for (const { plainRange, syntax } of fields) {
     if (!plainRange || plainRange.left === plainRange.right) continue;
@@ -58,9 +59,9 @@ function registerOrder(run: Session, d: Draft, fields: readonly Draft[], map: Bi
     own ??= msb0;
   }
   if (own === undefined) return map;
-  if (own !== map.msb0)
+  if (own !== map)
     run.warn("field.bit-order", "The register and its address map differ in bit order.", d.syntax);
-  return { msb0: own, inferred: false };
+  return own;
 }
 function position(run: Session, d: Draft, f: Draft, next: bigint, msb0: boolean) {
   const width = int(f, "fieldwidth", 1n);
@@ -91,7 +92,7 @@ function position(run: Session, d: Draft, f: Draft, next: bigint, msb0: boolean)
     );
   return msb0 ? low - 1n : high + 1n;
 }
-function registerLayout(run: Session, d: Draft, map: BitOrder) {
+function registerLayout(run: Session, d: Draft, map: boolean) {
   const width = int(d, "regwidth", 32n),
     access = int(d, "accesswidth", width);
   if (!power(width) || width < 8n)
@@ -115,10 +116,9 @@ function registerLayout(run: Session, d: Draft, map: BitOrder) {
   d.size = width / 8n;
   const fields = d.children.filter(isField);
   for (const field of fields) readRange(run, d, field);
-  const order = registerOrder(run, d, fields, map);
-  let next = order.msb0 ? width - 1n : 0n;
-  for (const field of fields) next = position(run, d, field, next, order.msb0);
-  if (order.msb0 && order.inferred) comparePositions(run, fields);
+  const msb0 = registerOrder(run, d, fields, map);
+  let next = msb0 ? width - 1n : 0n;
+  for (const field of fields) next = position(run, d, field, next, msb0);
   checkFields(run, fields);
   if (!fields.length)
     run.report("component.empty", "A register must contain fields.", d.declaration.range);
@@ -204,12 +204,12 @@ function container(run: Session, d: Draft, mode: string, alignment: bigint) {
   if (!items.length)
     run.report("component.empty", "Expected addressable components.", d.declaration.range);
 }
-const lsb0: BitOrder = { msb0: false, inferred: false };
-export function layout(run: Session, d: Draft, order = lsb0, mode = "regalign", alignment = 1n) {
+export function layout(run: Session, d: Draft, msb0 = false, mode = "regalign", alignment = 1n) {
+  let inferred = false;
   if (d.kind === "addrmap") {
-    order = bitOrder(run, d);
-    if (builtin(d, "msb0") && (order.msb0 || builtin(d, "lsb0")))
-      setProperty(d, order.msb0 ? "msb0" : "lsb0", derivedTrue);
+    ({ msb0, inferred } = bitOrder(run, d));
+    if (builtin(d, "msb0") && (msb0 || builtin(d, "lsb0")))
+      setProperty(d, msb0 ? "msb0" : "lsb0", derivedTrue);
     alignment = 1n;
     mode = member(d, "addressing");
   }
@@ -227,9 +227,10 @@ export function layout(run: Session, d: Draft, order = lsb0, mode = "regalign", 
         child.kind + " cannot be instantiated inside " + d.kind + ".",
         child.syntax.range,
       );
-    layout(run, child, order, mode, alignment);
+    layout(run, child, msb0, mode, alignment);
   }
-  if (d.kind === "reg") registerLayout(run, d, order);
+  if (msb0 && inferred) comparePositions(run, d);
+  if (d.kind === "reg") registerLayout(run, d, msb0);
   if (d.kind === "addrmap" || d.kind === "regfile" || d.kind === "mem")
     container(run, d, mode, alignment);
   d.occupiedSize = d.size;

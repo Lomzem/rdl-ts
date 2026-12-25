@@ -150,13 +150,15 @@ for (const [i, { name, text }] of all.entries()) {
     expected.map((record) => withoutPlace(record, sizes)),
     name,
   );
-  const places = placesOf(expected);
-  const moved = [...placesOf(records)].filter(([path, place]) => places.get(path) !== place);
-  const warned = report.diagnostics.filter(({ code }) => code.endsWith(".tool-dependent"));
+  const warned = report.diagnostics.flatMap(({ code, message }) => {
+    const [, what, child, later = "0"] =
+      /^The (\w+) of '(\w+)' .*?gives \S+\.(?: (\d+) later .*)?$/.exec(message) ?? [];
+    return code.endsWith(".tool-dependent") ? `${what} of ${child}, then ${later}` : [];
+  });
   assert.deepEqual(
-    new Set(warned.map(({ message }) => /'(\w+)'/.exec(message)?.[1])),
-    new Set(moved.map(([path]) => path.split(".").at(-1))),
-    `${name}: every other place needs a warning\n${text}`,
+    new Set(warned),
+    new Set(causesOf(report.map.roots, expected)),
+    `${name}: each cause of another place needs one warning\n${text}`,
   );
   console.log(`Compiler comparison passed: ${name}`);
 }
@@ -167,16 +169,43 @@ function withoutPlace(record: Record<string, string>, size: boolean) {
     delete kept[key];
   return kept;
 }
-/** Where each instance is in its parent, by path. */
-function placesOf(records: readonly Record<string, string>[]) {
-  const addresses = new Map(records.map(({ path, address }) => [path, address]));
-  return new Map(
-    records.map(({ path = "", address, stride, lsb, msb }) => {
-      const parent = addresses.get(path.slice(0, Math.max(0, path.lastIndexOf("."))));
-      const offset = address && BigInt(address) - BigInt(parent ?? 0);
-      return [path, `${offset} ${stride} ${lsb} ${msb}`];
-    }),
-  );
+interface Cause {
+  readonly place: string;
+  later: number;
+}
+/**
+ * The causes of the places that differ. In one body, components at the same distance from the
+ * reference share a cause. All fields of an address map share one, which is its bit order.
+ */
+function causesOf(roots: readonly Instance[], expected: readonly Record<string, string>[]) {
+  const other = new Map(expected.map((record) => [record.path, record]));
+  const causes: Cause[] = [];
+  const add = (place: string) => {
+    const cause = { place, later: 0 };
+    causes.push(cause);
+    return cause;
+  };
+  function visit(children: readonly Instance[], outer: bigint, map: { cause?: Cause }) {
+    let shift = { distance: 0n, cause: add("") };
+    for (const node of children) {
+      const there = other.get(node.path);
+      assert(there);
+      if (node.kind === "field" && `${node.lsb} ${node.msb}` !== `${there.lsb} ${there.msb}`) {
+        if (map.cause) map.cause.later++;
+        else map.cause = add(`position of ${node.name}`);
+      }
+      if (!("address" in node)) continue;
+      const moved = BigInt(there.address ?? 0) - node.address,
+        distance = moved - outer;
+      if (distance === shift.distance) shift.cause.later++;
+      else shift = { distance, cause: add(distance ? `offset of ${node.name}` : "") };
+      if (node.dimensions.length && String(node.stride) !== there.stride)
+        add(`stride of ${node.name}`);
+      visit(node.children, moved, node.kind === "addrmap" ? {} : map);
+    }
+  }
+  visit(roots, 0n, {});
+  return causes.flatMap(({ place, later }) => (place ? `${place}, then ${later}` : []));
 }
 function describe(node: Instance) {
   const record: Record<string, string> = { path: node.path };

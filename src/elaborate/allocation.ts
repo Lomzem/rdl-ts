@@ -2,11 +2,6 @@ import { bitLength } from "../values/index.js";
 import { int } from "./session.js";
 import type { Draft } from "./types.js";
 
-export interface BitOrder {
-  readonly msb0: boolean;
-  /** True if no property sets the order. */
-  readonly inferred: boolean;
-}
 /** What the source says about the place of an instance. */
 export interface Allocation {
   readonly child: Draft;

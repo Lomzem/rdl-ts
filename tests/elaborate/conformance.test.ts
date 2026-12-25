@@ -369,19 +369,23 @@ describe("independent SystemRDL conformance fixtures", () => {
     expect(report.diagnostics).toMatchObject([{ code: "field.bit-order", severity: "warning" }]);
     expect(errors(register("field {} a[0:3];field {} b[7:4];"))).toEqual(["field.bit-order"]);
   });
-  test("warns about each place that systemrdl-compiler computes in another way", () => {
+  test("warns once for each cause of a difference from systemrdl-compiler", () => {
     const warnings = (body: string) => {
       const report = analyze(`reg T {field {} f;};addrmap top {${body}};`);
       expect(report.status).toBe("valid");
       return report.diagnostics.map(({ code, severity, message }) => [code, severity, message]);
     };
-    const place = (code: string, what: string, own: string, other: string) => [
+    const place = (code: string, what: string, own: string, other: string, more = "") => [
       code + ".tool-dependent",
       "warning",
-      `The ${what} is ${own}, but systemrdl-compiler gives ${other}.`,
+      `The ${what} is ${own}, but systemrdl-compiler gives ${other}.${more}`,
     ];
-    expect(warnings("T a[2] += 16;T b;T c @0x40;")).toEqual([
+    expect(warnings("T a[2] += 16;T b;T c @0x40;T d;")).toEqual([
       place("address", "offset of 'b'", "0x14", "0x20"),
+    ]);
+    expect(warnings("T a[2] += 16;T b;T c;T d;T e[2] += 8;T f;T g;")).toEqual([
+      place("address", "offset of 'b'", "0x14", "0x20", " 3 later components shift with it."),
+      place("address", "offset of 'f'", "0x2c", "0x3c", " 1 later component shifts with it."),
     ]);
     expect(warnings("T a[2] += 16;T b %= 32;")).toEqual([]);
     expect(warnings("regfile {T a @0x20;T b @0;} block;T c;")).toEqual([]);
@@ -392,8 +396,8 @@ describe("independent SystemRDL conformance fixtures", () => {
     expect(warnings(`regfile {${wide}} block;T b;`)).toEqual([
       place("address", "offset of 'b'", "0x8", "0x4"),
     ]);
-    expect(warnings("reg {field {} a[0:3];} x;T y;")).toEqual([
-      place("field", "position of 'f'", "[31:31]", "[0:0]"),
+    expect(warnings("reg {field {} a[0:3];} x;T y;regfile {T z[2];} block;")).toEqual([
+      place("field", "position of 'f'", "[31:31]", "[0:0]", " 1 later field shifts with it."),
     ]);
     expect(warnings("lsb0=false;reg {field {} a[0:3];} x;T y;")).toEqual([]);
   });
