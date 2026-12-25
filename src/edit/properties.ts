@@ -1,5 +1,10 @@
 import { ok } from "../source/index.js";
-import { tokenizeExpression, type AssignmentNode, type SyntaxNode } from "../syntax/index.js";
+import {
+  isName,
+  tokenizeExpression,
+  type AssignmentNode,
+  type SyntaxNode,
+} from "../syntax/index.js";
 import type { Instance } from "../map/index.js";
 import { inputOf, type SourceDocument } from "../project/index.js";
 import {
@@ -53,6 +58,12 @@ export function editDeclaration(
   }
   return ok(undefined);
 }
+/** A path as the source writes it, where a reserved word needs an escape to be a name (4.3). */
+const escaped = (path: string) =>
+  path
+    .split(".")
+    .map((name) => (isName(name) ? name : "\\" + name))
+    .join(".");
 export function assign(
   changes: Changes,
   doc: SourceDocument,
@@ -78,7 +89,7 @@ export function assign(
   const value = command.expression;
   const suffix = value === undefined ? "" : " = " + value;
   if (!a) {
-    const text = (target ? target + "->" : "") + property + suffix + ";";
+    const text = (target ? escaped(target) + "->" : "") + property + suffix + ";";
     const names = tokenizeExpression(value ?? "").map((token) => token.text);
     changes.assign(node, { property, text, names, own: target === undefined });
     return ok(undefined);

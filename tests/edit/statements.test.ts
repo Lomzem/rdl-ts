@@ -336,3 +336,23 @@ test.each([
         expect(text.replaceAll(feed, "")).not.toMatch(/[\r\n]/);
       }
 });
+
+test("a new dynamic assignment keeps the escape of a name that is a reserved word", () => {
+  const source = (end: string) => `addrmap top {\n    reg {field {} \\reg, ok;} \\rw;\n${end}};\n`;
+  const project = opened(source(""));
+  const analysis = project.analyze("default");
+  assert(analysis.ok && analysis.value.status === "valid");
+  const { map } = analysis.value;
+  const commands = ["top.rw", "top.rw.reg", "top.rw.ok"].map((path) => {
+    const target = map.find(path);
+    assert(target);
+    return { kind: "setInstanceProperty", target, property: "desc", expression: '"x"' } as const;
+  });
+  const paths = ["\\rw", "\\rw.\\reg", "\\rw.ok"];
+  const added = paths.map((path) => `    ${path}->desc = "x";\n`).join("");
+  const candidate = prepare(project, commands);
+  assert(candidate.ok);
+  expect(apply(project, candidate.value)).toMatchObject({
+    value: { documents: [{ text: source(added) }] },
+  });
+});
