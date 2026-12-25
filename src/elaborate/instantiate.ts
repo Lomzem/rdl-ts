@@ -170,6 +170,8 @@ function children(run: Session, s: Scope, nodes: readonly SyntaxNode[]) {
         node.kind === "component" ? node : lookup(run, s, inst.typeName, inst.range)?.node;
       if (decl?.kind !== "component") continue;
       if (!s.owner && decl.componentKind !== "signal") {
+        // Its component gives messages of its own only while no other instance uses it.
+        run.crosses = true;
         run.report("root.instance", "Only signals may be instantiated at root scope.", inst.range);
         continue;
       }

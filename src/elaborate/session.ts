@@ -98,7 +98,6 @@ export interface Context {
   readonly inferred: boolean;
   readonly mode: string;
   readonly alignment: bigint;
-  readonly present: boolean;
 }
 export const nothing: Spent = { instances: 0, work: 0 };
 const UNIT = COST.instance;

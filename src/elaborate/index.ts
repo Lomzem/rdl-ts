@@ -70,7 +70,6 @@ function inputOf({ configuration, limits, externalProperties }: ElaborateInput) 
 function update(input: ElaborateInput, source: Source, old: Reusable) {
   const { configuration, externalProperties } = input;
   const { segments } = segmentsOf(source, configuration.top);
-  if (segments.length !== old.segments.length) return;
   const names = JSON.stringify([configuration.parameters, externalProperties]);
   const selection = select(old, segments, names);
   return selection && compile(input, source, { reusable: old, selection });

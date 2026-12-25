@@ -267,9 +267,7 @@ export function layout(run: Session, d: Draft, msb0 = false, mode = "regalign", 
   }
   run.part = d.part;
   if (msb0 && inferred) comparePositions(run, d);
-  const { present } = d;
-  const items =
-    d === run.top ? run.mergeTop(d, { msb0, inferred, mode, alignment, present }) : d.children;
+  const items = d === run.top ? run.mergeTop(d, { msb0, inferred, mode, alignment }) : d.children;
   if (d.kind === "reg") registerLayout(run, d, msb0);
   if (d.kind === "addrmap" || d.kind === "regfile" || d.kind === "mem")
     container(run, d, items.filter(isAddressable), mode, alignment);

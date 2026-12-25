@@ -1,4 +1,4 @@
-import { countLeading } from "../source/index.js";
+import { countLeading, none } from "../source/index.js";
 import { nodesAt, type Statement } from "../syntax/index.js";
 import { partOf, type Part } from "./parts.js";
 import type { Unit } from "./places.js";
@@ -77,11 +77,12 @@ class Finder {
     for (const name of [...this.configured, ...old.tops]) this.wanted.add(name);
     for (const name of old.tops) this.present.add(name);
     this.live = segments.map(() => new Set());
-    this.kept = segments.map(() => []);
+    this.kept = old.parts.map((parts) => [...parts]);
   }
   /** Returns undefined if the edit can affect too much. */
   find(): Selection | undefined {
-    for (const k of this.segments.keys()) this.compare(k);
+    if (!this.isRootSame()) return;
+    this.compare();
     this.takeTop();
     for (;;) {
       while (this.queue.length && this.room > 0) this.spread();
@@ -95,19 +96,30 @@ class Finder {
   private giveUp() {
     this.room = 0;
   }
+  /** Whether the edit is in the body of the top. An edit of the source around it is rare. */
+  private isRootSame() {
+    const { segments, top } = this.old;
+    const isSame = (a: Statement, b?: Statement) =>
+      a === b || (a.id === top.id && b?.id === top.id);
+    return (
+      segments.length === this.segments.length &&
+      segments.every(({ isRoot, items }, k) => {
+        const { items: now = none } = this.segments[k] ?? {};
+        return !isRoot || (items.length === now.length && items.every((a, i) => isSame(a, now[i])));
+      })
+    );
+  }
   /** Keeps the parts of the statements before and after the edit. */
-  private compare(k: number) {
-    const { old } = this,
-      items = this.segments[k]?.items ?? [],
-      before = old.segments[k]?.items ?? [],
-      parts = old.parts[k] ?? [];
+  private compare() {
+    const k = this.segments.length - 1;
+    const items = this.segments[k]?.items ?? none,
+      before = this.old.segments[k]?.items ?? none,
+      parts = this.old.parts[k] ?? none;
     const shorter = Math.min(items.length, before.length);
-    const same = (a?: Statement, b?: Statement) =>
-      a === b || (a?.id === old.top.id && b?.id === old.top.id);
     let first = 0,
       last = 0;
-    while (first < shorter && same(items[first], before[first])) first++;
-    while (last < shorter - first && same(items.at(-1 - last), before.at(-1 - last))) last++;
+    while (first < shorter && items[first] === before[first]) first++;
+    while (last < shorter - first && items.at(-1 - last) === before.at(-1 - last)) last++;
     const end = items.length - last,
       oldEnd = before.length - last;
     const kept: (Part | undefined)[] = parts.slice(0, first);

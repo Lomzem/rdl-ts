@@ -163,8 +163,7 @@ const isEqual = (a: Context, b: Context) =>
   a.msb0 === b.msb0 &&
   a.inferred === b.inferred &&
   a.mode === b.mode &&
-  a.alignment === b.alignment &&
-  a.present === b.present;
+  a.alignment === b.alignment;
 
 /** Whether the first field of the top, which can set its bit order, is in this elaboration. */
 function hasFirstField({ parts }: Plan, { selection }: Earlier) {
@@ -216,6 +215,7 @@ export function compile(input: ElaborateInput, source: Source, earlier?: Earlier
   const isIndependent = isSplit && !run.crosses && !run.exhausted && !hasManyOverlaps(run, parts);
   const isUnchanged =
     context &&
+    run.top?.present &&
     (!earlier || (isEqual(context, earlier.reusable.context) && hasFirstField(plan, earlier)));
   const { expanded } = source,
     found = reportOf(places, new Causes(source.units), findingsOf(self, parts));
