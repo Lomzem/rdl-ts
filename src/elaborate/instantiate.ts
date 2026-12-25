@@ -10,6 +10,7 @@ import { convert } from "./structs.js";
 import type { Draft } from "./types.js";
 import { Scope } from "./scope.js";
 import { unplaced } from "./allocation.js";
+import { checkSuffix } from "./nesting.js";
 
 /** Values can share parts, so the search in a small value can take long. */
 function containsReference(run: Session, v: RdlValue): boolean {
@@ -153,6 +154,7 @@ function instantiate(
     d.primary = run.paths.child(parent, syntax.alias);
     if ((imposed ?? own) === undefined && d.primary) d.external = d.primary.external;
   }
+  if (syntax.kind === "instance") checkSuffix(run, kind, syntax);
   parameters(run, d, caller);
   register(run, local, body);
   audit(run, local, body);

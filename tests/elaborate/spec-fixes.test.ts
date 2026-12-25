@@ -39,8 +39,14 @@ const cases: [string, string][] = [
       word +
       "};",
   ],
-  ["field.placement", top("reg {field {} f @ 4;} ctrl;")],
+  ...["@ 4", "+= 4", "%= 4", "[2] += 4"].flatMap((part): [string, string][] => [
+    ["field.placement", top(`reg {field {} f ${part};} ctrl;`)],
+    ["field.placement", top(word) + `reg Unused {field {} f ${part};};`],
+    ["signal.placement", top(`signal {} s ${part};${word}`)],
+  ]),
   ["signal.range", top("signal {} data[3:0];" + word)],
+  ["array.range", top("reg {field {} f;} ctrl[3:0];")],
+  ["array.range", top("external mem {mementries=4;} ram[3:0];")],
   ["root.instance", word + top()],
   ["bridge.invalid", top("bridge;" + word)],
   ["bridge.invalid", top("addrmap {bridge;" + word + "} inner;")],

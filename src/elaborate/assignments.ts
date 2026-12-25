@@ -243,13 +243,7 @@ export function bindConstants(run: Session, d: Draft) {
     d.bound++;
   }
   const { syntax } = d;
-  d.settled =
-    syntax.kind === "instance" &&
-    !syntax.reset &&
-    !syntax.dimensions.length &&
-    !syntax.stride &&
-    !(syntax.address && (syntax.alignment || d.kind === "field")) &&
-    !(d.kind === "signal" && syntax.bitRange);
+  d.settled = syntax.kind === "instance" && !syntax.reset && !syntax.dimensions.length;
 }
 export function bind(run: Session, d: Draft, caller: Scope) {
   inheritDefaults(run, d);
@@ -278,18 +272,8 @@ export function bind(run: Session, d: Draft, caller: Scope) {
     run.report("address.range", "The array has more than 2**64 elements.", syntax.range);
     d.dimensions = none;
   }
-  if (syntax.stride && !d.dimensions.length)
-    run.report("array.stride", "A stride requires an array.", syntax.range);
-  if (syntax.address && syntax.alignment)
-    run.report("address.conflict", "Fixed address and alignment cannot be combined.", syntax.range);
   if (d.kind === "field" || d.kind === "signal") {
-    if (d.dimensions.length > 1)
-      run.report("field.array", "Multiple dimensions are invalid.", syntax.range);
     if (d.dimensions[0]) setWidth(run, d, d.dimensions[0]);
     d.dimensions = none;
-    if (d.kind === "field" && syntax.address)
-      run.report("field.placement", "Fields cannot have addresses.", syntax.range);
-    if (d.kind === "signal" && syntax.bitRange)
-      run.report("signal.range", "Signals cannot have bit ranges.", syntax.range);
   }
 }

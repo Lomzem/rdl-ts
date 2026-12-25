@@ -30,6 +30,30 @@ export function checkNesting(
   const action = isInstance ? "instantiated" : "defined";
   run.report("component.nesting", `${kind} cannot be ${action} inside ${outer}.`, range);
 }
+/** Reports the parts after the name of an instance that its kind cannot have (5.1.2). */
+export function checkSuffix(run: Session, kind: ComponentKind, node: InstanceNode) {
+  const { address, stride, alignment, dimensions, bitRange, range } = node;
+  if (bitRange && kind !== "field")
+    run.report(
+      kind === "signal" ? "signal.range" : "array.range",
+      "Only a field can have a bit range.",
+      range,
+    );
+  if (kind === "field" || kind === "signal") {
+    if (dimensions.length > 1) run.report("field.array", "Multiple dimensions are invalid.", range);
+    if (address ?? stride ?? alignment)
+      run.report(
+        `${kind}.placement`,
+        `A ${kind} cannot have an address, a stride or an alignment.`,
+        range,
+      );
+    return;
+  }
+  if (stride && !dimensions.length)
+    run.report("array.stride", "A stride requires an array.", range);
+  if (address && alignment)
+    run.report("address.conflict", "Fixed address and alignment cannot be combined.", range);
+}
 /** The elaboration checks the instances of a component that has an instance itself. */
 export function checkContent(
   run: Session,
@@ -52,6 +76,9 @@ export function checkContent(
     run.report("instance.cycle", "Recursive component instantiation.", node.range);
     return;
   }
-  for (const { range } of isType ? node.instances : [node])
-    checkNesting(run, outer, { kind: type.componentKind, range, isInstance: true });
+  const kind = type.componentKind;
+  for (const instance of isType ? node.instances : [node]) {
+    checkNesting(run, outer, { kind, range: instance.range, isInstance: true });
+    checkSuffix(run, kind, instance);
+  }
 }
