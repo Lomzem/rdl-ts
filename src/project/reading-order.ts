@@ -1,6 +1,6 @@
 import { countLeading } from "../source/index.js";
 import { preprocess, type ReadSpan } from "../preprocess/index.js";
-import { readSyntax, type ParsedDocument, type SyntaxNode } from "../syntax/index.js";
+import { parseDocument, type ParsedDocument, type SyntaxNode } from "../syntax/index.js";
 import type { Configuration } from "../elaborate/index.js";
 import type { ProjectInput } from "./input.js";
 
@@ -129,7 +129,7 @@ export class ReadingOrder {
     for (const unit of units) {
       const parsed = this.parsed.get(unit.root);
       const { nodes } =
-        parsed?.text === unit.text ? parsed : readSyntax(unit.text, unit.root, limits);
+        parsed?.text === unit.text ? parsed : parseDocument(unit.text, unit.root, limits);
       for (const statement of statementsOf(nodes))
         statements.push({
           ...statement,

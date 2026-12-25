@@ -1,44 +1,68 @@
-import {
-  DEFAULT_LIMITS,
-  freezeNew,
-  provenanceForRange,
-  type Diagnostic,
-  type DiagnosticSeverity,
-  type CoverageGap,
-  type SourceRange,
-  type SourceProvenance,
-} from "../source/index.js";
-import type { PreprocessResult, ExpandedUnit } from "../preprocess/index.js";
-import type { PropertyValue, RdlValue, SymbolReference } from "../map/index.js";
+import { DEFAULT_LIMITS, type DiagnosticSeverity, type SourceRange } from "../source/index.js";
+import type { Assigned, RdlValue } from "../map/index.js";
 import type { SyntaxNode, ComponentNode } from "../syntax/index.js";
 import { Drafts } from "./drafts.js";
+import type { Finding } from "./findings.js";
+import type { Item } from "./allocation.js";
+import type { Level, Part } from "./parts.js";
+import type { Places } from "./places.js";
 import { Scope } from "./scope.js";
 import type { Draft, ElaborateInput, Udp, Binding } from "./types.js";
-export function lookup(s: Scope, name: string, explicitOnly = false): Binding | undefined {
+/** Whether a declaration is complete before a use of its name (5.1.4). */
+const isDeclared = (run: Session, { range }: SyntaxNode, use?: SourceRange) =>
+  !use || run.before(endOf(range), use);
+/**
+ * Finds the nearest type that is declared before its use. The name of an anonymous component counts
+ * only if no type has that name of its own, as `systemrdl-compiler` has only these. If no
+ * declaration is early enough, gives the nearest one, so that the caller can report the order.
+ */
+export function lookup(
+  run: Session,
+  s: Scope,
+  name: string,
+  use?: SourceRange,
+  explicitOnly = false,
+): Binding | undefined {
+  let nearest: Binding | undefined, unnamed: Binding | undefined;
   for (let current: Scope | undefined = s; current; current = current.parent) {
-    const found = current.name(name);
-    const binding = found?.type ?? (explicitOnly ? undefined : found?.anonymous);
-    if (binding) return binding;
+    const { type, anonymous } = current.name(name) ?? {};
+    if (type && isDeclared(run, type.node, use)) return type;
+    if (!explicitOnly && anonymous && isDeclared(run, anonymous.node, use)) unnamed ??= anonymous;
+    nearest ??= type ?? (explicitOnly ? undefined : anonymous);
   }
+  return unnamed ?? nearest;
 }
-export function typeName(node: ComponentNode) {
-  return node.name ?? node.instances[0]?.name;
+/** Finds an anonymous component that is nearer to the use of a name than any type of that name. */
+export function nearerAnonymous(run: Session, s: Scope, name: string, use: SourceRange) {
+  for (let current: Scope | undefined = s; current; current = current.parent) {
+    const { type, anonymous } = current.name(name) ?? {};
+    if (type && isDeclared(run, type.node, use)) return;
+    if (anonymous && isDeclared(run, anonymous.node, use)) return anonymous.node;
+  }
 }
 export function identifier(node: SyntaxNode) {
   if (node.kind === "component" && node.anonymous)
     return node.instances[0]?.nameRange ?? node.range;
   return node.nameRange ?? node.range;
 }
-/** Finds what a name stands for as an instance, which can come later in the source (5.1.4). */
-export function placeOf(s: Scope, name: string) {
+/**
+ * Finds what a name stands for as an instance. Prefers one that is declared before its use, but an
+ * instance can also come later in the source (5.1.4).
+ */
+export function placeOf(run: Session, s: Scope, name: string, use?: SourceRange) {
+  let nearest: { readonly outer?: Draft; readonly name: string } | undefined;
   for (let current: Scope | undefined = s; current; current = current.parent) {
-    const isVisible = current === s ? current.name(name)?.instance : isSignal(current, name);
-    if (isVisible) return { outer: current.owner, name };
+    const instance = current.name(name)?.instance;
+    if (!instance || (current !== s && !isSignal(run, current, name))) continue;
+    const place = { outer: current.owner, name };
+    if (isDeclared(run, instance, use)) return place;
+    nearest ??= place;
   }
+  return nearest;
 }
-function isSignal(s: Scope, name: string) {
+function isSignal(run: Session, s: Scope, name: string) {
   const { instance, inline } = s.name(name) ?? {};
-  const type = inline ?? (instance && lookup(s, instance.typeName)?.node);
+  const type = inline ?? (instance && lookup(run, s, instance.typeName, instance.range)?.node);
   return type?.kind === "component" && type.componentKind === "signal";
 }
 export function pathTo(run: Session, outer: Draft | undefined, name: string) {
@@ -46,20 +70,37 @@ export function pathTo(run: Session, outer: Draft | undefined, name: string) {
   for (let d = outer; d && run.spend(COST.scope); d = d.parent) names.push(d.name);
   return names.reverse().map((key) => ({ name: key }));
 }
-/** The time that a part of an elaboration takes, in the time of one instance. */
+/**
+ * The time that a part of an elaboration takes. An instance takes 4,000 units. All costs are whole
+ * numbers, so their sum does not depend on the order.
+ */
 export const COST = {
-  instance: 1,
-  statement: 0.1,
-  value: 0.3,
-  parameter: 0.5,
-  step: 0.05,
+  instance: 4000,
+  statement: 400,
+  value: 1200,
+  parameter: 2000,
+  step: 200,
   /** One outer scope, or one part of a path, in the search for a name. */
-  scope: 0.01,
-  message: 0.5,
-  reference: 0.3,
-  character: 1 / 4000,
-  bit: 1 / 4000,
+  scope: 40,
+  message: 2000,
+  reference: 1200,
+  /** One bit of a number, or one character of a name or a message. */
+  character: 1,
 };
+/** What a compilation has used of its limits. */
+export interface Spent {
+  readonly instances: number;
+  readonly work: number;
+}
+/** What the top gives to the layout of each instance in it. */
+export interface Context {
+  readonly msb0: boolean;
+  readonly inferred: boolean;
+  readonly mode: string;
+  readonly alignment: bigint;
+}
+export const nothing: Spent = { instances: 0, work: 0 };
+const UNIT = COST.instance;
 const endOf = (range: SourceRange): SourceRange => ({ ...range, start: range.end });
 /**
  * Finds the scope of the parameter that a name stands for at one place. An earlier local instance or
@@ -75,7 +116,7 @@ export function parameterScope(
     if (current.parameters.has(name)) return current;
     const instance = current.name(name)?.instance;
     if (!instance || !run.before(endOf(instance.range), use)) continue;
-    if (current === s || isSignal(current, name)) return;
+    if (current === s || isSignal(run, current, name)) return;
   }
 }
 /** Whether this scope or an outer one has a parameter without a value. */
@@ -92,48 +133,82 @@ export class Session {
   readonly instantiated = new Set<ComponentNode>();
   readonly repeated = new Set<ComponentNode>();
   /** The value of each assignment that is the same for all instances of a repeated component. */
-  readonly constants = new Map<object, PropertyValue & { state: "known" }>();
+  readonly constants = new Map<object, Assigned>();
   readonly evaluating = new Set<SyntaxNode>();
-  readonly diagnostics = new Map<string, Diagnostic>();
-  readonly gaps: CoverageGap[];
-  readonly references = new Map<string, SymbolReference>();
-  private readonly units = new Map<string, ExpandedUnit>();
-  private readonly order = new Map<string, number>();
-  private readonly ids = new Map<unknown, number>();
+  /** What the current work belongs to. */
+  part: Part;
+  /** The draft of the top. */
+  top?: Draft;
+  /** True if a statement can change the results of others in a way that no name shows. */
+  crosses = false;
+  failed = false;
   exhausted = false;
   private instances: number;
   private work: number;
   addressOverlaps = 0;
+  private byId?: ReadonlyMap<string, Part>;
   constructor(
+    /** Whether this elaborates only some statements, because the others did not change. */
+    readonly isPartial: boolean,
     readonly input: ElaborateInput,
-    expanded: PreprocessResult,
+    readonly places: Places,
+    /** Whether to keep the references, which take more memory than the map. */
+    private readonly indexed: boolean,
+    private readonly levels: readonly Level[],
+    /** What belongs to no statement but the top. */
+    readonly self: Part,
+    spent: Spent,
   ) {
-    for (const diagnostic of expanded.diagnostics) this.diagnose(diagnostic);
-    this.gaps = [...expanded.gaps];
     const { instances, repeatedInstances } = { ...DEFAULT_LIMITS, ...input.limits };
-    this.instances = instances;
-    this.work = input.files.reduce((sum, { text }) => sum + text.length, repeatedInstances);
-    for (const [i, unit] of expanded.units.entries()) {
-      this.units.set(unit.root, unit);
-      this.order.set(unit.root, i);
-    }
+    this.instances = instances - spent.instances;
+    this.work = input.files.reduce((sum, { text }) => sum + text.length, repeatedInstances) * UNIT;
+    this.available = { instances, work: this.work };
+    this.work -= spent.work;
+    this.part = self;
+    this.mergeTop = ({ children }) => children;
   }
-  provenance(range: SourceRange): SourceProvenance {
-    const unit = this.units.get(range.documentId);
-    return unit
-      ? provenanceForRange(unit.provenance, unit.root, range)
-      : freezeNew({ range, generated: false });
+  private readonly available: Spent;
+  get spent(): Spent {
+    const { available, instances, work } = this;
+    return { instances: available.instances - instances, work: available.work - work };
+  }
+  /** Visits statements. What a visit finds belongs to its statement. */
+  each(nodes: readonly SyntaxNode[], visit: (node: SyntaxNode) => void): void {
+    let parts: readonly Part[] | undefined;
+    for (const level of this.levels) if (level.nodes === nodes) parts = level.parts;
+    if (!parts) return nodes.forEach(visit);
+    const outer = this.part;
+    for (const [i, node] of nodes.entries()) {
+      this.part = parts[i] ?? outer;
+      visit(node);
+    }
+    this.part = outer;
+  }
+  /** Gives all instances of the top, also those of statements that did not change. */
+  mergeTop: (d: Draft, context: Context) => readonly Item[];
+  /** Whether a scope belongs to the source or to the top, so that several statements share it. */
+  isShared({ owner, parent }: Scope) {
+    return owner ? owner === this.top : !parent;
+  }
+  /** Notes that all instances depend on a statement. */
+  fix(part: Part) {
+    part.role = "fixed";
+    if (this.isPartial && !part.kept) this.crosses = true;
+  }
+  /** Runs work that belongs to a declaration, whichever statement needs it first. */
+  within<T>(s: Scope, { range }: SyntaxNode, work: () => T): T {
+    const outer = this.part;
+    if (this.isShared(s)) this.part = this.partById(range.documentId) ?? outer;
+    const result = work();
+    this.part = outer;
+    return result;
+  }
+  private partById(id: string) {
+    this.byId ??= new Map(this.levels.flatMap(({ parts }) => parts.map((part) => [part.id, part])));
+    return this.byId.get(id);
   }
   before(def: SourceRange, use: SourceRange) {
-    const a = this.order.get(def.documentId),
-      b = this.order.get(use.documentId);
-    return a === undefined || b === undefined || a < b || (a === b && def.start <= use.start);
-  }
-  /** Keeps one of the diagnostics that say the same about the same place. */
-  diagnose(diagnostic: Diagnostic) {
-    const { code, message, range } = diagnostic;
-    const place = range && `${this.id(range.documentId)} ${range.start} ${range.end}`;
-    this.diagnostics.set(`${code} ${place} ${message}`, diagnostic);
+    return this.places.position(def) <= this.places.position(use);
   }
   /** Returns false if no time or instance is left. After that, nothing is added or reported. */
   spend(work: number, range?: SourceRange, instances = 0) {
@@ -143,7 +218,7 @@ export class Session {
     if (this.work >= 0 && this.instances >= 0) return true;
     const limit = this.work < 0 ? "repeatedInstances" : "instances";
     const message = `Elaboration limit exceeded. Raise ${limit} to allow more.`;
-    this.add("resource.instances", message, range, true);
+    this.add({ code: "resource.instances", message, range, gap: true, severity: "error" });
     this.exhausted = true;
     return false;
   }
@@ -158,48 +233,26 @@ export class Session {
     severity: DiagnosticSeverity = "error",
   ) {
     if (this.spend(COST.message + message.length * COST.character))
-      this.add(code, message, range, gap, severity);
+      this.add({ code, message, range, gap, severity });
   }
-  private add(
-    code: string,
-    message: string,
-    range?: SourceRange,
-    gap = false,
-    severity: DiagnosticSeverity = "error",
-  ) {
-    const provenance = range && this.provenance(range);
-    this.diagnose({
-      code,
-      message,
-      severity,
-      phase: code.startsWith("resource.") ? "resource" : "semantic",
-      range: provenance?.range,
-      provenance,
-    });
-    if (gap) this.gaps.push({ code, message, range: provenance?.range });
+  /** Reports a name that has no declaration. */
+  unknown(code: string, kind: string, name: string, range?: SourceRange) {
+    const message = `Unknown ${kind} '${name}'.`;
+    if (this.spend(COST.message + message.length * COST.character))
+      this.add({ code, message, range, gap: false, severity: "error", unknown: name });
   }
-  /** Numbers strings and histories, which can be long, so that no key contains them. */
-  private id(item: unknown) {
-    const id = this.ids.get(item) ?? this.ids.size;
-    this.ids.set(item, id);
-    return id;
+  /** Reports a part of the source that the analysis does not cover, without a diagnostic. */
+  gap(code: string, message: string, range: SourceRange) {
+    this.add({ code, message, range, gap: true });
+  }
+  private add(finding: Omit<Finding, "phase">) {
+    const phase = finding.code.startsWith("resource.") ? "resource" : "semantic";
+    this.part.findings.add({ ...finding, phase });
+    if (finding.severity === "error") this.failed = true;
   }
   reference(name: string, definition: SourceRange, use?: SourceRange) {
-    if (!use || !this.spend(COST.reference)) return;
-    const provenance = this.provenance(use);
-    const ref = {
-      name,
-      definition: this.provenance(definition).range,
-      range: provenance.range,
-      generated: provenance.generated,
-      provenance,
-    };
-    const { chain, logical, generated } = provenance;
-    const places = [ref.definition, ref.range].map(
-      (r) => `${this.id(r.documentId)} ${r.start} ${r.end}`,
-    );
-    const history = `${generated} ${this.id(chain)} ${this.id(logical?.file)} ${logical?.line}`;
-    this.references.set(`${this.id(name)} ${places.join(" ")} ${history}`, ref);
+    if (use && this.spend(COST.reference) && this.indexed)
+      this.part.findings.reference({ name, definition, range: use });
   }
   use(name: string, definition: SourceRange, use?: SourceRange) {
     this.reference(name, definition, use);
@@ -211,7 +264,8 @@ export class Session {
       );
   }
 }
-export function value(d: Draft, name: string) {
+type Valued = Pick<Draft, "properties">;
+export function value(d: Valued, name: string) {
   const p = d.properties[name];
   return p?.state === "known" ? p.value : undefined;
 }
@@ -220,22 +274,22 @@ export function stringify(v?: RdlValue) {
     typeof item === "bigint" ? String(item) : item,
   );
 }
-export function builtin(d: Draft, name: string) {
+export function builtin(d: Valued, name: string) {
   const p = d.properties[name];
   return p?.state === "known" && p.origin === "builtin";
 }
-export function int(d: Draft, name: string, fallback = 0n) {
+export function int(d: Valued, name: string, fallback = 0n) {
   const v = value(d, name);
   return v?.kind === "integer" ? v.value : fallback;
 }
-export function flag(d: Draft, name: string) {
+export function flag(d: Valued, name: string) {
   const v = value(d, name);
   return v?.kind === "boolean" && v.value;
 }
 export function enabled(v?: RdlValue) {
   return v !== undefined && (v.kind !== "boolean" || v.value);
 }
-export function member(d: Draft, name: string) {
+export function member(d: Valued, name: string) {
   const v = value(d, name);
   return v?.kind === "enum" ? v.memberName : "";
 }

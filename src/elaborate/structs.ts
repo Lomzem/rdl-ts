@@ -35,7 +35,7 @@ export function checkType(
   const name = type.replace(/\[\]$/u, "");
   if (scalarTypes.has(name)) return;
   if (componentKinds.has(name) && !parameter) return;
-  const found = lookup(s, name, true);
+  const found = lookup(run, s, name, range, true);
   if (found && found.node.kind !== "component") {
     run.use(name, identifier(found.node), range);
     return found;
@@ -50,15 +50,15 @@ export function checkType(
     range,
   );
 }
-export function members(run: Session, s: Scope, type: string) {
+export function members(run: Session, s: Scope, type: string, use?: SourceRange) {
   const fields = new Map<string, StructMemberNode>();
-  let found = run.exhausted ? undefined : lookup(s, type, true);
+  let found = run.exhausted ? undefined : lookup(run, s, type, use, true);
   const seen = new Set<StructNode>();
   while (found?.node.kind === "struct" && !seen.has(found.node)) {
     const { node } = found;
     seen.add(node);
     for (const m of node.members) fields.set(m.name, m);
-    found = node.base ? lookup(found.scope, node.base, true) : undefined;
+    found = node.base ? lookup(run, found.scope, node.base, node.baseRange, true) : undefined;
   }
   run.spend(fields.size * COST.statement + seen.size * COST.scope);
   return fields;
@@ -70,7 +70,16 @@ export function checkStruct(
   done: Set<StructNode>,
   chain = new Set<StructNode>(),
 ) {
-  if (done.has(node) || !run.spend(node.members.length * COST.value)) return;
+  if (!done.has(node)) run.within(s, node, () => checkMembers(run, s, node, done, chain));
+}
+function checkMembers(
+  run: Session,
+  s: Scope,
+  node: StructNode,
+  done: Set<StructNode>,
+  chain: Set<StructNode>,
+) {
+  if (!run.spend(node.members.length * COST.value)) return;
   if (chain.has(node))
     return run.report("struct.cycle", "Circular struct composition or inheritance.", node.range);
   if (chain.size >= 256)
@@ -78,13 +87,13 @@ export function checkStruct(
   chain.add(node);
   const names = new Set<string>();
   if (node.base) {
-    const base = lookup(s, node.base, true);
+    const base = lookup(run, s, node.base, node.baseRange, true);
     if (base?.node.kind !== "struct")
-      run.report("struct.base", "Unknown base struct '" + node.base + "'.", node.range);
+      run.unknown("struct.base", "base struct", node.base, node.range);
     else {
       run.use(node.base, identifier(base.node), node.baseRange);
       checkStruct(run, base.scope, base.node, done, chain);
-      for (const name of members(run, s, node.base).keys()) names.add(name);
+      for (const name of members(run, s, node.base, node.baseRange).keys()) names.add(name);
     }
   }
   for (const m of node.members) {
@@ -97,14 +106,16 @@ export function checkStruct(
   done.add(node);
   chain.delete(node);
 }
-function subtype(run: Session, s: Scope, current: string, expected: string) {
-  const base = lookup(s, expected, true)?.node;
-  let found = lookup(s, current, true);
+function subtype(run: Session, s: Scope, current: string, expected: string, use?: SourceRange) {
+  const base = lookup(run, s, expected, use, true)?.node;
+  let found = lookup(run, s, current, use, true);
   const seen = new Set<StructNode>();
   while (found?.node.kind === "struct" && !seen.has(found.node)) {
     if (found.node === base || !run.spend(COST.scope)) return true;
     seen.add(found.node);
-    found = found.node.base ? lookup(found.scope, found.node.base, true) : undefined;
+    found = found.node.base
+      ? lookup(run, found.scope, found.node.base, found.node.baseRange, true)
+      : undefined;
   }
   return false;
 }
@@ -123,9 +134,11 @@ export function convert(
 /** Spends the work to copy, compare or check a value, which can contain one part many times. */
 function spendOn(run: Session, v: RdlValue): boolean {
   if (v.kind === "integer" || v.kind === "enum")
-    return run.spend(COST.step + (v.width ?? 64) * COST.bit);
+    return run.spend(COST.step + (v.width ?? 64) * COST.character);
   if (v.kind === "enumType")
-    return run.spend(v.members.reduce((sum, m) => sum + COST.step + (m.width ?? 64) * COST.bit, 0));
+    return run.spend(
+      v.members.reduce((sum, m) => sum + COST.step + (m.width ?? 64) * COST.character, 0),
+    );
   let parts: readonly RdlValue[] = none;
   if (v.kind === "array") parts = v.elements;
   if (v.kind === "struct") parts = Object.values(v.fields);
@@ -141,12 +154,16 @@ function coerce(
 ) {
   if (!run.spend(type.length * COST.character) || !spendOn(run, v)) return;
   const result = coerceValue(type, v, {
-    isSubtype: (current, base) => subtype(run, origin, current, base),
+    isSubtype: (current, base) => subtype(run, origin, current, base, range),
   });
   let name: string | undefined;
   if (v.kind === "enum") name = v.enumName;
   if (v.kind === "struct") name = v.declaredType ?? v.structType;
-  if (result.ok && (!name || lookup(s, type, true)?.node === lookup(origin, type, true)?.node))
+  if (
+    result.ok &&
+    (!name ||
+      lookup(run, s, type, undefined, true)?.node === lookup(run, origin, type, range, true)?.node)
+  )
     return result.value;
   run.report("property.type", "Value is incompatible with '" + type + "'.", range);
 }
@@ -164,16 +181,16 @@ export function literal(
   provided: Readonly<Record<string, RdlValue>>,
   range?: SourceRange,
 ): StructValue | undefined {
-  const found = lookup(s, name, true);
+  const found = lookup(run, s, name, range, true);
   if (found?.node.kind !== "struct") return;
   if (found.node.abstract) {
     run.report("struct.abstract", "Cannot instantiate an abstract struct.", range);
     return;
   }
   const fields = nullRecord<RdlValue>();
-  const definitions = members(run, s, name);
+  const definitions = members(run, s, name, range);
   for (const key of Object.keys(provided))
-    if (!definitions.has(key)) run.report("struct.member", "Unknown member '" + key + "'.", range);
+    if (!definitions.has(key)) run.unknown("struct.member", "member", key, range);
   for (const m of definitions.values()) {
     const v = provided[m.name] ?? fallback(m);
     if (!v) {

@@ -1,5 +1,5 @@
 import { countLeading, type SourceRange } from "../source/index.js";
-import type { Instance, Analysis } from "../map/index.js";
+import type { Instance, Analysis, RegisterMap } from "../map/index.js";
 import type { Layout, LayoutChange, TextEdit } from "./types.js";
 function layout(i: Instance): Layout {
   const { dimensions } = i;
@@ -31,8 +31,8 @@ function relocate(edits: readonly TextEdit[]) {
     known.push({ edit, shift });
     moves.set(edit.documentId, known);
   }
-  return (instance: Instance) => {
-    const range = instance.source?.range;
+  return (map: RegisterMap, instance: Instance) => {
+    const range = map.source(instance)?.range;
     if (!range) return;
     const known = moves.get(range.documentId) ?? [];
     const next = countLeading(known, ({ edit }) => edit.end <= range.start);
@@ -51,6 +51,8 @@ export function compare(
 ) {
   const changes: LayoutChange[] = [];
   if (old.status === "failed" || next.status === "failed") return changes;
+  const { map: before } = old,
+    { map: after } = next;
   const moved = relocate(edits);
   function subtree(node: Instance, action: "before" | "after") {
     changes.push({ configurationId, path: node.path, [action]: layout(node) });
@@ -60,27 +62,27 @@ export function compare(
     const unmatched = new Set(current);
     const byLocation = new Map<string, Map<string, Instance>>();
     for (const i of current) {
-      if (!i.source) continue;
-      const key = locate(i, i.source.range);
+      const range = after.source(i)?.range;
+      if (!range) continue;
+      const key = locate(i, range);
       const names = byLocation.get(key) ?? new Map<string, Instance>();
       byLocation.set(key, names.set(i.name, i));
     }
     for (const a of previous) {
-      const matches = byLocation.get(moved(a) ?? "");
+      const matches = byLocation.get(moved(before, a) ?? "");
       const b = matches?.size === 1 ? [...matches.values()][0] : matches?.get(a.name);
       if (!b || !unmatched.delete(b)) {
         subtree(a, "before");
         continue;
       }
-      const before = layout(a),
-        after = layout(b);
-      if (a.path !== b.path || !equal(before, after))
+      const [from, to] = [layout(a), layout(b)];
+      if (a.path !== b.path || !equal(from, to))
         changes.push({
           configurationId,
           path: b.path,
           ...(a.path !== b.path ? { previousPath: a.path } : {}),
-          before,
-          after,
+          before: from,
+          after: to,
         });
       siblings(a.children, b.children);
     }

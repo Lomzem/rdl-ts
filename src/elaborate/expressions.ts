@@ -53,7 +53,9 @@ function enumProperties(run: Session, s: Scope, node: EnumNode) {
 }
 export function enumeration(run: Session, s: Scope, node: EnumNode) {
   const cached = s.enums.get(node.name);
-  if (cached) return cached;
+  return cached ?? run.within(s, node, () => enumerate(run, s, node));
+}
+function enumerate(run: Session, s: Scope, node: EnumNode) {
   if (run.evaluating.has(node) || run.evaluating.size >= 128) {
     run.report("expression.cycle", "Circular or deeply nested enumeration.", node.range);
     return;
@@ -85,8 +87,9 @@ export function enumeration(run: Session, s: Scope, node: EnumNode) {
       ...(v.sized && { sized: true }),
     });
   }
-  const result = { name: node.name, members: items, source: run.provenance(node.range) };
+  const result = { name: node.name, members: items };
   s.setEnum(result);
+  if (run.isShared(s)) (run.part.enums ??= []).push(result);
   enumProperties(run, s, node);
   run.evaluating.delete(node);
   return result;
@@ -102,12 +105,18 @@ function enumType(definition: EnumDefinition) {
   }
   return known;
 }
-function resolve(run: Session, s: Scope, name: string, typeOnly: boolean): RdlValue | undefined {
+function resolve(
+  run: Session,
+  s: Scope,
+  name: string,
+  typeOnly: boolean,
+  use?: SourceRange,
+): RdlValue | undefined {
   if (!typeOnly) {
-    const place = placeOf(s, name);
+    const place = placeOf(run, s, name, use);
     if (place) return { kind: "reference", path: pathTo(run, place.outer, name) };
   }
-  const found = lookup(s, name, typeOnly);
+  const found = lookup(run, s, name, use, typeOnly);
   if (found?.node.kind === "enum") {
     const def = enumeration(run, found.scope, found.node);
     if (def) return enumType(def);
@@ -138,29 +147,38 @@ function evaluateInScope(
   physical: boolean,
   expected?: string,
 ) {
+  const use = physical ? ast.range : undefined;
   const typeOnly = expected === "enumtype" && ast.kind === "identifier";
   if (physical) indexExpression(run, s, ast, 0, typeOnly);
   let runtime = false,
-    unset: string | undefined;
+    unset: string | undefined,
+    unresolved: string | undefined;
   const result = evaluateExpression(ast, {
     limits: run.input.limits,
-    spend: (steps, bits) => run.spend(steps * COST.step + bits * COST.bit),
+    spend: (steps, bits) => run.spend(steps * COST.step + bits * COST.character),
     resolve: (name, qualifier = false) => {
       if (!run.spend(s.depth * COST.scope)) return;
       const owner = qualifier || typeOnly ? undefined : parameterScope(run, s, name, ast.range);
-      const v = owner ? owner.parameters.get(name) : resolve(run, s, name, qualifier || typeOnly);
+      const v = owner
+        ? owner.parameters.get(name)
+        : resolve(run, s, name, qualifier || typeOnly, use);
       if (owner && !v) unset = name;
+      if (!v) unresolved = name;
       runtime ||= v?.kind === "reference";
       return v;
     },
-    struct: (name, fields) => literal(run, s, name, fields, physical ? ast.range : undefined),
+    struct: (name, fields) => literal(run, s, name, fields, use),
     readsNumber: (v) => void toNumber(run, "longint", v, physical ? ast.range : undefined),
-    hasMember: (name, key) => members(run, s, name).has(key),
+    hasMember: (name, key) => members(run, s, name, use).has(key),
   });
   if (result.ok) return result.value;
   const { message, range } = result.error;
   if (unset !== undefined) {
     run.report("parameter.value", `Parameter '${unset}' has no value.`, range);
+    return;
+  }
+  if (unresolved !== undefined && result.error.code === "expression.name") {
+    run.unknown(result.error.code, "identifier", unresolved, physical ? range : undefined);
     return;
   }
   const code =
@@ -178,7 +196,7 @@ function evaluateInScope(
 /** Replaces an enumerator by its number if the type needs a number. */
 export function toNumber(run: Session, type: string, v: RdlValue, range?: SourceRange) {
   if (v.kind !== "enum" || isReservedEnumType(v.enumName)) return v;
-  if (!/^(?:boolean|bit|longint)\b/u.test(type)) return v;
+  if (!/^(?:boolean|bit|longint|number)\b/u.test(type)) return v;
   run.report(
     "property.enum",
     `'${v.memberName}' needs a cast to a number.`,
@@ -221,14 +239,14 @@ function indexName(
       run.use(name, p.nameRange ?? p.range, range);
       return { type: p.type.replace(/\[\]$/u, "") };
     }
-    const place = placeOf(s, name);
+    const place = placeOf(run, s, name, range);
     if (place) {
       const draft = run.paths.child(place.outer, name);
       if (draft) run.use(name, identifier(draft.syntax), range);
       return { instance: { draft } };
     }
   }
-  const found = lookup(s, name, typeOnly);
+  const found = lookup(run, s, name, range, typeOnly);
   if (found) run.use(name, identifier(found.node), range);
   return { type: name };
 }
@@ -261,16 +279,18 @@ export function indexExpression(
         return { instance: { draft } };
       }
       const type = base.type ?? "",
-        node = lookup(s, type, ast.operator === "::")?.node;
+        node = lookup(run, s, type, ast.range, ast.operator === "::")?.node;
       const m =
-        node?.kind === "enum" ? named(node.members, ast.name) : members(run, s, type).get(ast.name);
+        node?.kind === "enum"
+          ? named(node.members, ast.name)
+          : members(run, s, type, ast.range).get(ast.name);
       if (m) run.reference(ast.name, identifier(m), ast.nameRange);
       if (m?.kind === "structMember") return { type: m.memberType };
       break;
     }
     case "struct": {
       indexName(run, s, ast.typeName, ast.typeRange, true);
-      const fields = members(run, s, ast.typeName);
+      const fields = members(run, s, ast.typeName, ast.typeRange);
       for (const entry of ast.entries) {
         const m = fields.get(entry.name);
         if (m) run.reference(m.name, identifier(m), entry.range);

@@ -15,12 +15,20 @@ const LONGEST_SEARCH = 2_000;
 class Messages implements IParserErrorMessageProvider {
   left = 0;
   stop?: () => void;
+  /** For each message about one missing symbol, that symbol. */
+  readonly expected = new Map<string, string>();
   private next() {
     if (--this.left === 0) this.stop?.();
     return defaultParserErrorProvider;
   }
-  buildMismatchTokenMessage: IParserErrorMessageProvider["buildMismatchTokenMessage"] = (options) =>
-    this.next().buildMismatchTokenMessage(options);
+  buildMismatchTokenMessage: IParserErrorMessageProvider["buildMismatchTokenMessage"] = (
+    options,
+  ) => {
+    const message = this.next().buildMismatchTokenMessage(options),
+      symbol = tokens().imageOf(options.expected);
+    if (symbol) this.expected.set(message, symbol);
+    return message;
+  };
   buildNotAllInputParsedMessage: IParserErrorMessageProvider["buildNotAllInputParsedMessage"] = (
     options,
   ) => this.next().buildNotAllInputParsedMessage(options);
@@ -32,9 +40,13 @@ class Messages implements IParserErrorMessageProvider {
 class RdlParser extends CstParser {
   /** Reads well-formed items while this parser recovers from the errors around them. */
   readItem?: ItemReader;
-  constructor(readonly messages = new Messages()) {
+  constructor(
+    skipValidations: boolean,
+    readonly messages = new Messages(),
+  ) {
     super(tokens().vocabulary, {
       errorMessageProvider: messages,
+      skipValidations,
       recoveryEnabled: true,
       nodeLocationTracking: "onlyOffset",
       maxLookahead: 3,
@@ -468,6 +480,11 @@ class RdlParser extends CstParser {
 }
 
 let cached: RdlParser | undefined;
+/** Not validated here, because the first syntax error waits for the parser. */
 export function grammar() {
-  return (cached ??= new RdlParser());
+  return (cached ??= new RdlParser(true));
+}
+/** Throws if the grammar is ambiguous or has another fault. */
+export function validateGrammar() {
+  return new RdlParser(false);
 }

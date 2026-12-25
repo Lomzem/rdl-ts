@@ -49,6 +49,64 @@ describe("independent SystemRDL conformance fixtures", () => {
       "name.before-declaration",
     );
   });
+  test.each([
+    ["a later type", "reg {A x;field A {};} c;", "outer"],
+    ["an earlier type", "reg {field A {};A x;} c;", undefined],
+    ["the anonymous component around it", "reg {A x;} A;", "outer"],
+    ["the named component around it", "reg A {A x;};A c;", "outer"],
+    ["a later anonymous component", "reg {A x;field {} A;} c;", "outer"],
+  ])("5.1.4 a type name does not find %s before its declaration is complete", (_, body, desc) => {
+    const report = analyze(`field A {desc="outer";};addrmap top {${body}};`);
+    assert(report.status === "valid");
+    expect(report.diagnostics).toEqual([]);
+    const [field] = [...report.map.fields()].filter(({ name }) => name === "x");
+    const known = field?.properties.desc;
+    expect(known?.state === "known" ? known.value : undefined).toEqual(
+      desc === undefined ? undefined : { kind: "string", value: desc },
+    );
+  });
+  test("5.1.4 a reference finds an outer signal and not a later inner one", () => {
+    const signal = "signal {activehigh;} s;";
+    const source = (before: string, after: string) =>
+      `addrmap top {${signal}reg {${before}field {resetsignal=s;} f;${after}} c;};`;
+    const target = (text: string) => {
+      const report = analyze(text);
+      assert(report.status === "valid");
+      const value = known(find(report, "f").properties.resetsignal);
+      return value.kind === "reference" ? value.path.map(({ name }) => name).join(".") : undefined;
+    };
+    expect(target(source("", signal))).toBe("top.s");
+    expect(target(source(signal, ""))).toBe("top.c.s");
+  });
+  test("5.1.1 the name of an anonymous component is a type if no type has that name", () => {
+    const warned = (text: string) => {
+      const report = analyze(text);
+      assert(report.status === "valid");
+      const fields = [...report.map.fields()].map(({ path }) => path);
+      return [fields, report.diagnostics.map(({ code, message }) => `${code}: ${message}`)];
+    };
+    const anonymous = "reg {field {} own;} A;A b;";
+    expect(warned(`addrmap top {${anonymous}};`)).toEqual([
+      ["top.A.own", "top.b.own"],
+      [
+        "type.tool-dependent: systemrdl-compiler refuses 'A' as a type, because its component is anonymous.",
+      ],
+    ]);
+    expect(warned(`reg A {field {} outer;};addrmap top {${anonymous}};`)).toEqual([
+      ["top.A.own", "top.b.outer"],
+      [
+        "type.tool-dependent: 'A' is the declared type. A tool can also take the nearer anonymous component of this name (5.1.1).",
+      ],
+    ]);
+    expect(warned("addrmap top {reg {field {} own;} a;reg A {field {} f;};A b;};")[1]).toEqual([]);
+  });
+  test("an enumerator is a number in a component without an instance too", () => {
+    const report = analyze(
+      "enum E {one=1;};property p {type=number;component=field;};field Unused {reset=E::one;p=E::one;};addrmap top {reg {field {} f;} c;};",
+    );
+    expect(report.status).toBe("valid");
+    expect(report.diagnostics.map(({ code }) => code)).toEqual(["property.enum", "property.enum"]);
+  });
   test("5.1.4 rejects a UDP assignment before its declaration", () => {
     rejects(
       "reg word { field { custom=1; } data; }; property custom {type=bit;component=field;}; addrmap top {word ctrl;};",
@@ -421,6 +479,34 @@ describe("independent SystemRDL conformance fixtures", () => {
       place("address", "offset of 'b'", "0x14", "0x20", " 3 later components shift with it."),
       place("address", "offset of 'f'", "0x2c", "0x3c", " 1 later component shifts with it."),
     ]);
+    expect(warnings("T a[2] += 16;T b @0x14;")).toEqual([
+      [
+        "address.tool-dependent",
+        "warning",
+        "systemrdl-compiler refuses 'b' at 0x14, because it ends 'a' at 0x20.",
+      ],
+    ]);
+    const refuses = (code: string, what: string) => [
+      code + ".tool-dependent",
+      "warning",
+      "systemrdl-compiler refuses " + what,
+    ];
+    const dimensions = refuses("alias", "'b', because the array 'a' has other dimensions.");
+    expect(warnings("T a[2];alias a T b;")).toEqual([dimensions]);
+    expect(warnings("T a[2] += 16;alias a T b @0x18;")).toEqual([
+      refuses("address", "'b' at 0x18, because it ends 'a' at 0x20."),
+      dimensions,
+    ]);
+    expect(warnings("T a;alias a T b @0;")).toEqual([
+      refuses("address", "'b' at 0x0, because it ends 'a' at 0x4."),
+    ]);
+    expect(warnings("T a;alias a T b[2];")).toEqual([]);
+    expect(warnings("external mem {mementries=5;T a[2] += 16;} m;")).toEqual([
+      refuses("address", "'m', because its registers end at 0x20, after its end."),
+    ]);
+    expect(warnings("external mem {mementries=8;T a[2] += 16;} m;")).toEqual([]);
+    const both = analyze("addrmap top {reg {field {} f;} a[2] += 16;reg {field {} f;} b @0x10;};");
+    expect(both.diagnostics.map(({ code }) => code)).toEqual(["address.overlap"]);
     const absent = "reg {ispresent=false;field {} f;} x;";
     expect(warnings(`T a[2] += 16;T b;${absent}T c;`)).toEqual([
       place("address", "offset of 'b'", "0x14", "0x20", " 1 later component shifts with it."),
@@ -743,7 +829,11 @@ test.each([
     "reg {ispresent=false;field {} f;} a[2] @0xffff_ffff_ffff_fffc;Q b;",
     "address.range",
   ],
-  ["a memory", "external mem {memwidth=0x8000_0000_0000_0000;mementries=64;} a;", "address.range"],
+  [
+    "a memory",
+    "external mem {memwidth=0x10_0000_0000_0000;mementries=0x1_0000;} a;",
+    "address.range",
+  ],
 ])("reports %s that needs more than 64 bits, with a short message", (_, body, code) => {
   const { diagnostics } = analyze(`reg Q {field {} f;};addrmap top {${body}};`);
   expect(diagnostics.map((d) => d.code)).toEqual([code]);

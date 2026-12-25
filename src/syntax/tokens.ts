@@ -174,9 +174,14 @@ function build() {
     const type = punct.symbols.get(image) ?? reserved.words.get(image);
     if (type) byKind.set(kind, type);
   }
+  const images = new Map(
+    [...punct.symbols, ...reserved.words].map(([image, type]) => [type, image]),
+  );
   return {
     ...reserved,
     ...punct,
+    /** The text of a token that is always the same. */
+    imageOf: (type: TokenType) => images.get(type),
     Word,
     Identifier,
     NumberToken,

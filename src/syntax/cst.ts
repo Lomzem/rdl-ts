@@ -1,5 +1,6 @@
 import { EOF, type CstNode, type IToken } from "chevrotain";
 import type { SourceRange } from "../source/index.js";
+import type { Place } from "./expression-reader.js";
 export function nodes(cst: CstNode, name: string): CstNode[] {
   return (cst.children[name] ?? []).filter((child): child is CstNode => "children" in child);
 }
@@ -30,19 +31,32 @@ export function targetName(text: string) {
 /** Builds every range that comes from the parser, which marks virtual input with offset -1. */
 export class Ranges {
   readonly recovered = new Set<CstNode>();
+  /** The input ends at `length`, which is an offset in the text. */
   constructor(
-    readonly documentId: string,
+    readonly text: string,
+    private readonly place: Place,
     private readonly length: number,
   ) {}
+  get documentId() {
+    return this.place.documentId;
+  }
+  private range(start: number, end: number): SourceRange {
+    const { documentId, origin } = this.place;
+    return { documentId, start: start - origin, end: end - origin };
+  }
+  slice({ start, end }: SourceRange) {
+    const { origin } = this.place;
+    return this.text.slice(start + origin, end + origin);
+  }
   token(t: IToken): SourceRange {
-    const { documentId, length } = this;
-    if (t.tokenType === EOF) return { documentId, start: length, end: length };
+    const { length } = this;
+    if (t.tokenType === EOF) return this.range(length, length);
     const last = t.endOffset ?? t.startOffset + t.image.length - 1;
-    return { documentId, start: t.startOffset, end: last + 1 };
+    return this.range(t.startOffset, last + 1);
   }
   node({ location }: CstNode): SourceRange {
     const { startOffset, endOffset = NaN } = location ?? { startOffset: NaN };
-    return { documentId: this.documentId, start: startOffset, end: endOffset + 1 };
+    return this.range(startOffset, endOffset + 1);
   }
   /**
    * Finds the nodes that the parser recovered, and moves each node that consumed no input to the token
@@ -59,7 +73,7 @@ export class Ranges {
         for (const entry of children[name] ?? [])
           if ("children" in entry) reached = visit(entry, reached);
           else if (entry.isInsertedInRecovery) recovered = true;
-          else reached = this.token(entry).end;
+          else reached = this.token(entry).end + this.place.origin;
       if (recovered) this.recovered.add(node);
       recovered ||= outside;
       if (!location || location.startOffset >= 0) return reached;

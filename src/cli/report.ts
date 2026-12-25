@@ -71,8 +71,6 @@ function differenceText(difference: Difference): string {
         propertyText(difference.before),
         propertyText(difference.after),
       );
-    case "folder":
-      return changed("folder", propertyText(difference.before), propertyText(difference.after));
     case "bits":
     case "resized":
       return changed("bits", bits(difference.before), bits(difference.after));
@@ -118,7 +116,7 @@ const inferredSign = (inferred: boolean) => (inferred ? " ≈" : "");
 /** The class `unknown` is only for incomplete maps, and this command compares no such map. */
 const severity: readonly Impact[] = [
   "breaking",
-  "behaviour",
+  "behavior",
   "renamed",
   "additive",
   "documentation",

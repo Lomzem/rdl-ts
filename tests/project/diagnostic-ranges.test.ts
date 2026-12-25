@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import * as fc from "fast-check";
-import { compile, parseDocument, parseExpression, type Diagnostic } from "../../src/index.js";
+import { compile, parseDocument, type Diagnostic } from "../../src/index.js";
+import { parseExpression } from "../../src/syntax/index.js";
 
 const FIXTURES = new URL("../fixtures/", import.meta.url);
 const LIBRARY =
@@ -68,11 +69,12 @@ test.each([
   const { diagnostics } = parseDocument(marked.replace("^", ""));
   expect(positions(diagnostics, "syntax.expression")).toContainEqual([gap, gap]);
 });
-test.each(['addrmap top { name = "abc', "addrmap top { reg { field {} f["])(
-  "a value cut off by the end of the file is one syntax error: %s",
-  (text) => {
-    const errors = parseDocument(text).diagnostics.filter((d) => d.range?.start === text.length);
-    expect(errors.map((d) => d.code)).toEqual(["syntax.parse"]);
+test.each(['addrmap top { name = ^"abc', "addrmap top { reg { field {} f[^"])(
+  "a value cut off by the end of the file is one syntax error where it is absent: %s",
+  (marked) => {
+    const gap = marked.indexOf("^");
+    const { diagnostics } = parseDocument(marked.replace("^", ""));
+    expect(positions(diagnostics, "syntax.parse")).toEqual([[gap, gap]]);
   },
 );
 test.each(valid)("each truncated source finishes with every range inside its file: %#", (text) => {
@@ -97,4 +99,53 @@ test("corrupted sources finish with every range inside their files", async () =>
     }),
     { seed: 5202, numRuns: 500 },
   );
+});
+test("a missing symbol is data and not only a part of the message", () => {
+  const text = "addrmap top { reg { field {} f } ctl; ";
+  const { diagnostics } = parseDocument(text);
+  expect(diagnostics.map((d) => [d.expected, d.range?.start])).toEqual([
+    [";", text.indexOf("} ctl")],
+    ["}", text.length],
+  ]);
+  expect(parseDocument("addrmap top { name = ; };").diagnostics[0]?.expected).toBeUndefined();
+});
+test.each([
+  ["in the same statement", "reg { field { foo ^} f; } a;", "property.unknown"],
+  ["for a name that it declares", "reg = word ^{ field {} f; }; word a;", "instance.type"],
+  ["for the component around it", "regfile { reg #^; } a;", "component.empty"],
+])("a syntax error is the cause of an error %s", (_, marked, code) => {
+  const map = (body: string) => `addrmap top { ${body} reg { bar; field {} f; } last; };`;
+  const text = map(marked.replace("^", ""));
+  const { diagnostics } = compile(text);
+  const reason = diagnostics.find((d) => d.range?.start === map(marked).indexOf("^"));
+  assert(reason);
+  expect(reason.phase).toBe("syntax");
+  const caused = diagnostics.filter((d) => d.code === code && !d.message.includes("bar"));
+  expect(caused.map((d) => d.cause)).toContainEqual(reason.range);
+  expect(diagnostics.find((d) => d.message.includes("bar"))?.cause).toBeUndefined();
+});
+test("a syntax error is the cause only for names that its statement declares", () => {
+  const { diagnostics } = compile(
+    "addrmap top { reg { field {} f } a; reg { field { f; } g; } b; a.f->sw=r; };",
+  );
+  expect(diagnostics.map(({ code, cause }) => [code, cause !== undefined])).toEqual([
+    ["syntax.parse", false],
+    ["property.unknown", false],
+  ]);
+});
+test("a string without an end is the cause for all that it hides", () => {
+  const text = 'addrmap top { a.f->sw=r; desc="abc; reg { field {} f; } a; };';
+  const { diagnostics } = compile(text);
+  const reason = text.indexOf('"');
+  const causes = diagnostics.flatMap(({ code, cause }) => (cause ? [[code, cause.start]] : []));
+  expect(causes).toEqual([
+    ["component.empty", reason],
+    ["reference.missing", reason],
+  ]);
+});
+test("a source without a statement is empty, and one without an address map has no top", () => {
+  const codes = (text: string) => compile(text).diagnostics.map((d) => d.code);
+  for (const text of ["", " // comment\n", "`define A 1\n"])
+    expect(codes(text)).toEqual(["source.empty"]);
+  expect(codes("reg word { field {} f; };")).toEqual(["top.missing"]);
 });

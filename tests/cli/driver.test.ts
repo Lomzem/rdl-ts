@@ -24,7 +24,7 @@ beforeAll(() => {
   plain = repository.git("diff", "--no-ext-diff");
 });
 const report =
-  "registers in a.rdl\n  ~ top.a  f: reset 0x0 → 0x1\n1 component changed; 1 behaviour\n\n";
+  "registers in a.rdl\n  ~ top.a  f: reset 0x0 → 0x1\n1 component changed; 1 behavior\n\n";
 
 test.each(["bun", "node"] as const)(
   "%s shows the text diff if a comparison takes too long",

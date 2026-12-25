@@ -93,7 +93,7 @@ test("UDP applicability width constraints and external duplicates", () => {
   const report = analyze(
     "property p {type=boolean;component=field;}; addrmap top {reg {field {} f;} ctrl;};",
     {
-      externalProperties: [{ name: "p", type: "boolean", components: ["field"], origin: "caller" }],
+      externalProperties: [{ name: "p", type: "boolean", components: ["field"] }],
     },
   );
   expect(report.diagnostics.some((d) => d.code === "udp.duplicate")).toBe(true);
@@ -451,3 +451,16 @@ test("a long name takes memory once, and not for each instance below it", () => 
   expect(used() - before).toBeLessThan(60_000_000);
   expect(result.status).toBe("valid");
 });
+test("two raised limits permit 65,536 registers from a small macro", () => {
+  const digits = "0123456789abcdef".split("");
+  const levels = list(4, (i) => {
+    const calls = digits.map((digit) => `\`R${i}(n\`\`${digit})`).join(" ");
+    return `\`define R${i + 1}(n) ${calls}\n`;
+  });
+  const report = analyze(
+    `\`define R0(n) reg {field {} f;} r\`\`n;\n${levels}addrmap top {\`R4(x)};`,
+    { limits: { repeatedCharacters: 32_000_000, repeatedInstances: 600_000 } },
+  );
+  assert(report.status === "valid");
+  expect(report.map.find("top.rxffff")).toMatchObject({ address: 0x3fffcn });
+}, 60_000);

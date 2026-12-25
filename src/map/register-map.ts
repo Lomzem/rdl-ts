@@ -1,10 +1,7 @@
-import { deepFreeze, named } from "../source/index.js";
+import { deepFreeze, named, type SourceProvenance, type SourceRange } from "../source/index.js";
 import type { RegisterMap, Instance, MapInput, AddressHit } from "./types.js";
 import { elementOf, hitsAt, indicesOf } from "./elements.js";
-const owners = new WeakMap<Instance, RegisterMap>();
-export function mapOfInstance(instance: Instance) {
-  return owners.get(instance);
-}
+import { Assigned, Properties } from "./places.js";
 
 function* walk(nodes: readonly Instance[]): Generator<Instance> {
   for (const node of nodes) {
@@ -12,47 +9,80 @@ function* walk(nodes: readonly Instance[]): Generator<Instance> {
     yield* walk(node.children);
   }
 }
-function unownedTree(node: Instance): Instance {
-  const children = node.children.map(unownedTree);
-  if (owners.has(node) || children.some((child, i) => child !== node.children[i]))
-    return { ...node, children };
-  return node;
+/** One name of a path, with the indices after it. */
+function stepOf(part: string) {
+  const match = /^([A-Za-z_][A-Za-z_0-9$]*)((?:\[\d+\])*)$/u.exec(part);
+  const indices = indicesOf(match?.[2] ?? "");
+  return match?.[1] && indices ? { name: match[1], indices } : undefined;
+}
+interface Found {
+  readonly own: Instance;
+  /** The instance that the source declares. It differs from `own` in an element of an array. */
+  readonly declared: Instance;
+  readonly parent?: Instance;
 }
 export function createMap({ complete, roots }: MapInput): RegisterMap {
-  return adoptMap({ complete, roots: deepFreeze(roots.map(unownedTree)) });
+  return adoptMap({ complete, roots: deepFreeze([...roots]) });
 }
-/** Builds a map around deeply frozen trees that belong to no other map. */
-export function adoptMap(input: MapInput): RegisterMap {
+/**
+ * Builds a map around deeply frozen trees. Trees can belong to several maps, so that a map after an
+ * edit shares the instances that the edit did not change.
+ */
+export function adoptMap(
+  input: MapInput,
+  provenance?: (range: SourceRange) => SourceProvenance,
+): RegisterMap {
   const { roots } = input;
-  const elements = new Map<string, Instance>();
-  function own(node: Instance) {
-    owners.set(node, map);
-    for (const child of node.children) own(child);
-  }
+  const elements = new WeakMap<Instance, Map<string, Instance>>();
   function element(node: Instance, indices: readonly bigint[]) {
     if (!indices.length) return node;
-    const path = node.path + indices.map((i) => `[${i}]`).join("");
-    const cached = elements.get(path);
-    if (cached) return cached;
-    const result = elementOf(node, indices);
-    if (!result) return;
-    own(result);
-    elements.set(path, result);
+    const known = elements.get(node) ?? new Map<string, Instance>(),
+      key = indices.join();
+    const result = known.get(key) ?? elementOf(node, indices);
+    if (result) elements.set(node, known.set(key, result));
     return result;
   }
   function find(path: string): Instance | undefined {
     let level = roots,
       result: Instance | undefined;
     for (const part of path.split(".")) {
-      const match = /^([A-Za-z_][A-Za-z_0-9$]*)((?:\[\d+\])*)$/u.exec(part);
-      const node = match?.[1] ? named(level, match[1]) : undefined;
-      const indices = indicesOf(match?.[2] ?? "");
-      if (!node || !indices) return;
-      result = element(node, indices);
+      const step = stepOf(part),
+        node = step && named(level, step.name);
+      result = node && element(node, step.indices);
       if (!result) return;
       level = result.children;
     }
     return result;
+  }
+  /** Finds an instance itself, because an incomplete map can have two with one path. */
+  function locate(instance: Instance): Found | undefined {
+    const { path } = instance;
+    const own = find(path),
+      declared = own === instance ? find(path.replaceAll(/\[\d+\]/gu, "")) : undefined;
+    if (declared) {
+      const outer = path.slice(0, Math.max(0, path.lastIndexOf(".")));
+      return { own: instance, declared, parent: find(outer) };
+    }
+    const steps = path.split(".").map(stepOf);
+    const visit = (depth: number, level: readonly Instance[], outer?: Found): Found | undefined => {
+      const step = steps[depth];
+      for (const [i, node] of step ? level.entries() : []) {
+        const copy = node.name === step?.name ? element(node, step.indices) : undefined;
+        const source = outer ? outer.declared.children[i] : node;
+        if (!copy || !source) continue;
+        const found = { own: copy, declared: source, parent: outer?.own };
+        if (copy === instance) return found;
+        const inner = visit(depth + 1, copy.children, found);
+        if (inner) return inner;
+      }
+    };
+    return visit(0, roots);
+  }
+  /** Asks the array for the place of an element, because an element is a copy. */
+  function place(instance: Instance, rangeOf: (declared: Instance) => SourceRange | undefined) {
+    const found = locate(instance),
+      range = found && rangeOf(found.declared);
+    return range && provenance?.(range);
   }
   function at(address: bigint): readonly AddressHit[] {
     const hits: AddressHit[] = [];
@@ -85,15 +115,15 @@ export function adoptMap(input: MapInput): RegisterMap {
     *fields() {
       for (const instance of walk(roots)) if (instance.kind === "field") yield instance;
     },
-    parentOf(instance) {
-      const end = instance.path.lastIndexOf(".");
-      if (end >= 0 && owners.get(instance) === map) return find(instance.path.slice(0, end));
-    },
+    parentOf: (instance) => locate(instance)?.parent,
+    source: (instance) => place(instance, (declared) => Properties.sourceOf(declared)),
+    definition: (instance) => place(instance, (declared) => Properties.definitionOf(declared)),
+    propertySource: (instance, name) =>
+      place(instance, ({ properties }) => Assigned.rangeOf(properties[name])),
     effectiveProperty(instance, name) {
-      if (owners.get(instance) === map && Object.hasOwn(instance.properties, name))
+      if (Object.hasOwn(instance.properties, name) && locate(instance))
         return instance.properties[name];
     },
   };
-  for (const root of roots) own(root);
   return Object.freeze(map);
 }

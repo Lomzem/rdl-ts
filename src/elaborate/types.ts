@@ -1,4 +1,4 @@
-import type { ComponentKind, Limits, SourceProvenance, SourceRange } from "../source/index.js";
+import type { ComponentKind, Limits, SourceRange } from "../source/index.js";
 import type { SourceFile, IncludeBinding } from "../preprocess/index.js";
 import type {
   AssignmentNode,
@@ -7,10 +7,11 @@ import type {
   StructNode,
   InstanceNode,
   ExpressionNode,
-  ParsedDocument,
 } from "../syntax/index.js";
 import type { PropertyValue, FieldInstance } from "../map/index.js";
 import type { Scope } from "./scope.js";
+import type { Item, Placement } from "./allocation.js";
+import type { Part } from "./parts.js";
 export interface Configuration {
   readonly id: string;
   readonly roots: readonly string[];
@@ -25,14 +26,12 @@ export interface ExternalProperty {
   readonly components: readonly (ComponentKind | "all" | "constraint")[];
   readonly default?: string;
   readonly constraint?: "componentwidth";
-  readonly origin: string;
 }
 export interface ElaborateInput {
   readonly files: readonly SourceFile[];
   readonly configuration: Configuration;
   readonly externalProperties?: readonly ExternalProperty[];
   readonly limits?: Partial<Limits>;
-  readonly parsed?: ReadonlyMap<string, ParsedDocument>;
 }
 export interface Udp {
   name: string;
@@ -55,7 +54,8 @@ export interface Write {
   readonly node: Assignment;
   readonly value: PropertyValue & { readonly state: "known" };
 }
-export interface Draft {
+export interface Draft extends Item {
+  readonly part: Part;
   path: string;
   name: string;
   kind: ComponentKind;
@@ -67,8 +67,6 @@ export interface Draft {
   properties: Record<string, PropertyValue>;
   /** Names of the properties that no longer hold their builtin value. */
   assigned: string[];
-  source: SourceProvenance;
-  definition: SourceProvenance;
   typeName?: string;
   /** How many leading body items need no more work to bind their properties. */
   bound: number;
@@ -90,10 +88,11 @@ export interface Draft {
   /** The assignments to properties with rivals, in the order in which they take effect. */
   writes?: Write[];
   dimensions: readonly bigint[];
+  placement: Placement;
+  accessWidth: bigint;
   address: bigint;
   size: bigint;
   occupiedSize: bigint;
-  /** The size that `systemrdl-compiler` gives, if it differs. */
   otherSize?: bigint;
   stride?: bigint;
   lsb: bigint;

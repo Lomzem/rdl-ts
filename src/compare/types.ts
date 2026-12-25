@@ -9,20 +9,14 @@ import type {
 /**
  * The class of a change, from the least to the most strict.
  *
- * - `documentation`: names, descriptions, folders, other text, and fields that only mark reserved bits.
+ * - `documentation`: names, descriptions, other text, and fields that only mark reserved bits.
  * - `additive`: something new that leaves the rest as it was.
  * - `renamed`: generated symbols change, but the hardware does not.
- * - `behaviour`: the hardware acts differently, but software can use each part as before.
+ * - `behavior`: the hardware acts differently, but software can use each part as before.
  * - `unknown`: a value is not available, so the change can have any other class.
  * - `breaking`: software for the old map can fail.
  */
-export type Impact =
-  | "documentation"
-  | "additive"
-  | "renamed"
-  | "behaviour"
-  | "unknown"
-  | "breaking";
+export type Impact = "documentation" | "additive" | "renamed" | "behavior" | "unknown" | "breaking";
 
 export interface BitRange {
   readonly lsb: number;
@@ -38,20 +32,18 @@ interface Values<Kind extends string, Value> {
  * One value that differs. `parent` holds the paths of the two containers, or `""` for the top. `bits` means that existing
  * bits of a field moved or are gone. `resized` means that they did not, but the field has more bits.
  * `name` is the name of the instance. The property `name` is its title and has the kind `property`.
- * `folder` is the user property `doc_group`.
  */
 export type Difference =
   | Values<"name" | "parent", string>
-  | Values<"address" | "regWidth" | "accessWidth" | "memWidth" | "memEntries", bigint>
+  | Values<"address" | "memEntries", bigint>
   | Values<"stride", bigint | undefined>
   | Values<"dimensions", readonly bigint[]>
   | Values<"bits" | "resized", BitRange>
-  | Values<"signalWidth", number>
+  | Values<"regWidth" | "accessWidth" | "memWidth" | "signalWidth", number>
   | Values<"external" | "virtual", boolean>
   | Values<"aliasTarget", string | undefined>
   | Values<"interruptType", FieldInstance["interruptType"]>
   | Values<"enumMember", EnumMemberValue | undefined>
-  | Values<"folder", PropertyValue | undefined>
   | (Values<"property", PropertyValue | undefined> & { readonly name: string });
 
 /** Every instance except a field. An array is one instance. */

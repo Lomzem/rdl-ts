@@ -14,15 +14,16 @@ import {
   hasUnknownParameter,
   identifier,
   lookup,
+  nearerAnonymous,
   parameterScope,
-  typeName,
   type Session,
 } from "./session.js";
+import { typeName } from "./parts.js";
 import { reportRivals } from "./rivals.js";
 import type { Udp } from "./types.js";
 import { slotOf, type Scope } from "./scope.js";
 import { builtinProperties, isBuiltinPropertyType } from "./properties.js";
-import { evaluate, parseOption, enumeration } from "./expressions.js";
+import { evaluate, parseOption, enumeration, toNumber } from "./expressions.js";
 import { checkStruct, checkType, convert } from "./structs.js";
 
 function addUdp(run: Session, udp: Udp) {
@@ -70,9 +71,9 @@ export function externalProperties(run: Session) {
 export function validateUdps(run: Session) {
   for (const p of run.udps.values()) {
     const type = p.type.replace(/\[\]$/u, ""),
-      decl = lookup(p.scope, type)?.node;
+      decl = lookup(run, p.scope, type, p.typeRange)?.node;
     if (!isBuiltinPropertyType(type) && decl?.kind !== "enum" && decl?.kind !== "struct")
-      run.report("udp.type", "Unknown property type '" + type + "'.", p.range);
+      run.unknown("udp.type", "property type", type, p.range);
     if (decl && p.typeRange) run.use(type, identifier(decl), p.typeRange);
     if (p.constraint && (p.constraint !== "componentwidth" || !["number", "bit"].includes(p.type)))
       run.report("udp.constraint", "componentwidth requires a scalar bit property.", p.range);
@@ -86,7 +87,7 @@ function addInstance(run: Session, s: Scope, node: InstanceNode, inline?: Compon
   run.report("name.duplicate", "Duplicate instance '" + node.name + "'.", identifier(node));
 }
 export function register(run: Session, s: Scope, nodes: readonly SyntaxNode[]) {
-  for (const node of nodes) {
+  run.each(nodes, (node) => {
     if (node.kind === "component" || node.kind === "struct" || node.kind === "enum") {
       const name = node.kind === "component" ? typeName(node) : node.name;
       const anonymous = node.kind === "component" && node.anonymous;
@@ -113,13 +114,9 @@ export function register(run: Session, s: Scope, nodes: readonly SyntaxNode[]) {
         true,
       );
     if (node.kind === "unknown" || node.recovered)
-      run.gaps.push({
-        code: "syntax.recovery",
-        message: "Uncertain source structure.",
-        range: run.provenance(node.range).range,
-      });
+      run.gap("syntax.recovery", "Uncertain source structure.", node.range);
     if (node.kind === "property") registerUdp(run, s, node);
-  }
+  });
 }
 function checkParameters(run: Session, s: Scope, node: ComponentNode) {
   if (!node.parameters.length) return;
@@ -152,7 +149,8 @@ function isUnknown(run: Session, s: Scope, ast: ExpressionNode) {
       const scope = parameterScope(run, s, name, ast.range);
       if (scope) return scope.parameters.get(name) === undefined;
     }
-    const type = kind === "identifier" || kind === "type" ? lookup(s, name) : undefined;
+    const type =
+      kind === "identifier" || kind === "type" ? lookup(run, s, name, ast.range) : undefined;
     return type?.node.kind === "enum" && hasUnknownParameter(type.scope);
   });
 }
@@ -182,7 +180,8 @@ function auditUninstantiated(
   const ast = node.expression?.ast;
   if (!ast || isUnknown(run, s, ast)) return;
   const v = evaluate(run, s, ast, true, rule.type);
-  if (v) convert(run, udp?.scope ?? s, rule.type, v, node.range, s);
+  const known = v && toNumber(run, rule.type, v, node.range);
+  if (known) convert(run, udp?.scope ?? s, rule.type, known, node.range, s);
 }
 export function audit(
   run: Session,
@@ -193,23 +192,27 @@ export function audit(
   let done: Set<StructNode> | undefined;
   const assigned = new Set<string>();
   reportRivals(run, nodes);
-  for (const node of nodes) {
+  run.each(nodes, (node) => {
     if (node.kind === "component") checkParameters(run, s, node);
     if (node.kind === "struct") checkStruct(run, s, node, (done ??= new Set()));
     if (node.kind === "enum" && (!unused || !hasUnknownParameter(s))) enumeration(run, s, node);
     if (node.kind === "instance") {
-      const decl = lookup(s, node.typeName);
+      const decl = lookup(run, s, node.typeName, node.range);
       if (decl) run.use(node.typeName, identifier(decl.node), node.typeRange);
       if (decl?.node.kind !== "component")
-        run.report(
-          "instance.type",
-          "Unknown component '" + node.typeName + "'.",
-          node.typeRange ?? node.range,
+        run.unknown("instance.type", "component", node.typeName, node.typeRange ?? node.range);
+      else if (decl.node.anonymous || nearerAnonymous(run, s, node.typeName, node.range))
+        run.warn(
+          "type.tool-dependent",
+          decl.node.anonymous
+            ? `systemrdl-compiler refuses '${node.typeName}' as a type, because its component is anonymous.`
+            : `'${node.typeName}' is the declared type. A tool can also take the nearer anonymous component of this name (5.1.1).`,
+          { range: node.typeRange ?? node.range },
         );
       const target = node.alias && s.name(node.alias)?.instance;
       if (target) run.use(target.name, identifier(target), node.aliasRange);
     }
-    if (node.kind !== "assignment") continue;
+    if (node.kind !== "assignment") return;
     if (!node.default) {
       const key = (node.target ? node.target + "->" : "") + slotOf(node);
       if (assigned.has(key))
@@ -222,9 +225,8 @@ export function audit(
     }
     const builtin = builtinProperties[node.property],
       udp = run.udps.get(node.property);
-    if (!builtin && !udp)
-      run.report("property.unknown", "Unknown property '" + node.property + "'.", node.range);
+    if (!builtin && !udp) run.unknown("property.unknown", "property", node.property, node.range);
     if (udp?.range) run.use(node.property, udp.range, node.nameRange);
     if (unused) auditUninstantiated(run, s, unused, node);
-  }
+  });
 }

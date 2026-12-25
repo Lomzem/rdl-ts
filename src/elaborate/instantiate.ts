@@ -1,13 +1,15 @@
 import { none } from "../source/index.js";
 import type { ComponentNode, InstanceNode, SyntaxNode, ExpressionSyntax } from "../syntax/index.js";
 import { smallDecimal, type RdlValue } from "../values/index.js";
-import { COST, lookup, typeName, type Session } from "./session.js";
+import { COST, lookup, type Session } from "./session.js";
+import { typeName } from "./parts.js";
 import { audit, register, instancesOf } from "./declarations.js";
 import { defaults, bind, bindConstants, dynamic } from "./assignments.js";
 import { evaluate, parseOption, indexExpression, toNumber } from "./expressions.js";
 import { convert } from "./structs.js";
 import type { Draft } from "./types.js";
 import { Scope } from "./scope.js";
+import { unplaced } from "./allocation.js";
 
 /** Values can share parts, so the search in a small value can take long. */
 function containsReference(run: Session, v: RdlValue): boolean {
@@ -26,11 +28,9 @@ function parameters(run: Session, d: Draft, caller: Scope) {
   const args = new Map<string, ExpressionSyntax>();
   const names = new Set(params.map((p) => p.name));
   for (const key of Object.keys(overrides ?? {}))
-    if (!names.has(key))
-      run.report("configuration.parameter", "Unknown top parameter '" + key + "'.");
+    if (!names.has(key)) run.unknown("configuration.parameter", "top parameter", key);
   for (const a of given) {
-    if (!names.has(a.name))
-      run.report("parameter.unknown", "Unknown parameter '" + a.name + "'.", a.range);
+    if (!names.has(a.name)) run.unknown("parameter.unknown", "parameter", a.name, a.range);
     if (args.has(a.name))
       run.report("parameter.duplicate", "Duplicate argument '" + a.name + "'.", a.range);
     args.set(a.name, a.value);
@@ -54,15 +54,15 @@ function parameters(run: Session, d: Draft, caller: Scope) {
 const workOf = ({ parameters, body }: ComponentNode) =>
   COST.instance + parameters.length * COST.parameter + body.length * COST.statement;
 function auditUnused(run: Session, s: Scope, nodes: readonly SyntaxNode[]) {
-  for (const node of nodes) {
-    if (node.kind !== "component" || run.instantiated.has(node)) continue;
+  run.each(nodes, (node) => {
+    if (node.kind !== "component" || run.instantiated.has(node)) return;
     if (!run.spend(workOf(node) + node.instances.length * COST.statement, node.range)) return;
     const inner = new Scope(s);
     for (const { name } of node.parameters) inner.setParameter(name);
     register(run, inner, node.body);
     audit(run, inner, node.body, node);
     auditUnused(run, inner, node.body);
-  }
+  });
 }
 function plainRange(run: Session, syntax: InstanceNode | ComponentNode) {
   const range = syntax.kind === "instance" ? syntax.bitRange : undefined;
@@ -106,8 +106,11 @@ function instantiate(
     name = syntax.name ?? "top";
   const declared = typeName(decl),
     nameOfType = declared ?? "";
+  const { type, anonymous } = caller.name(nameOfType) ?? {};
   const definition =
-    (decl.anonymous && caller.name(nameOfType)?.anonymous) || lookup(caller, nameOfType);
+    [type, anonymous].find((known) => known?.node === decl) ??
+    lookup(run, caller, nameOfType, syntax.range);
+  if (definition && run.isShared(definition.scope)) run.part.use(decl.range.documentId);
   const local = new Scope(definition?.scope ?? caller),
     path = parent ? parent.path + "." + name : name;
   const storage = syntax.storage ?? decl.storage;
@@ -119,11 +122,10 @@ function instantiate(
     path,
     kind,
     parent,
+    part: run.part,
     scope: local,
     declaration: decl,
     syntax,
-    source: run.provenance(syntax.range),
-    definition: run.provenance(decl.range),
     typeName: declared,
     bound: 0,
     settled: false,
@@ -131,10 +133,12 @@ function instantiate(
     present: true,
     external: imposed ?? own ?? inherited,
     imposed: kind === "regfile" ? (imposed ?? own) : undefined,
-    properties: defaults(kind, name),
+    properties: defaults(kind, name, syntax.range, decl.range),
     assigned: [],
     children: none,
     dimensions: none,
+    placement: unplaced,
+    accessWidth: 0n,
     address: 0n,
     size: 0n,
     occupiedSize: 0n,
@@ -142,6 +146,7 @@ function instantiate(
     lsb: 0n,
   };
   local.owner = d;
+  if (!parent && kind === "addrmap") run.top = d;
   run.paths.add(d);
   if (syntax.kind === "instance" && syntax.alias) {
     d.alias = syntax.alias;
@@ -159,26 +164,34 @@ function instantiate(
 }
 function children(run: Session, s: Scope, nodes: readonly SyntaxNode[]) {
   let result: Draft[] | undefined;
-  for (const node of nodes) {
+  run.each(nodes, (node) => {
     for (const inst of instancesOf(node)) {
-      const decl = node.kind === "component" ? node : lookup(s, inst.typeName)?.node;
+      const decl =
+        node.kind === "component" ? node : lookup(run, s, inst.typeName, inst.range)?.node;
       if (decl?.kind !== "component") continue;
       if (!s.owner && decl.componentKind !== "signal") {
+        // Its component gives messages of its own only while no other instance uses it.
+        run.crosses = true;
         run.report("root.instance", "Only signals may be instantiated at root scope.", inst.range);
         continue;
       }
       const d = instantiate(run, decl, inst, s);
       if (d) (result ??= []).push(d);
     }
-  }
+  });
   return result ?? none;
 }
 function properties(run: Session, d: Draft, caller: Scope) {
+  run.part = d.part;
   if (!d.settled) bind(run, d, caller);
   for (const child of d.children) properties(run, child, d.scope);
-  if (d.settled) return;
-  for (const node of d.declaration.body)
-    if (node.kind === "assignment" && node.dynamic) dynamic(run, d.scope, node);
+  run.part = d.part;
+  if (!d.settled) assignTargets(run, d.scope, d.declaration.body);
+}
+function assignTargets(run: Session, s: Scope, nodes: readonly SyntaxNode[]) {
+  run.each(nodes, (node) => {
+    if (node.kind === "assignment" && node.dynamic) dynamic(run, s, node);
+  });
 }
 export function build(run: Session, nodes: readonly SyntaxNode[]) {
   const roots = [...children(run, run.root, nodes)];
@@ -186,12 +199,13 @@ export function build(run: Session, nodes: readonly SyntaxNode[]) {
   const selected =
     top === undefined
       ? [...nodes].reverse().find((n) => n.kind === "component" && n.componentKind === "addrmap")
-      : lookup(run.root, top)?.node;
-  if (!selected) {
+      : lookup(run, run.root, top)?.node;
+  if (!nodes.length && !run.failed) run.report("source.empty", "The source has no statements.");
+  else if (!selected) {
     if (top !== undefined && run.root.name(top)?.instance)
       run.report("configuration.top-kind", "The top must be an address map.");
-    else if (top !== undefined) run.report("top.unknown", "Unknown top '" + top + "'.");
-    else if (!roots.length && ![...run.diagnostics.values()].some((d) => d.severity === "error"))
+    else if (top !== undefined) run.unknown("top.unknown", "top", top);
+    else if (!roots.length && !run.failed)
       run.report("top.missing", "No address map is available.");
   } else if (selected.kind !== "component" || selected.componentKind !== "addrmap")
     run.report("configuration.top-kind", "The top must be an address map.", selected.range);
@@ -202,7 +216,6 @@ export function build(run: Session, nodes: readonly SyntaxNode[]) {
   }
   auditUnused(run, run.root, nodes);
   for (const d of roots) properties(run, d, run.root);
-  for (const node of nodes)
-    if (node.kind === "assignment" && node.dynamic) dynamic(run, run.root, node);
+  assignTargets(run, run.root, nodes);
   return { roots, selected };
 }

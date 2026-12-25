@@ -50,6 +50,14 @@ test("JSON is stable, sorted and safe to stringify with decimal and hexadecimal 
   expect(JSON.stringify(ir)).toBe(JSON.stringify(toJson(mapOf(source))));
   expect(toJson(map, { radix: 16 }).roots[0]?.children[1]?.address).toBe("0x100");
 });
+test("JSON gives the value and the width of a number", () => {
+  const source = "addrmap top {reg {regwidth=64;field {reset=64'h1;} f[64];} ctrl;};";
+  const field = toJson(mapOf(source)).roots[0]?.children[0]?.children[0];
+  expect(field?.properties.reset).toMatchObject({
+    value: { kind: "integer", value: "1", width: 64 },
+  });
+  expect(JSON.stringify(field)).not.toContain("sized");
+});
 test("incomplete maps only allow JSON export", () => {
   const map = mapOf("addrmap top {reg {field {desc=1;} f;} ctrl;};");
   expect(toJson(map).complete).toBe(false);

@@ -98,11 +98,11 @@ class Expansion {
   length = 0;
   callDepth = 0;
   repeating = false;
-  report: Report = (code, message, range, related, severity = "error") => {
+  report: Report = (code, message, range, severity = "error") => {
     if (this.budget.exhausted) return;
     const phase =
       code === "expansion-limit" || code === "include-depth" ? "resource" : "preprocess";
-    this.diagnostics.push({ code, message, range, related, severity, phase });
+    this.diagnostics.push({ code, message, range, severity, phase });
     this.spend(Math.max(COST.error, message.length), range);
   };
   /** Reports one limit. After that, nothing is read, written or reported. */
@@ -235,8 +235,11 @@ class Frame {
       return;
     }
     const { repeating } = this.run;
-    if (!this.generatedSource) this.enterFile();
-    for (let i = 0; i < this.text.length && !this.run.budget.exhausted;) {
+    const hasPerl = this.generatedSource || this.enterFile();
+    for (
+      let i = hasPerl ? 0 : this.copyPlain();
+      i < this.text.length && !this.run.budget.exhausted;
+    ) {
       const active = this.active(),
         character = active ? 1 : COST.skipped;
       const command = this.text[i] === "`",
@@ -259,6 +262,24 @@ class Frame {
     this.run.repeating = repeating;
   }
 
+  /**
+   * Copies a text without directives, and returns its length. Else returns 0. This takes about a
+   * hundredth of the time of a scan.
+   */
+  private copyPlain() {
+    const { text, run } = this,
+      { remaining, repeated } = run.budget;
+    if (!text || text.length > remaining) return 0;
+    if (run.repeating && text.length > repeated) return 0;
+    if (text.includes("`")) return 0;
+    const comment = text.lastIndexOf("/*");
+    if (comment >= 0 && !text.includes("*/", comment + 2)) return 0;
+    const position = run.length;
+    this.emit(0, text.length);
+    this.trace(0, text.length, position);
+    run.spend(text.length, this.range(0, text.length));
+    return text.length;
+  }
   private trace(start: number, end: number, position: number) {
     if (!this.generatedSource)
       this.run.trace({ documentId: this.documentId, start, end, position });
@@ -328,6 +349,7 @@ class Frame {
         start: perl,
         end: Math.min(this.text.length, perl + 2),
       });
+    return perl >= 0;
   }
   private appendDirectiveSeparator(location: SourceRange) {
     if (this.active()) this.run.append(" ", location, true, this.chain);

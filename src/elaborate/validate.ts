@@ -183,6 +183,12 @@ function alias(run: Session, d: Draft) {
     run.report("alias.width", "Alias width must match primary.", d.syntax.range);
   if (d.external !== p.external)
     run.report("alias.storage", "Alias storage must match primary.", d.syntax.range);
+  if (p.dimensions.length && p.dimensions.join() !== d.dimensions.join())
+    run.warn(
+      "alias.tool-dependent",
+      `systemrdl-compiler refuses '${d.name}', because the array '${p.name}' has other dimensions.`,
+      d.syntax,
+    );
   compare(run, d, p);
   for (const f of d.children) {
     if (f.kind !== "field") continue;
@@ -200,6 +206,7 @@ function bridges(run: Session) {
   const shared = new Map<Draft["declaration"], Set<Draft>>();
   for (const d of run.paths.values()) {
     if (d.kind === "addrmap" && flag(d, "bridge")) {
+      run.crosses = true;
       const views = d.children.filter((c) => c.kind !== "signal" && c.present);
       if (d.parent || views.length < 2 || views.some((c) => c.kind !== "addrmap"))
         run.report(
@@ -209,6 +216,7 @@ function bridges(run: Session) {
         );
     }
     if (d.kind !== "reg" || !flag(d, "shared") || !d.present) continue;
+    run.crosses = true;
     let view = d.parent;
     while (view?.parent && !flag(view.parent, "bridge")) view = view.parent;
     if (!view?.parent || view.kind !== "addrmap") {
@@ -227,8 +235,10 @@ export function validate(run: Session) {
   bridges(run);
   for (const d of run.paths.values()) {
     if (!d.present) continue;
+    run.part = d.part;
     properties(run, d);
     if (d.kind === "field") field(run, d);
     if (d.alias) alias(run, d);
   }
+  run.part = run.self;
 }

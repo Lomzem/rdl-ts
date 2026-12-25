@@ -64,14 +64,15 @@ test("analysis exposes include, macro, and logical provenance without replacing 
   const report = result.value;
   expect(report.diagnostics).toEqual([]);
   const register = report.map.roots[0]?.children[0];
-  assert(register?.source?.chain);
-  expect(register.source.range.documentId).toBe("header");
-  expect(register.source.generated).toBe(true);
-  expect(register.source.chain.some((range) => range.documentId === "main")).toBe(true);
-  expect(
-    register.source.chain.some((range) => range.documentId === "header" && range.start === 0),
-  ).toBe(true);
-  expect(register.source.logical).toEqual({ file: "logical.rdl", line: 201 });
+  const source = register && report.map.source(register);
+  assert(source?.chain);
+  expect(source.range.documentId).toBe("header");
+  expect(source.generated).toBe(true);
+  expect(source.chain.some((range) => range.documentId === "main")).toBe(true);
+  expect(source.chain.some((range) => range.documentId === "header" && range.start === 0)).toBe(
+    true,
+  );
+  expect(source.logical).toEqual({ file: "logical.rdl", line: 201 });
 });
 
 test("continued macro bodies retain the invocation logical line", () => {
@@ -86,7 +87,7 @@ test("continued macro bodies retain the invocation logical line", () => {
   assert(result.ok && result.value.status === "valid");
   const report = result.value;
   expect(report.diagnostics).toEqual([]);
-  expect(report.map.roots[0]?.children.map((item) => item.source?.logical)).toEqual([
+  expect(report.map.roots[0]?.children.map((item) => report.map.source(item)?.logical)).toEqual([
     { file: "logical.rdl", line: 50 },
     { file: "logical.rdl", line: 50 },
   ]);

@@ -5,7 +5,17 @@ import { numberOf } from "./expressions.js";
 import { derivedTrue, setProperty, setWidth } from "./assignments.js";
 import { checkFields, checkAddresses } from "./overlap.js";
 import { compareAddresses, comparePositions } from "./tool-differences.js";
-import { type Allocation, ADDRESS_LIMIT, align, power, roundUp, spanOf } from "./allocation.js";
+import {
+  ADDRESS_LIMIT,
+  align,
+  power,
+  roundUp,
+  spanOf,
+  unplaced,
+  type Allocation,
+  type Item,
+  type Placement,
+} from "./allocation.js";
 import type { Draft } from "./types.js";
 const allowed: Record<ComponentKind, ComponentKind[]> = {
   addrmap: ["addrmap", "regfile", "reg", "mem", "signal"],
@@ -16,8 +26,8 @@ const allowed: Record<ComponentKind, ComponentKind[]> = {
   signal: [],
 };
 const isField = (d: Draft) => d.kind === "field";
-const isAddressable = (d: Draft) => d.kind !== "field" && d.kind !== "signal";
-function firstField(d: Draft): Draft | undefined {
+const isAddressable = (d: Pick<Item, "kind">) => d.kind !== "field" && d.kind !== "signal";
+export function firstField(d: Draft): Draft | undefined {
   for (const child of d.children) {
     if (child.kind === "field") return child;
     if (child.kind === "addrmap") continue;
@@ -111,6 +121,7 @@ function registerLayout(run: Session, d: Draft, map: boolean) {
       origin: "derived",
       value: integerValue(width),
     });
+  d.accessWidth = int(d, "accesswidth");
   d.size = width / 8n;
   const fields = d.children.filter(isField);
   for (const field of fields) readRange(run, d, field);
@@ -121,7 +132,8 @@ function registerLayout(run: Session, d: Draft, map: boolean) {
   if (!fields.length && d.present)
     run.report("component.empty", "A register must contain fields.", d.declaration.range);
 }
-function memory(run: Session, d: Draft, registers: Draft[]) {
+/** `otherEnd` is where `systemrdl-compiler` ends the last register. */
+function memory(run: Session, d: Draft, registers: Draft[], otherEnd: bigint) {
   if (d.properties.memwidth?.state === "unset") {
     const widths = registers.map((r) => int(r, "regwidth"));
     const value = integerValue(widths.reduce((a, b) => (a > b ? a : b), 0n));
@@ -138,12 +150,15 @@ function memory(run: Session, d: Draft, registers: Draft[]) {
     d.size = ADDRESS_LIMIT;
   }
   if (!d.external) run.report("memory.external", "Memories must be external.", d.syntax.range);
+  let fits = d.present;
   for (const r of registers) {
     if (!r.present) continue;
     if (r.size > entry)
       run.report("memory.regwidth", "Virtual register exceeds a memory entry.", r.syntax.range);
-    if (r.address + r.occupiedSize > d.size)
+    if (r.address + r.occupiedSize > d.size) {
+      fits = false;
       run.report("memory.bounds", "Virtual register exceeds memory capacity.", r.syntax.range);
+    }
     for (const f of r.children) {
       if (f.kind !== "field" || !f.present) continue;
       if (f.lsb >= width || f.msb >= width)
@@ -162,33 +177,51 @@ function memory(run: Session, d: Draft, registers: Draft[]) {
         );
     }
   }
+  if (fits && otherEnd > d.size)
+    run.warn(
+      "address.tool-dependent",
+      `systemrdl-compiler refuses '${d.name}', because its registers end at 0x${otherEnd.toString(16)}, after its end.`,
+      d.syntax,
+    );
 }
-function container(run: Session, d: Draft, mode: string, alignment: bigint) {
-  const items = d.children.filter(isAddressable);
-  const virtual = d.kind === "mem",
-    bridge = flag(d, "bridge");
+/** Reads where the source places an instance. */
+function placementOf(run: Session, d: Draft, child: Draft): Placement {
+  const syntax = child.syntax;
+  if (syntax.kind !== "instance" || !(syntax.stride ?? syntax.alignment ?? syntax.address))
+    return unplaced;
+  const stride = numberOf(run, d.scope, syntax.stride);
+  if (stride !== undefined && stride < child.size && child.present)
+    run.report(
+      d.kind === "mem" ? "memory.stride" : "array.stride",
+      "Stride is smaller than the element size.",
+      syntax.range,
+    );
+  let alignment = numberOf(run, d.scope, syntax.alignment);
+  if (alignment !== undefined && !power(alignment)) {
+    if (child.present) run.report("layout.alignment", "Expected a power of two.", syntax.range);
+    alignment = undefined;
+  }
+  return { stride, alignment, address: numberOf(run, d.scope, syntax.address) };
+}
+function container(
+  run: Session,
+  d: Draft,
+  items: readonly Item[],
+  mode: string,
+  alignment: bigint,
+) {
+  const bridge = flag(d, "bridge");
   const allocations: Allocation[] = [];
   let next = 0n,
     size = 0n;
   for (const child of items) {
-    const syntax = child.syntax;
-    if (syntax.kind !== "instance") continue;
-    const stride = numberOf(run, d.scope, syntax.stride);
-    if (stride !== undefined && stride < child.size && child.present)
-      run.report(
-        virtual ? "memory.stride" : "array.stride",
-        "Stride is smaller than the element size.",
-        syntax.range,
-      );
+    const { syntax, placement } = child,
+      { stride } = placement;
     if (child.dimensions.length) child.stride = stride ?? child.size;
     child.occupiedSize = spanOf(child, child.size, child.stride);
-    let requested = numberOf(run, d.scope, syntax.alignment);
-    if (requested !== undefined && !power(requested)) {
-      if (child.present) run.report("layout.alignment", "Expected a power of two.", syntax.range);
-      requested = undefined;
-    }
-    const address = numberOf(run, d.scope, syntax.address) ?? (bridge ? 0n : undefined);
-    const least = requested !== undefined && requested > alignment ? requested : alignment;
+    const requested = placement.alignment ?? 0n;
+    const address = placement.address ?? (bridge ? 0n : undefined);
+    const least = requested > alignment ? requested : alignment;
     child.address = address ?? align(next, child, child.size, child.occupiedSize, mode, least);
     if (child.address + child.occupiedSize > ADDRESS_LIMIT) {
       run.report("address.range", "An address needs more than 64 bits.", syntax.range);
@@ -206,15 +239,16 @@ function container(run: Session, d: Draft, mode: string, alignment: bigint) {
     next = child.address + child.occupiedSize;
     if (next > size) size = next;
   }
-  const otherSize = compareAddresses(run, allocations, mode);
-  if (!bridge) checkAddresses(run, d, items);
-  if (virtual) return memory(run, d, items);
+  const canConflict = !bridge && checkAddresses(run, d, items);
+  const otherSize = compareAddresses(run, allocations, mode, canConflict);
+  if (d.kind === "mem") return memory(run, d, d.children.filter(isAddressable), otherSize);
   d.size = size;
   if (otherSize !== size) d.otherSize = otherSize;
   if (!items.length && d.present)
     run.report("component.empty", "Expected addressable components.", d.declaration.range);
 }
 export function layout(run: Session, d: Draft, msb0 = false, mode = "regalign", alignment = 1n) {
+  run.part = d.part;
   let inferred = false;
   if (d.kind === "addrmap") {
     ({ msb0, inferred } = bitOrder(run, d));
@@ -231,6 +265,7 @@ export function layout(run: Session, d: Draft, msb0 = false, mode = "regalign", 
       d.declaration.range,
     );
   for (const child of d.children) {
+    run.part = child.part;
     if (!allowed[d.kind].includes(child.kind))
       run.report(
         "component.nesting",
@@ -238,10 +273,13 @@ export function layout(run: Session, d: Draft, msb0 = false, mode = "regalign", 
         child.syntax.range,
       );
     layout(run, child, msb0, mode, alignment);
+    child.placement = placementOf(run, d, child);
   }
+  run.part = d.part;
   if (msb0 && inferred) comparePositions(run, d);
+  const items = d === run.top ? run.mergeTop(d, { msb0, inferred, mode, alignment }) : d.children;
   if (d.kind === "reg") registerLayout(run, d, msb0);
   if (d.kind === "addrmap" || d.kind === "regfile" || d.kind === "mem")
-    container(run, d, mode, alignment);
+    container(run, d, items.filter(isAddressable), mode, alignment);
   d.occupiedSize = d.size;
 }

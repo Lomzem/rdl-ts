@@ -11,7 +11,6 @@ export type Report = (
   code: string,
   message: string,
   range?: SourceRange,
-  related?: readonly SourceRange[],
   severity?: Diagnostic["severity"],
 ) => void;
 export interface Macro {
@@ -134,13 +133,7 @@ export function defineMacro(
     (previous.body !== body ||
       JSON.stringify([...(previous.parameters ?? [])]) !== JSON.stringify([...(parameters ?? [])]))
   ) {
-    report(
-      "macro-redefinition",
-      `Macro ${macroName} was redefined.`,
-      location,
-      previous.source && [previous.source],
-      "warning",
-    );
+    report("macro-redefinition", `Macro ${macroName} was redefined.`, location, "warning");
   }
   macros.set(macroName, { body, parameters, source: location });
 }

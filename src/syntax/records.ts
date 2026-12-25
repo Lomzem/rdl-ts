@@ -37,7 +37,6 @@ function name(node: CstNode, key = "name") {
 export class Records {
   private readonly builder: ExpressionBuilder;
   constructor(
-    private readonly text: string,
     private readonly ranges: Ranges,
     private readonly issues: Issues,
     private readonly diagnostics: Diagnostic[],
@@ -53,8 +52,7 @@ export class Records {
   }
   private raw(node?: CstNode) {
     if (!node) return "";
-    const { start, end } = this.span(node);
-    return this.text.slice(start, end);
+    return this.ranges.slice(this.span(node));
   }
   private expression(node?: CstNode): ExpressionSyntax | undefined {
     if (!node) return;
@@ -337,7 +335,8 @@ export class Records {
     const left = child(node, "left");
     const ref = this.builder.build(left);
     const dynamic = ref?.kind === "select" && ref.operator === "->";
-    const targetAst = dynamic ? ref.base : undefined,
+    const known = left && !this.ranges.recovered.has(left);
+    const targetAst = dynamic && known ? ref.base : undefined,
       targetRange = targetAst?.range;
     const first = left && child(left, "segment");
     const propertyToken = dynamic && left ? token(left, "property") : first && token(first, "Word");
@@ -360,9 +359,7 @@ export class Records {
       property: unescape(propertyToken?.image ?? ""),
       targetAst,
       targetRange,
-      target: targetRange
-        ? targetName(this.text.slice(targetRange.start, targetRange.end))
-        : undefined,
+      target: targetRange ? targetName(this.ranges.slice(targetRange)) : undefined,
       modifier: modifiers.find((m) => m === modifier),
       expression: this.expression(child(node, "expression")),
       recovered: base.recovered || !!invalid,

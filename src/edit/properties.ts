@@ -1,7 +1,7 @@
 import { ok } from "../source/index.js";
 import { tokenizeExpression, type AssignmentNode, type SyntaxNode } from "../syntax/index.js";
-import { mapOfInstance, type Instance } from "../map/index.js";
-import { readProjectState, type SourceDocument } from "../project/index.js";
+import type { Instance } from "../map/index.js";
+import { inputOf, type SourceDocument } from "../project/index.js";
 import {
   builtinProperties,
   isDynamicallyAssignable,
@@ -86,7 +86,7 @@ export function assign(
   return changes.add({ ...a.expression.range, start: a.nameRange.end }, "", true);
 }
 function dynamic(changes: Changes, i: Instance, property: string) {
-  const external = readProjectState(changes.project)?.input.externalProperties ?? [];
+  const external = inputOf(changes.project)?.externalProperties ?? [];
   const declared = Array.from(changes.declared.values(), (d) => d.property);
   if (isDynamicallyAssignable(property, i.kind, [...external, ...declared])) return true;
   return !builtinProperties[property] && changes.isDeclared(property, i.kind);
@@ -96,19 +96,20 @@ export function override(
   command: Extract<EditCommand, { kind: "setInstanceProperty" | "removeInstanceProperty" }>,
 ): Outcome {
   const { target: i, property } = command;
-  const map = mapOfInstance(i);
-  if (!map || !changes.analyses.some((a) => a.status !== "failed" && a.map === map))
-    return failure("stale-target", "Select an instance from a selected configuration.");
+  const maps = changes.analyses.flatMap((a) => (a.status === "failed" ? [] : [a.map]));
+  const map = maps.find((item) => typeof i?.path === "string" && item.find(i.path) === i);
+  if (!map) return failure("stale-target", "Select an instance from a selected configuration.");
   if (!map.complete) return failure("analysis-required", "Instance edits require valid analysis.");
   const unsupported = failure(
     "unsupported-transformation",
     "Cannot edit this property at the selected instance.",
   );
   const assignable = command.kind === "removeInstanceProperty" || dynamic(changes, i, property);
-  if (!assignable || i.path.includes("[") || !i.source || i.source.generated) return unsupported;
-  if (!changes.nodeAt("instance", i.source.range)) return unsupported;
+  const source = map.source(i);
+  if (!assignable || i.path.includes("[") || !source || source.generated) return unsupported;
+  if (!changes.nodeAt("instance", source.range)) return unsupported;
   const root = map.roots.find((r) => i.path.startsWith(r.path + "."));
-  const definition = root?.definition;
+  const definition = root && map.definition(root);
   if (!root || !definition || definition.generated) return unsupported;
   const doc = changes.documents.get(definition.range.documentId);
   const owner = changes.nodeAt("component", definition.range);

@@ -3,8 +3,10 @@
 Parse, analyze, edit, and export SystemRDL 2.0 in browsers or Node.js 22 and later. The API is synchronous. Your application supplies source strings and saves the resulting files.
 
 ```sh
-npm install @lomzem/rdl
+npm install https://github.com/Lomzem/rdl-ts/releases/download/v0.1.0/lomzem-rdl-0.1.0.tgz
 ```
+
+`bun add` accepts the same URL. The package is not in the npm registry.
 
 ## Compile and query a register map
 
@@ -28,7 +30,53 @@ if (analysis.status === "valid") {
 
 A partial analysis has a map and coverage gaps. A failed analysis has no map. JSON includes the map's `complete` flag and stores integers of type `bigint` as strings. C and Markdown exports require a complete map.
 
-`RegisterMap.walk()`, `registers()`, and `fields()` iterate over declarations without expanding arrays. Use `find(path)` for an indexed element and `at(address)` for all address hits. Use `parentOf(instance)` and `effectiveProperty(instance, name)` to inspect an instance.
+Addresses, sizes, dimensions, and integer property values are of type `bigint`. Widths and bit positions are of type `number`.
+
+The `range` of a diagnostic gives offsets in the text. After `open` or `openSource`, `project.locate(range)` gives a `Result` with the line and the column, which both start at 0. If the parser needs one symbol, the diagnostic has it as `expected`. If a syntax error can be the reason for another error, that error has the range of the syntax error as `cause`.
+
+`RegisterMap.walk()`, `registers()`, and `fields()` iterate over declarations without expanding arrays. Use `find(path)` for an indexed element and `at(address)` for all address hits. Use `parentOf(instance)` and `effectiveProperty(instance, name)` to inspect an instance. `source(instance)`, `definition(instance)`, and `propertySource(instance, name)` give its places in the source. A map returns `undefined` for an instance of another map.
+
+`structuredClone` can copy `map.roots`, for example to send them from a Worker, and `createMap({ complete, roots })` makes a map of the copy. The copy has no places in the source, so ask the original map for them.
+
+A warning with a code that ends in `.tool-dependent` shows where another tool can give another result. For example, the name of an anonymous component, which is a type in SystemRDL 2.0 (5.1.1), counts only if no type has that name of its own. The codes are:
+
+- `address.tool-dependent`: an address or a size, or a design that `systemrdl-compiler` refuses because of one. There is one exception without a warning: the size of a component that ends with an array whose stride is larger than its element, if no address changes with it.
+- `alias.tool-dependent`: an alias that `systemrdl-compiler` refuses.
+- `field.tool-dependent`: the bits of a field.
+- `property.tool-dependent`: the value of a property, or a property that `systemrdl-compiler` refuses beside another one.
+- `type.tool-dependent`: a type name that an anonymous component also has.
+
+## Analyze a text again after each change
+
+```ts
+import { openSource } from "@lomzem/rdl";
+
+const text = "addrmap top { reg { field {} enable; } control; reg { field {} busy; } status; };";
+const first = openSource(text);
+if (first.ok) {
+  const before = first.value.analyze("default");
+  const next = openSource(text.replace("enable", "start"), { previous: first.value });
+  const after = next.ok && next.value.analyze("default");
+  if (before.ok && after && after.ok) console.log(before.value.status, after.value.status);
+}
+```
+
+Give the last project to `openSource` or `open` as the option `previous`. The analysis is equal to one without `previous`. If only the body of the top address map changed, the analysis elaborates only the statements that the change can affect. An instance that did not change is the same object in both maps. A change outside the body of the top, or one that affects many statements, such as a change to a default, takes as long as a new analysis.
+
+In a Worker, keep the last project between two messages, and analyze it before you open the next one. Only its finished analyses can be reused:
+
+```js
+let project;
+onmessage = ({ data: text }) => {
+  const opened = openSource(text, { previous: project });
+  if (!opened.ok) return;
+  project = opened.value;
+  const analysis = project.analyze("default");
+  if (analysis.ok) postMessage({ diagnostics: analysis.value.diagnostics });
+};
+```
+
+A map has functions, so a message cannot contain it. Keep it in the Worker and send the results of its queries.
 
 ## Preview and apply an edit
 
@@ -83,7 +131,7 @@ if (before.status !== "failed" && after.status !== "failed") {
 }
 ```
 
-`compareMaps` lists each register, register file, memory, address map, and signal that changed. A property with two names, such as `saturate` and `incrsaturate`, or `rclr` and `onread=rclr`, is one property. An array is one item. A register includes the changes of its fields. Each change has both instances, the values before and after, and an `impact`. In ascending order, the impacts are `documentation`, `additive`, `renamed`, `behaviour`, `unknown`, and `breaking`. The impact of an item is the highest one of its differences and its fields. `counts` has the number of items for each impact.
+`compareMaps` lists each register, register file, memory, address map, and signal that changed. A property with two names, such as `saturate` and `incrsaturate`, or `rclr` and `onread=rclr`, is one property. An array is one item. A register includes the changes of its fields. Each change has both instances, the values before and after, and an `impact`. In ascending order, the impacts are `documentation`, `additive`, `renamed`, `behavior`, `unknown`, and `breaking`. The impact of an item is the highest one of its differences and its fields. `counts` has the number of items for each impact.
 
 Bits that only a reserved field covers count as free. A field is reserved if its whole name is `rsvd`, `reserved`, `unused`, `undefined`, or `unimplemented`, or one of these with bit numbers, such as `_reserved_31_8`. Case and an underscore at the start have no effect. A change of the reserved field itself is `documentation`.
 

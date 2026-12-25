@@ -24,10 +24,10 @@ export interface JsonIrInstance {
   readonly msb?: number;
   readonly width?: number;
   readonly reset?: string;
-  readonly regWidth?: string;
-  readonly accessWidth?: string;
+  readonly regWidth?: number;
+  readonly accessWidth?: number;
   readonly memEntries?: string;
-  readonly memWidth?: string;
+  readonly memWidth?: number;
   readonly signalWidth?: number;
   readonly interruptType?: string;
   readonly properties: JsonObject;
@@ -47,7 +47,8 @@ function object(input: object, radix: number): JsonObject {
   const out = nullRecord<JsonValue>();
   const entries: [string, unknown][] = Object.entries(input);
   for (const [k, v] of entries.sort(([a], [b]) => compare(a, b)))
-    if (v !== undefined) out[k] = json(v, radix);
+    // A value has `sized: true` only for the library itself. A property with that name is an object.
+    if (v !== undefined && !(k === "sized" && v === true)) out[k] = json(v, radix);
   return out;
 }
 function json(v: unknown, radix: number): JsonValue {
@@ -95,12 +96,12 @@ function instance(n: Instance, radix: number): JsonIrInstance {
     stride: n.stride === undefined ? undefined : number(n.stride),
   };
   if (n.kind === "mem")
-    return { ...addressable, memWidth: number(n.memWidth), memEntries: number(n.memEntries) };
+    return { ...addressable, memWidth: n.memWidth, memEntries: number(n.memEntries) };
   if (n.kind === "reg")
     return {
       ...addressable,
-      regWidth: number(n.regWidth),
-      accessWidth: number(n.accessWidth),
+      regWidth: n.regWidth,
+      accessWidth: n.accessWidth,
       aliasTarget: n.aliasTarget,
       virtual: n.virtual,
     };

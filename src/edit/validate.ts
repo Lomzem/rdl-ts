@@ -100,12 +100,11 @@ function spec(item: Spec, depth = 0): Spec | undefined {
 }
 function propertySpec(p: ExternalProperty): ExternalProperty | undefined {
   if (!record(p) || !list(p.components)) return;
-  const { name, type, origin, constraint, default: initial } = p;
+  const { name, type, constraint, default: initial } = p;
   const components = [...p.components];
   if (
     !ident(name) ||
     typeof type !== "string" ||
-    typeof origin !== "string" ||
     !/^[A-Za-z_][A-Za-z_0-9]*(?:::[A-Za-z_][A-Za-z_0-9]*)*(?:\s+unsigned)?(?:\[\])?$/.test(type) ||
     !components.length ||
     !components.every((k) => kinds.includes(k) || k === "constraint" || k === "all") ||
@@ -113,7 +112,7 @@ function propertySpec(p: ExternalProperty): ExternalProperty | undefined {
     (constraint !== undefined && constraint !== "componentwidth")
   )
     return;
-  const property = { name, type, origin, constraint, default: initial, components };
+  const property = { name, type, constraint, default: initial, components };
   const parsed = parseDocument(declaration(property));
   if (
     !parsed.diagnostics.length &&

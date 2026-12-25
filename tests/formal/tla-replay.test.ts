@@ -14,7 +14,7 @@ import { parseDocument, parseExpression, walkSyntax } from "../../src/syntax/ind
 import { evaluateExpression, type RdlValue } from "../../src/values/index.js";
 import { createMap, type Analysis } from "../../src/map/index.js";
 import { elaborate } from "../../src/elaborate/index.js";
-import { open, openWithCache, readProjectState, type Project } from "../../src/project/index.js";
+import { open, type Project } from "../../src/project/index.js";
 import { prepare, apply, type EditCommand } from "../../src/edit/index.js";
 import { toJson, toMarkdown, toCHeader } from "../../src/export/index.js";
 import {
@@ -32,6 +32,7 @@ import elaboration from "../../spec/tla/vectors/Elaborate.json" with { type: "js
 import addresses from "../../spec/tla/vectors/Address.json" with { type: "json" };
 import layouts from "../../spec/tla/vectors/Layout.json" with { type: "json" };
 import projects from "../../spec/tla/vectors/Project.json" with { type: "json" };
+import reuse from "../../spec/tla/vectors/Reuse.json" with { type: "json" };
 import edits from "../../spec/tla/vectors/Edit.json" with { type: "json" };
 import exportsCases from "../../spec/tla/vectors/Export.json" with { type: "json" };
 import comparisons from "../../spec/tla/vectors/Compare.json" with { type: "json" };
@@ -244,7 +245,7 @@ const word = "reg Word {field {} f;};";
 const reg = "reg {field {} f;} ctrl;";
 const top = (body: string) => "addrmap top {" + body + "};";
 function analyze(text: string) {
-  return elaborate({ files: [{ id: "main", text }], configuration });
+  return elaborate({ files: [{ id: "main", text }], configuration }).analysis;
 }
 function registerMap(a: Analysis) {
   assert(a.status !== "failed");
@@ -457,8 +458,8 @@ test("Project: cached and fresh analysis agree after every revision", () => {
       } else {
         assert(step === "3" || step === "4");
         address = step === "4" ? 4 - address : address;
-        const next = unwrap(openWithCache(input(address), readProjectState(p)));
-        reused = next.documents[0]?.parsed === p.documents[0]?.parsed;
+        const next = unwrap(open(input(address), { previous: p }));
+        reused = next.documents[0]?.nodes === p.documents[0]?.nodes;
         expect(reused).toBe(step === "3");
         p = next;
       }
@@ -472,6 +473,81 @@ test("Project: cached and fresh analysis agree after every revision", () => {
     expect(p.serialize()).toMatchObject(input(v.address).files);
     expect(original.serialize()).toMatchObject(input(v.original).files);
     expect(Object.isFrozen(original.documents)).toBe(true);
+  }
+});
+
+type Versions = (typeof reuse)[number]["values"];
+/**
+ * Each declaration decides the value of one register or, for the two types, of one field. Those that
+ * an edit can change without the others are neighbours, because two edits change all between them.
+ */
+function declarations(v: Versions) {
+  const text = `\`define MACRO ${v.macro}
+    property owner {component=reg;type=longint unsigned;default=${v.property};};
+    addrmap top #(longint P=${v.parameter}) {
+      default desc="${v.default}";
+      reg {field {} f;} with_sibling;
+      field Inner {reset=${v.inner};};
+      reg Type {Inner inner;field {} own = ${v.type};};
+      with_sibling.f->reset=${v.sibling};
+      reg {field {} f;} other;
+      reg {field {reset=\`MACRO;} f;} with_macro;
+      reg {field {} f;owner;} with_property;
+      reg {field {reset=P;} f;} with_parameter;
+      Type with_type;
+    };`;
+  return { files: [{ id: "main", text }], configurations: [configuration] };
+}
+const registers = [
+  ["macro", "with_macro"],
+  ["default", "other"],
+  ["property", "with_property"],
+  ["parameter", "with_parameter"],
+  ["type", "with_type"],
+  ["sibling", "with_sibling"],
+] as const;
+function versionsIn(project: Project): Versions {
+  const map = registerMap(unwrap(project.analyze("cfg")));
+  const read = (path: string, name: string) => {
+    const property = map.find(`top.${path}`)?.properties[name];
+    assert(property?.state === "known");
+    assert(property.value.kind === "integer" || property.value.kind === "string");
+    return Number(property.value.value);
+  };
+  return {
+    macro: read("with_macro.f", "reset"),
+    default: read("other", "desc"),
+    property: read("with_property", "owner"),
+    parameter: read("with_parameter.f", "reset"),
+    type: read("with_type.own", "reset"),
+    inner: read("with_type.inner", "reset"),
+    sibling: read("with_sibling.f", "reset"),
+  };
+}
+test("Reuse: an analysis sees each declaration that an edit changed and keeps the other registers", () => {
+  const zero = {
+    macro: 0,
+    default: 0,
+    property: 0,
+    parameter: 0,
+    type: 0,
+    inner: 0,
+    sibling: 0,
+  };
+  for (const { first, second, analyzed, older, values, kept } of reuse) {
+    const original = unwrap(open(declarations(zero)));
+    expect(versionsIn(original)).toEqual(zero);
+    const once = { ...zero, [first]: 1 };
+    const edited = unwrap(open(declarations(once), { previous: original }));
+    if (analyzed) expect(versionsIn(edited)).toEqual(once);
+    const twice = { ...once, [second]: first === second ? 0 : 1 };
+    const last = unwrap(open(declarations(twice), { previous: older ? original : edited }));
+    expect(versionsIn(last)).toEqual(values);
+    const [base, map] = [older || !analyzed ? original : edited, last].map((project) =>
+      registerMap(unwrap(project.analyze("cfg"))),
+    );
+    for (const [kind, name] of registers)
+      if (kept[kind]) expect(map?.find(`top.${name}`)).toBe(base?.find(`top.${name}`));
   }
 });
 

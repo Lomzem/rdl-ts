@@ -1,6 +1,7 @@
 import { builtin, flag, pathTo, type Session } from "./session.js";
 import { derivedTrue, setProperty } from "./assignments.js";
 import { settleRivals } from "./rivals.js";
+import { Assigned } from "../map/index.js";
 import type { Draft } from "./types.js";
 
 type Signals = Map<Draft | undefined, Draft>;
@@ -19,6 +20,8 @@ function collect(run: Session, marker: string) {
   const signals: Signals = new Map();
   for (const d of run.paths.values()) {
     if (d.kind !== "signal" || !flag(d, marker) || !d.present) continue;
+    run.part = d.part;
+    if (!d.parent || d.parent === run.top) run.fix(d.part);
     if (signals.has(d.parent))
       run.report("signal.reset-duplicate", `Duplicate ${marker} in one body.`, d.syntax.range);
     signals.set(d.parent, d);
@@ -32,13 +35,14 @@ export function inherit(run: Session) {
   const signals = collect(run, "field_reset");
   collect(run, "cpuif_reset");
   for (const d of run.paths.values()) {
+    run.part = d.part;
     if (d.kind === "signal" && !flag(d, "async") && !flag(d, "sync"))
       setProperty(d, "sync", derivedTrue);
     if (d.kind !== "field") continue;
     const memory = d.parent?.parent,
       sw = memory?.properties.sw;
     if (memory?.kind === "mem" && sw?.state === "known" && builtin(d, "sw"))
-      setProperty(d, "sw", { ...sw, origin: "default" });
+      setProperty(d, "sw", new Assigned(sw.value, "default", Assigned.rangeOf(sw)));
     const reset = signals.size ? resetSignal(d, signals) : undefined;
     if (reset && d.properties.resetsignal?.state === "unset")
       setProperty(d, "resetsignal", {

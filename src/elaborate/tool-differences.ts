@@ -1,10 +1,11 @@
 import { int, type Session } from "./session.js";
-import { ADDRESS_LIMIT, align, countOf, type Allocation } from "./allocation.js";
+import { ADDRESS_LIMIT, align, countOf, type Allocation, type Item } from "./allocation.js";
+import { conflictIn } from "./overlap.js";
 import type { Draft } from "./types.js";
 
 /** The first component that a cause moves, and the number of later ones that it also moves. */
 interface Shift {
-  readonly child: Draft;
+  readonly child: Pick<Item, "name" | "kind" | "syntax">;
   readonly what: "offset" | "stride" | "position";
   readonly own: string;
   readonly other: string;
@@ -21,14 +22,32 @@ function warn(run: Session, { child, what, own, other, later }: Shift) {
     child.syntax,
   );
 }
+/** Gives one warning, because a new address for the first component can solve the later conflicts. */
+function refuse(run: Session, items: readonly Item[], others: Parameters<typeof conflictIn>[1]) {
+  const conflict = conflictIn(items, others);
+  if (!conflict) return;
+  const { current, prior } = conflict;
+  run.warn(
+    "address.tool-dependent",
+    `systemrdl-compiler refuses '${current.item.name}' at ${hex(current.start)}, because it ends '${prior.item.name}' at ${hex(prior.end)}.`,
+    current.item.syntax,
+  );
+}
 /**
  * SystemRDL 2.0 ends an array at its last element, and a component at the highest end in it.
  * `systemrdl-compiler` ends an array after a full stride, and a component after the child with the
  * highest address. Warns where the distance between the two results changes, because the components
- * after that place move for the same reason. Returns the other size.
+ * after that place move for the same reason. A component with an address of its own does not move,
+ * and can be in the space that `systemrdl-compiler` gives to an array. Returns the other size.
  */
-export function compareAddresses(run: Session, items: readonly Allocation[], mode: string) {
+export function compareAddresses(
+  run: Session,
+  items: readonly Allocation[],
+  mode: string,
+  canConflict: boolean,
+) {
   const shifts: Shift[] = [];
+  const others = new Map<Item, { start: bigint; end: bigint }>();
   let next = 0n,
     last = 0n,
     end = 0n,
@@ -50,11 +69,18 @@ export function compareAddresses(run: Session, items: readonly Allocation[], mod
     if (child.present && child.stride !== undefined && step !== child.stride)
       shifts.push({ child, what: "stride", own: hex(child.stride), other: hex(step), later: 0 });
     next = start + span;
+    if (distance || span !== child.occupiedSize) others.set(child, { start, end: next });
     if (start < last) continue;
     last = start;
     end = next;
   }
   for (const shift of shifts) warn(run, shift);
+  if (canConflict)
+    refuse(
+      run,
+      items.map(({ child }) => child),
+      others,
+    );
   return end < ADDRESS_LIMIT ? end : ADDRESS_LIMIT;
 }
 function* registersOf(d: Draft): Generator<Draft> {
@@ -84,5 +110,8 @@ export function comparePositions(run: Session, map: Draft) {
       first ??= { child, what: "position", own, other, later: 0 };
     }
   }
-  if (first) warn(run, first);
+  if (!first) return;
+  // One warning speaks for the registers of several statements.
+  if (map === run.top) run.crosses = true;
+  warn(run, first);
 }

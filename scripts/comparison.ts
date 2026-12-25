@@ -54,20 +54,54 @@ export function mapDifference(
   expected: readonly Row[],
   text: string,
 ) {
-  // Only an array with gaps or a bridge can have another size, which is not a fault.
-  const sizes = !/\+=|bridge/.test(text);
+  // Only an array with gaps or a bridge gives its containers another size, which is not a fault.
+  const containers = [...report.map.walk()].filter(isContainer);
+  const others = new Set(/\+=|bridge/.test(text) ? containers.map(({ path }) => path) : []);
+  // An absent component keeps its space, but it is not in the map.
+  for (const container of /ispresent/.test(text) ? [] : containers)
+    if (container.size !== endOf(container))
+      return `${container.path} has the size ${container.size}, and not ${endOf(container)}.`;
   const lines = (rows: readonly Row[]) =>
-    new Set(rows.map((row) => JSON.stringify(sorted(withoutPlace(row, sizes)))));
+    new Set(rows.map((row) => JSON.stringify(sorted(withoutPlace(row, others)))));
   const own = lines([...report.map.walk()].map(describe)),
     other = lines(expected);
   const difference = firstDifference(own, other);
   if (difference) return difference;
+  const moved = causesOf(report.map.roots, expected);
+  const given = moved.find((cause) => {
+    const [, name] = /^stride of (\w+),/.exec(cause) ?? [];
+    return name && new RegExp(`\\b${name}\\s*\\[[^;]*\\+=`, "u").test(text);
+  });
+  if (given) return `The source gives another ${given}.`;
   const warned = report.diagnostics.flatMap(({ code, message }) => {
     const [, what, child, later = "0"] =
       /^The (\w+) of '(\w+)' .*?gives \S+\.(?: (\d+) later .*)?$/.exec(message) ?? [];
-    return code.endsWith(".tool-dependent") ? `${what} of ${child}, then ${later}` : [];
+    return /^(?:address|field)\.tool-dependent$/.test(code)
+      ? `${what} of ${child}, then ${later}`
+      : [];
   });
-  return firstDifference(new Set(warned), new Set(causesOf(report.map.roots, expected)));
+  return firstDifference(new Set(warned), new Set(moved));
+}
+/** What is wrong with the result for a design in which a component can be in the space of an array. */
+export function gapFault(report: Analysis, reference: Reference, text: string) {
+  const warned = report.diagnostics.some(({ code }) => code === "address.tool-dependent");
+  // A component that has another address can overlap one that has none in the reference.
+  if (report.status !== "valid")
+    return reference.accepted && !warned ? "Refused without a warning" : undefined;
+  const refused = report.diagnostics.find(({ message }) =>
+    message.startsWith("systemrdl-compiler refuses"),
+  );
+  if (reference.accepted) return refused?.message ?? mapDifference(report, reference.records, text);
+  if (!refused) return `Accepted without a warning. Reference: ${reference.errors[0]}`;
+}
+/**
+ * What is wrong with the result for a design that repeats a few names. The reference also refuses
+ * faults in a component without an instance, so only a design that it accepts tells something.
+ */
+export function nameFault(report: Analysis, reference: Reference, text: string) {
+  if (!reference.accepted) return;
+  if (report.status === "valid") return mapDifference(report, reference.records, text);
+  return report.diagnostics.find(({ severity }) => severity === "error")?.message ?? report.status;
 }
 /**
  * What is wrong with the result for rivals. Two of them in one body are an error. Without them each
@@ -100,10 +134,24 @@ function firstDifference(own: ReadonlySet<string>, other: ReadonlySet<string>) {
   if (here ?? there) return `Here: ${here ?? "nothing"}\nReference: ${there ?? "nothing"}`;
 }
 const sorted = (row: Row) => Object.entries(row).sort(([a], [b]) => (a < b ? -1 : 1));
-function withoutPlace(record: Row, size: boolean) {
+type Container = Extract<Instance, { kind: "addrmap" | "regfile" }>;
+const isContainer = (node: Instance): node is Container =>
+  node.kind === "addrmap" || node.kind === "regfile";
+/** The end of the last byte in a container, counted from its start. */
+function endOf(container: Container) {
+  let end = 0n;
+  for (const child of container.children) {
+    if (!("address" in child)) continue;
+    const count = child.dimensions.reduce((a, b) => a * b, 1n);
+    const last = child.address - container.address + (count - 1n) * (child.stride ?? 0n);
+    if (last + child.size > end) end = last + child.size;
+  }
+  return end;
+}
+function withoutPlace(record: Row, others: ReadonlySet<string | undefined>) {
   const kept: Record<string, string> = { ...record };
-  for (const key of ["address", "stride", "lsb", "msb", "lsb0", "msb0", ...(size ? [] : ["size"])])
-    delete kept[key];
+  for (const key of ["address", "stride", "lsb", "msb", "lsb0", "msb0"]) delete kept[key];
+  if (others.has(kept.path)) delete kept.size;
   return kept;
 }
 interface Cause {

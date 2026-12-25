@@ -1,4 +1,5 @@
-import type { PropertyValue } from "../map/index.js";
+import { Properties, type PropertyValue } from "../map/index.js";
+import type { SourceRange } from "../source/index.js";
 
 export const unset: PropertyValue = Object.freeze({ state: "unset" });
 /**
@@ -6,9 +7,14 @@ export const unset: PropertyValue = Object.freeze({ state: "unset" });
  * fields, and V8 makes an object with a fixed shape much faster than it can copy one and remove the
  * prototype of the copy.
  */
-export class FieldProperties {
-  [name: string]: PropertyValue;
-  constructor(v: Readonly<Record<string, PropertyValue>>, name: PropertyValue) {
+export class FieldProperties extends Properties {
+  constructor(
+    v: Readonly<Record<string, PropertyValue>>,
+    name: PropertyValue,
+    source: SourceRange,
+    definition: SourceRange,
+  ) {
+    super(source, definition);
     this.name = name;
     this.desc = v.desc ?? unset;
     this.ispresent = v.ispresent ?? unset;

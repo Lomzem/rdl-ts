@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import assert from "node:assert/strict";
-import { parseExpression, evaluateExpression } from "../../src/index.js";
+import { parseExpression } from "../../src/syntax/index.js";
+import { evaluateExpression } from "../../src/values/index.js";
 function evaluate(text: string) {
   const parsed = parseExpression(text);
   return parsed.ok ? evaluateExpression(parsed.value) : parsed;
