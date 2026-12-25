@@ -7,6 +7,7 @@ export {
   walkSyntax,
   hasNode,
 } from "./parse.js";
+export { validateGrammar } from "./grammar.js";
 export { readOutline, diagnosticsOf, type Outline } from "./outline.js";
 export { updateOutline } from "./update.js";
 export { dropNodes, nodesAt, nodesIn, withStatements, shellOf } from "./nodes.js";

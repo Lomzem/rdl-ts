@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import assert from "node:assert/strict";
+import { validateGrammar } from "../../src/syntax/index.js";
 import {
   parseDocument,
   tokenizeExpression,
@@ -297,4 +298,7 @@ test("recovery from an error does not read all the text after it", () => {
   const { diagnostics } = parse("} a = 1; ".repeat(900) + "1 ".repeat(1_500_000));
   expect(diagnostics.length).toBeGreaterThan(900);
   expect(diagnostics.map((d) => d.code)).not.toContain("resource.syntax-errors");
+});
+test("the grammar for malformed sources has no fault", () => {
+  expect(() => validateGrammar()).not.toThrow();
 });
