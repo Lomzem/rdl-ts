@@ -1,9 +1,11 @@
 import { ok, type SourceRange } from "../source/index.js";
-import { walkSyntax, type SyntaxNode } from "../syntax/index.js";
+import type { SyntaxNode } from "../syntax/index.js";
 import type { Analysis, SymbolReference } from "../map/index.js";
 import { inputOf } from "../project/index.js";
 import type { EditCommand, TextEdit } from "./types.js";
 import { sameRange, translated, failure, type Changes, type Outcome } from "./changes.js";
+import { canMean } from "./meaning.js";
+import { Scopes } from "./scopes.js";
 function identifiers(text: string, name: string): { start: number; end: number }[] {
   const found: { start: number; end: number }[] = [];
   const pattern = /\/\/[^\r\n]*|\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\])*"|\\?[A-Za-z_][A-Za-z_0-9]*/g;
@@ -28,16 +30,14 @@ function external(changes: Changes, name: string, range: SourceRange) {
   );
 }
 const key = (r: SourceRange) => JSON.stringify([r.documentId, r.start, r.end]);
-function unresolved(changes: Changes, name: string, refs: SymbolReference[]) {
+function unresolved(changes: Changes, target: SyntaxNode, name: string, refs: SymbolReference[]) {
   const known = new Set(refs.filter((r) => !r.generated).map((r) => key(r.range)));
-  for (const doc of changes.documents.values()) {
-    for (const node of walkSyntax(doc)) {
-      const range = declaration(node);
-      if (range) known.add(key(range));
+  const scopes = new Scopes(changes.documents);
+  for (const doc of changes.documents.values())
+    for (const r of identifiers(doc.text, name)) {
+      const range = { ...r, documentId: doc.id };
+      if (!known.has(key(range)) && canMean(scopes, doc, range, target)) return true;
     }
-    for (const r of identifiers(doc.text, name))
-      if (!known.has(key({ ...r, documentId: doc.id }))) return true;
-  }
   return false;
 }
 export function rename(changes: Changes, c: Extract<EditCommand, { kind: "rename" }>): Outcome {
@@ -68,7 +68,7 @@ export function rename(changes: Changes, c: Extract<EditCommand, { kind: "rename
       (r) => r.status === "failed" || (r.status === "partial" && r.gaps.length > 0),
     ) ||
     uses.some((r) => r.generated) ||
-    unresolved(changes, node.name, refs)
+    unresolved(changes, node, node.name, refs)
   )
     return failure(
       "incomplete-rename",
