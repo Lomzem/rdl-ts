@@ -81,7 +81,10 @@ export function prepare(
     .map((f) => ({ ...f, text: changes.updatedText.get(f.id) ?? f.text }));
   for (const [id, text] of changes.updatedText)
     if (!changes.documents.has(id)) files.push({ id, text, writable: true });
-  const next = open({ ...input, files, configurations: changes.configurations }, project);
+  const next = open(
+    { ...input, files, configurations: changes.configurations },
+    { previous: project },
+  );
   if (!next.ok) return next;
   const analyses = nullRecord<Analysis>();
   const layoutChanges: LayoutChange[] = [];

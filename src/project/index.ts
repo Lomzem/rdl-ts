@@ -40,11 +40,14 @@ class Project {
   readonly #sources: ReadonlyMap<string, Source>;
   readonly #analyses = new Map<string, Analysis>();
   /** For each configuration the latest compilation, which can be of an earlier project. */
-  readonly #compilations: Map<string, Compilation>;
+  readonly #compilations = new Map<string, Compilation>();
   private constructor(input: ProjectInput, previous?: Project) {
     this.configurations = input.configurations;
     this.#input = input;
-    this.#compilations = new Map(previous ? previous.#compilations : []);
+    for (const { id } of input.configurations) {
+      const compilation = previous ? previous.#compilations.get(id) : undefined;
+      if (compilation) this.#compilations.set(id, compilation);
+    }
     const sources = new Map<string, Source>();
     this.documents = Object.freeze(
       input.files.map((file) => {
@@ -59,8 +62,9 @@ class Project {
     this.#sources = sources;
     Object.freeze(this);
   }
-  static open(input: ProjectInput, previous?: Project): Result<Project, InputError> {
-    if (previous !== undefined && !Project.inputOf(previous))
+  static open(input: ProjectInput, options: OpenOptions): Result<Project, InputError> {
+    const previous = options?.previous ?? undefined;
+    if (previous && !Project.inputOf(previous))
       return invalid("Expected a project created by open.");
     const captured = capture(input);
     return captured.ok ? ok(new Project(captured.value, previous)) : captured;
@@ -92,17 +96,19 @@ class Project {
   }
 }
 export const inputOf = (project: Project) => Project.inputOf(project);
-/** An analysis of the new project reuses the parts of the previous one that did not change. */
-export function open(input: ProjectInput, previous?: Project) {
-  return Project.open(input, previous);
+export interface OpenOptions {
+  /** Analyses reuse the parts of the analyses of this project that did not change. */
+  readonly previous?: Project | null;
+}
+export function open(input: ProjectInput, options: OpenOptions = {}) {
+  return Project.open(input, options);
 }
 export function openSource(
   text: string,
-  options: SourceOptions = {},
-  previous?: Project,
+  options: SourceOptions & OpenOptions = {},
 ): Result<Project, InputError> {
   const input = single(text, options);
-  return input.ok ? open(input.value, previous) : input;
+  return input.ok ? open(input.value, options) : input;
 }
 export function compile(text: string, options: SourceOptions = {}): Analysis {
   const source = single(text, options);

@@ -59,7 +59,7 @@ export function chainFault(inputs: Iterable<ProjectInput>): EditFault | undefine
   for (const input of inputs) {
     const previous = known.at(step % 5 ? -1 : -3) ?? known.at(-1);
     const fresh = open(input),
-      project = open(input, previous?.project);
+      project = open(input, { previous: previous?.project });
     if (!fresh.ok || !project.ok) throw new Error("Expected a valid input.");
     const content = contentOf(analyze(fresh.value));
     const found = difference(contentOf(analyze(project.value)), content);

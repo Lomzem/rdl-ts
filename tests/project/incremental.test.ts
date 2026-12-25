@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import assert from "node:assert/strict";
 import { chainFault, editFault } from "../../scripts/edit-comparison.js";
-import { createMap, openSource, type Project } from "../../src/index.js";
+import { createMap, open, openSource, type Project, type ProjectInput } from "../../src/index.js";
 
 // Each of these designs has an edit that shows a dependency which few others show, such as a type
 // that loses its last instance, or the removal of the property that sets the bit order.
@@ -70,7 +70,7 @@ function mapOf(project: Project) {
   return analysis.value.map;
 }
 function opened(text: string, previous?: Project) {
-  const project = openSource(text, {}, previous);
+  const project = openSource(text, { previous });
   assert(project.ok);
   return project.value;
 }
@@ -109,6 +109,32 @@ test.each([
   });
   assert(kept[0]);
   expect(kept[1]).toBe(kept[0]);
+});
+test("a project forgets a configuration that an edit removed, and accepts no other previous project", () => {
+  const files = [{ id: "main", text: design("") }];
+  const [first, second] = ["first", "second"].map((id) => ({ id, roots: ["main"] }));
+  assert(first && second);
+  const both = { files, configurations: [first, second] };
+  const instances = (project: Project) =>
+    ["first", "second"].map((id) => {
+      const analysis = project.analyze(id);
+      return (
+        analysis.ok && analysis.value.status === "valid" && analysis.value.map.find("top.same")
+      );
+    });
+  const step = (input: ProjectInput, previous: Project | null) => {
+    const project = open(input, { previous });
+    assert(project.ok);
+    return project.value;
+  };
+  const project = step(both, null);
+  const [kept, removed] = instances(project);
+  const [same, other] = instances(step(both, step({ files, configurations: [first] }, project)));
+  expect(same).toBe(kept);
+  expect(other).toEqual(removed);
+  expect(other).not.toBe(removed);
+  const wrong: unknown = Reflect.apply(open, undefined, [both, { previous: {} }]);
+  expect(wrong).toMatchObject({ error: { code: "invalid-input" } });
 });
 test("two edits of one project do not affect each other", () => {
   const project = opened(design(""));

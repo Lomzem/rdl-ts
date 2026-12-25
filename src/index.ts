@@ -76,6 +76,7 @@ export type {
   Project,
   ProjectInput,
   InputError,
+  OpenOptions,
   SourceOptions,
   SourceDocument,
 } from "./project/index.js";

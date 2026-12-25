@@ -45,20 +45,20 @@ const text = "addrmap top { reg { field {} enable; } control; reg { field {} bus
 const first = openSource(text);
 if (first.ok) {
   const before = first.value.analyze("default");
-  const next = openSource(text.replace("enable", "start"), {}, first.value);
+  const next = openSource(text.replace("enable", "start"), { previous: first.value });
   const after = next.ok && next.value.analyze("default");
   if (before.ok && after && after.ok) console.log(before.value.status, after.value.status);
 }
 ```
 
-Give `openSource(text, options, previous)` or `open(input, previous)` the last project. The analysis is equal to one without `previous`, but it elaborates only the statements in the top address map that the change can affect. An instance that did not change is the same object in both maps. A change to a default, to a property declaration, to the parameters of the top, or to a type or macro with many uses takes as long as a new analysis.
+Give the last project to `openSource` or `open` as the option `previous`. The analysis is equal to one without `previous`, but it elaborates only the statements in the top address map that the change can affect. An instance that did not change is the same object in both maps. A change to a default, to a property declaration, to the parameters of the top, or to a type or macro with many uses takes as long as a new analysis.
 
 In a Worker, keep the last project between two messages, and analyze it before you open the next one. Only its finished analyses can be reused:
 
 ```js
 let project;
 onmessage = ({ data: text }) => {
-  const opened = openSource(text, {}, project);
+  const opened = openSource(text, { previous: project });
   if (!opened.ok) return;
   project = opened.value;
   const analysis = project.analyze("default");

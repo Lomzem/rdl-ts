@@ -458,7 +458,7 @@ test("Project: cached and fresh analysis agree after every revision", () => {
       } else {
         assert(step === "3" || step === "4");
         address = step === "4" ? 4 - address : address;
-        const next = unwrap(open(input(address), p));
+        const next = unwrap(open(input(address), { previous: p }));
         reused = next.documents[0]?.nodes === p.documents[0]?.nodes;
         expect(reused).toBe(step === "3");
         p = next;
@@ -527,10 +527,10 @@ test("Reuse: an analysis sees each declaration that an edit changed", () => {
     const original = unwrap(open(declarations(zero)));
     expect(versionsIn(original)).toEqual(zero);
     const once = { ...zero, [first]: 1 };
-    const edited = unwrap(open(declarations(once), original));
+    const edited = unwrap(open(declarations(once), { previous: original }));
     if (analyzed) expect(versionsIn(edited)).toEqual(once);
     const twice = { ...once, [second]: first === second ? 0 : 1 };
-    const last = unwrap(open(declarations(twice), older ? original : edited));
+    const last = unwrap(open(declarations(twice), { previous: older ? original : edited }));
     expect(versionsIn(last)).toEqual(values);
   }
 });
