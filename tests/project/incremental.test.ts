@@ -373,6 +373,25 @@ test("a map answers questions about each of two instances with one path", () => 
   expect(map.parentOf(element)?.path).toBe("top.same[1]");
   expect(map.source(structuredClone(field))).toBeUndefined();
 });
+test("a map knows the container of each instance, in whatever order a caller asks", () => {
+  const same =
+    "regfile {reg {field {} f;field {} g;} a;reg {field {} f;} a;reg {field {} f;} b[2];}";
+  const analysis = opened(`addrmap top {${same} x @0;${same} x @64;${same} y[2] @256;};`).analyze(
+    "default",
+  );
+  assert(analysis.ok && analysis.value.status === "partial");
+  const { map } = analysis.value;
+  const pairs = [...map.walk()].flatMap((parent) =>
+    parent.children.map((child) => ({ parent, child })),
+  );
+  expect(pairs.length).toBeGreaterThan(20);
+  for (const step of [1, 7, pairs.length - 1])
+    for (const i of pairs.keys()) {
+      const { parent, child } = pairs[(i * step) % pairs.length] ?? {};
+      assert(parent && child);
+      expect(map.parentOf(child)).toBe(parent);
+    }
+});
 test("a map answers no question about an instance that is not in it", () => {
   const project = opened(design("reg {field {reset=1;} f;} changed;"));
   const [old, edited] = [
