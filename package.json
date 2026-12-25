@@ -2,6 +2,9 @@
   "name": "@lomzem/rdl",
   "version": "0.1.0",
   "description": "Source-preserving SystemRDL analysis and editing",
+  "bin": {
+    "rdl-diff": "./dist/rdl-diff.js"
+  },
   "files": [
     "dist",
     "THIRD_PARTY_NOTICES.md"
@@ -15,11 +18,11 @@
     }
   },
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && bun scripts/build-cli.ts",
     "verify:formal": "bun scripts/verify-formal.ts",
     "bench": "bun scripts/benchmark.ts",
     "bench:compare": "bun scripts/compare-benchmark.ts",
-    "typecheck": "tsc --noEmit && tsc -p tsconfig.tests.json",
+    "typecheck": "tsc --noEmit && tsc -p src/cli && tsc -p tsconfig.tests.json",
     "test": "bun test",
     "lint": "bun scripts/check-suppressions.ts && oxlint --type-aware src tests scripts",
     "test:lint": "bun scripts/test-lint.ts",
