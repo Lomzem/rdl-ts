@@ -11,8 +11,9 @@ const notes = {
   file: ", with this file",
 };
 type Note = keyof typeof notes;
-/** The start of a block of any version. The checksum tells if the user changed the lines after it. */
-const marker = /^# Written by "rdl-diff setup" \((?<checksum>[\da-f]{8})\)(?<note>, with .+)?\n/gmu;
+/** The start of a block of any version. The checksum tells if the lines after it changed, or their ends. */
+const marker =
+  /^# Written by "rdl-diff setup" \((?<checksum>[\da-f]{8})\)(?<note>, with .+)?\r?\n/gmu;
 
 /** The hash FNV-1a. It is only for changes by accident or by a user. */
 function checksumOf(text: string) {

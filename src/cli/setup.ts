@@ -111,7 +111,7 @@ export async function undo(stop: AbortSignal): Promise<Result<readonly string[],
   if (edited)
     return err(
       `${edited[0].path}: the lines of setup have a change, so nothing was removed; ` +
-        "delete them after the comment 'Written by \"rdl-diff setup\"', and run this again",
+        "delete them and their comment 'Written by \"rdl-diff setup\"', and run this again",
     );
   const changes = [
     ...change(config, config.text && removeBlock(config.text, configBlock)),

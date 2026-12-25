@@ -231,12 +231,27 @@ test("--undo does not remove lines that the user changed, and says what to do", 
   repository.tool("setup");
   repository.git("config", "diff.rdl.command", "rdl-diff --registers");
   expect(expectRefusal(repository, "--undo")).toContain(
-    ".git/config: the lines of setup have a change, so nothing was removed; delete them after the comment 'Written by \"rdl-diff setup\"'",
+    ".git/config: the lines of setup have a change, so nothing was removed; delete them and their comment 'Written by \"rdl-diff setup\"'",
   );
   const kept = (read(repository, config) ?? "").replace(/^# Written by [^]*$/mu, "");
   repository.write(config, kept);
   expect(repository.tool("setup", "--undo")).toMatchObject({ status: 0, errors: "" });
   expect(state(repository)).toEqual([kept, undefined]);
+});
+test.each([
+  [config, "with CRLF", (text: string) => text.replaceAll("\n", "\r\n")],
+  [attributes, "with CRLF", (text: string) => text.replaceAll("\n", "\r\n")],
+  [attributes, "with another rule", (text: string) => text.replace(/diff=rdl$/mu, "$& -text")],
+])("--undo does not remove lines of setup in %s that are now %s", (path, _, edit) => {
+  const repository = new Repository();
+  repository.write(attributes, "*.c diff=cpp\n");
+  repository.tool("setup");
+  const written = read(repository, path) ?? "";
+  repository.write(path, edit(written));
+  expect(read(repository, path)).not.toBe(written);
+  expect(expectRefusal(repository, "--undo")).toContain(
+    `${path}: the lines of setup have a change`,
+  );
 });
 test("--undo removes its lines if the user deleted all lines before them", () => {
   const repository = new Repository();
@@ -327,6 +342,27 @@ test.each(
   expect(errors).toMatch(/^rdl-diff: [^\n]*\n$/u);
   expect(files()).toBe(before);
   chmodSync(join(repository.root, ".git/info"), 0o755);
+});
+/** One block has 512 or 1,024 bytes. The number of blocks decides which file is the first too large one. */
+test.each([
+  ["setup", "the config", 0],
+  ["setup", "the attributes", 16],
+  ["undo", "the config", 0],
+  ["undo", "the copy of the config", 4],
+  ["undo", "the attributes", 16],
+])("%s leaves no file if there is no space for %s", (action, _, blocks) => {
+  const repository = new Repository();
+  repository.write(attributes, "# mine\n".repeat(5000));
+  if (action === "undo") repository.tool("setup");
+  const files = () => repository.shell("find .git | sort").out;
+  const before = [state(repository), files()];
+  const flag = action === "undo" ? "--undo" : "";
+  const { status, out, errors } = repository.shell(
+    `ulimit -f ${blocks}; trap "" XFSZ; rdl-diff setup ${flag}`,
+  );
+  expect({ status, out }).toEqual(refused);
+  expect(errors).toMatch(/^rdl-diff: Cannot write [^\n]*\n$/u);
+  expect([state(repository), files()]).toEqual(before);
 });
 /** Runs a statement in the program as soon as it has moved a file for the given time. */
 function afterMove(repository: Repository, time: number, statement: string) {
@@ -490,16 +526,19 @@ test("--force also has an effect if the user added another driver after setup", 
   expect(repository.git("config", "diff.rdl.command")).toBe("other\n");
   expect(read(repository, attributes)).toBe(custom);
 });
-test("keeps the modes of the files", () => {
+test.each([
+  ["0600", 0o600],
+  ["0644", 0o644],
+])("keeps the mode %s of the files", (_, mode) => {
   const repository = new Repository();
   repository.write(attributes, "# mine\n");
   const modes = () =>
     [config, attributes].map((path) => statSync(join(repository.root, path)).mode & 0o777);
-  for (const path of [config, attributes]) chmodSync(join(repository.root, path), 0o600);
+  for (const path of [config, attributes]) chmodSync(join(repository.root, path), mode);
   repository.tool("setup");
-  expect(modes()).toEqual([0o600, 0o600]);
+  expect(modes()).toEqual([mode, mode]);
   repository.tool("setup", "--undo");
-  expect(modes()).toEqual([0o600, 0o600]);
+  expect(modes()).toEqual([mode, mode]);
 });
 test("does not replace a file that changes while setup runs", () => {
   const repository = new Repository();

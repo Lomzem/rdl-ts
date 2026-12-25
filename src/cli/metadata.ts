@@ -4,12 +4,12 @@ import {
   constants,
   lstat,
   mkdir,
+  open,
   readFile,
   realpath,
   rename,
   rm,
   rmdir,
-  writeFile,
 } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { err, ok, type Result } from "../source/index.js";
@@ -121,8 +121,10 @@ async function prepare({ file, text }: Change, transaction: Transaction) {
   if (!found.ok) return found;
   const create = async (target: string, content: string) => {
     const mode = found.value ? 0o600 : 0o666;
-    await writeFile(target, content, { encoding: bytes, flag: "wx", mode });
+    const file = await open(target, "wx", mode);
+    // The file exists from here on, also if there is no space for its content.
     transaction.addTemporary(target);
+    await file.writeFile(content, bytes).finally(() => file.close());
     if (found.value) await chmod(target, found.value.mode);
   };
   const lock = lockOf(file);
