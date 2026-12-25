@@ -138,34 +138,46 @@ for (const [i, { name, text }] of all.entries()) {
   const expected = recordsFrom(results[i]);
   assert(report.status === "valid", JSON.stringify(report.diagnostics));
   const records: Record<string, string>[] = [];
-  for (const node of report.map.walk()) {
-    records.push(describe(node));
-  }
+  for (const node of report.map.walk()) records.push(describe(node));
   const byPath = (a: Record<string, string>, b: Record<string, string>) =>
     (a.path ?? "").localeCompare(b.path ?? "");
   records.sort(byPath);
   expected.sort(byPath);
-  if (name === "arrays") {
-    const ours = records.find((record) => record.path === "top");
-    const theirs = expected.find((record) => record.path === "top");
-    assert.equal(
-      ours?.size,
-      "84",
-      "SystemRDL 2.0 section 5.1.2.5 excludes trailing stride padding",
-    );
-    assert.equal(theirs?.size, "96", "Pinned compiler trailing stride padding");
-    assert.deepEqual(ours, { ...theirs, size: "84" });
-    assert.deepEqual(
-      records.filter((record) => record.path !== "top"),
-      expected.filter((record) => record.path !== "top"),
-      name,
-    );
-  } else {
-    assert.deepEqual(records, expected, name);
-  }
+  // Only an array with gaps or a bridge can have another size, which is not a fault.
+  const sizes = !/\+=|bridge/.test(text);
+  assert.deepEqual(
+    records.map((record) => withoutPlace(record, sizes)),
+    expected.map((record) => withoutPlace(record, sizes)),
+    name,
+  );
+  const places = placesOf(expected);
+  const moved = [...placesOf(records)].filter(([path, place]) => places.get(path) !== place);
+  const warned = report.diagnostics.filter(({ code }) => code.endsWith(".tool-dependent"));
+  assert.deepEqual(
+    new Set(warned.map(({ message }) => /'(\w+)'/.exec(message)?.[1])),
+    new Set(moved.map(([path]) => path.split(".").at(-1))),
+    `${name}: every other place needs a warning\n${text}`,
+  );
   console.log(`Compiler comparison passed: ${name}`);
 }
 
+function withoutPlace(record: Record<string, string>, size: boolean) {
+  const kept = { ...record };
+  for (const key of ["address", "stride", "lsb", "msb", ...(size ? [] : ["size"])])
+    delete kept[key];
+  return kept;
+}
+/** Where each instance is in its parent, by path. */
+function placesOf(records: readonly Record<string, string>[]) {
+  const addresses = new Map(records.map(({ path, address }) => [path, address]));
+  return new Map(
+    records.map(({ path = "", address, stride, lsb, msb }) => {
+      const parent = addresses.get(path.slice(0, Math.max(0, path.lastIndexOf("."))));
+      const offset = address && BigInt(address) - BigInt(parent ?? 0);
+      return [path, `${offset} ${stride} ${lsb} ${msb}`];
+    }),
+  );
+}
 function describe(node: Instance) {
   const record: Record<string, string> = { path: node.path };
   if ("address" in node) {

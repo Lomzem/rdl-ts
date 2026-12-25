@@ -18,28 +18,23 @@ class Design extends Random {
   }
   private bridge() {
     let text = "bridge;";
-    for (let i = this.below(2); i; i--)
-      text += `\naddrmap {${this.group("addrmap", 2)}} ${this.name()};`;
-    // The reference compiler takes the size of a bridge from the view with the highest address.
-    text += `\naddrmap {${this.group("addrmap", 2)}} ${this.name()} @0x40;`;
-    return `${text}\naddrmap {${this.group("addrmap", 2)}} ${this.name()} @${room(4)};`;
+    for (let i = 2 + this.below(2); i; i--) {
+      const place = this.chance(2) ? ` @${this.below(3) * 0x40}` : "";
+      text += `\naddrmap {${this.group("addrmap", 2)}} ${this.name()}${place};`;
+    }
+    return text;
   }
   private group(kind: Group, depth: number) {
-    const msb0 = kind === "addrmap" && this.chance(3);
-    let text = this.properties(kind, msb0);
-    this.msb0 = kind === "addrmap" ? msb0 : this.msb0;
+    let text = this.properties(kind);
     const places = Array.from({ length: 6 }, (_, i) => (i + 1) * 2 * room(depth));
     if (this.chance(2)) places.reverse();
     for (let i = 1 + this.below(5); i; i--) {
-      const outer = this.msb0;
       const component = this.component(kind, depth);
-      this.msb0 = outer;
       text += `\n${component} ${this.name()}${this.placement(kind, depth, places)}`;
     }
     return text;
   }
-  private msb0 = false;
-  private properties(kind: Group, msb0: boolean) {
+  private properties(kind: Group) {
     if (kind === "mem") return "";
     const parts: string[] = [];
     if (this.chance(3)) parts.push(`alignment=${this.pick([1, 2, 4, 8, 16, 64])};`);
@@ -47,8 +42,7 @@ class Design extends Random {
     if (kind === "regfile") return parts.join("");
     if (this.chance(2))
       parts.push(`addressing=${this.pick(["compact", "regalign", "fullalign"])};`);
-    if (msb0) parts.push("msb0;");
-    else if (this.chance(3)) parts.push("lsb0;");
+    if (this.chance(2)) parts.push(`${this.pick(["msb0", "lsb0", "msb0=false", "lsb0=false"])};`);
     return parts.join("");
   }
   private component(parent: Group, depth: number) {
@@ -74,31 +68,32 @@ class Design extends Random {
     const array = this.chance(3);
     const size = array ? this.pick(["[1]", "[3]", "[6]", "[2][3]", "[4][1]"]) : "";
     const at = kind !== "mem" && this.chance(3) ? places.shift() : undefined;
-    // An array with gaps ends at its last element here, but after a full stride in the reference
-    // compiler. The register after it hides this difference.
-    if (at !== undefined && array && this.chance(2))
-      return `${size} @${at} += ${room(depth) / 8};\n${this.register(32)} ${this.name()} @${at + room(depth)};`;
-    if (at !== undefined) return `${size} @${at};`;
-    return this.chance(3) ? `${size} %= ${this.pick([1, 2, 4, 8, 16, 128])};` : `${size};`;
+    const stride = array && depth && this.chance(3) ? ` += ${room(depth) / 8}` : "";
+    if (at !== undefined) return `${size} @${at}${stride};`;
+    const alignment = this.chance(3) ? ` %= ${this.pick([1, 2, 4, 8, 16, 128])}` : "";
+    return `${size}${stride}${alignment};`;
   }
   private register(limit: number) {
     const widths = [8, 16, 32, 32, 64, 128].filter((width) => width / 2 < limit);
     const width = this.pick(widths) ?? 8;
     const access = this.pick(widths.filter((value) => value <= width)) ?? 8;
     const accessWidth = this.chance(2) ? ` accesswidth=${access};` : "";
-    return `reg {regwidth=${width};${accessWidth} ${this.fields(Math.min(width, limit))}}`;
+    return `reg {regwidth=${width};${accessWidth} ${this.fields(Math.min(width, limit), width <= limit)}}`;
   }
   /** Each byte starts with an explicit position and goes on with implicit ones. */
-  private fields(width: number) {
+  private fields(width: number, whole: boolean) {
+    if (whole && this.chance(3))
+      return `field {sw=r;} ${this.name()}[2];field {sw=r;} ${this.name()};`;
+    const msb0 = this.chance(3);
     let text = "";
     const bytes = Array.from({ length: Math.floor(width / 8) }, (_, i) => i);
     const order = this.chance(2) ? bytes : this.shuffle(bytes);
     for (const byte of order.slice(0, 1 + this.below(3))) {
-      const first = 1 + this.below(4),
+      const first = 2 + this.below(3),
         skipped = this.below(2),
-        low = byte * 8 + (this.msb0 ? 8 - skipped - first : skipped),
+        low = byte * 8 + (msb0 ? 8 - skipped - first : skipped),
         high = low + first - 1;
-      const range = this.msb0 ? `[${low}:${high}]` : `[${high}:${low}]`;
+      const range = msb0 ? `[${low}:${high}]` : `[${high}:${low}]`;
       text += `field {sw=r;} ${this.name()}${range};`;
       if (this.chance(2)) text += `field {sw=r;} ${this.name()}[2];`;
       if (this.chance(3)) text += `field {sw=r; fieldwidth=1;} ${this.name()};`;
