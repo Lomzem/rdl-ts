@@ -61,6 +61,8 @@ export function checkContent(
   node: ComponentNode | InstanceNode,
   unused?: ComponentNode,
 ) {
+  if (node.kind === "component" && node.storage && !node.instances.length)
+    run.report("component.storage", `'${node.storage}' requires an instance.`, node.range);
   const outer = unused?.componentKind ?? s.owner?.kind;
   if (!outer) return;
   if (node.kind === "component" && !node.instances.length) {

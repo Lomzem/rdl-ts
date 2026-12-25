@@ -1,7 +1,7 @@
 import { ok } from "../source/index.js";
 import { parseDocument, type SyntaxNode } from "../syntax/index.js";
 import type { SourceDocument } from "../project/index.js";
-import { failure, type Changes, type Outcome } from "./changes.js";
+import { failure, indentation, newline, type Changes, type Outcome } from "./changes.js";
 import { assign, override, editDeclaration } from "./properties.js";
 import { rename } from "./rename.js";
 import { append, insertBeside } from "./insertion.js";
@@ -86,10 +86,12 @@ function duplicate(changes: Changes, doc: SourceDocument, node: SyntaxNode, name
   let copy = doc.text.slice(start, stop);
   for (const r of replacements.sort((a, b) => b.range.start - a.range.start))
     copy = copy.slice(0, r.range.start - start) + r.text + copy.slice(r.range.end - start);
+  // Only an instance can be external or internal.
+  if (node.kind === "component") copy = copy.replace(/^(?:external|internal)\s+/, "");
   if (body) copy += ";";
   const inline = node.kind === "instance" && doc.text[end - 1] !== ";";
-  const newline = doc.text.includes("\r\n") ? "\r\n" : "\n";
-  return changes.add({ ...node.range, start: end }, (inline ? ", " : newline) + copy);
+  const line = newline(doc.text, end) + indentation(doc.text, start);
+  return changes.add({ ...node.range, start: end }, (inline ? ", " : line) + copy);
 }
 export function execute(changes: Changes, c: EditCommand): Outcome {
   if (c.kind === "createDocument") return create(changes, c);

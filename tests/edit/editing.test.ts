@@ -666,6 +666,20 @@ test("duplicating a definition retains the original and omits its comments and i
   expect(text(next)).toBe(original.replace("a,b;", "a,b;\nreg S {   field {} f; };"));
 });
 
+test.each([
+  ["external reg R {field {} f;} a;", "reg R2 {field {} f;};"],
+  ["internal /* here */ reg R {field {} f;} a;", "reg R2 {field {} f;};"],
+  ["reg R {field {} f;} external a;", "reg R2 {field {} f;};"],
+  ["external R a;", "external R a2;"],
+])("the copy of %j has its place and no rest of the instances", (statement, copy) => {
+  const source = (body: string) => `reg R {field {} f;};\r\naddrmap top {\r\n  ${body}\r\n};`;
+  const p = project(source(statement));
+  const parent = target(p, "top", "component");
+  const node = [...walkSyntax(parent.children)].find((n) => "name" in n && n.name);
+  assert(node && "name" in node);
+  const next = save(p, [{ kind: "duplicate", target: node, name: `${node.name}2` }]);
+  expect(text(next)).toBe(source(`${statement}\r\n  ${copy}`));
+});
 test("declaring a property preserves the existing file and emits a parsed declaration", () => {
   const original = "// keep\r\n";
   const p = project(original);
