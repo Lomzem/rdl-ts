@@ -1,5 +1,5 @@
 interface Statement {
-  /** Two statements are rivals if their names differ. */
+  /** Two statements are rivals if their names differ, apart from `intr` and `nonsticky`. */
   readonly name: string;
   readonly text: string;
 }
@@ -11,15 +11,17 @@ interface Group {
 }
 export interface RivalDesign {
   readonly text: string;
-  /** The reference takes rivals among the defaults of one body, and the specification does not. */
-  readonly strict: boolean;
+  /** One body has two rivals, so an error has to say this. The reference accepts some of them. */
+  readonly exclusive: boolean;
 }
 const forms = (name: string, values: readonly string[]) =>
   values.map((value) => ({ name, text: name + value }));
+const areRivals = ({ name }: Statement, other: Statement) =>
+  name !== other.name && [name, other.name].sort().join(" ") !== "intr nonsticky";
 const flags = (names: string) =>
   names.split(" ").flatMap((name) => forms(name, ["", "=false", "=(1==0)", "=Y"]));
 const numbers = (names: string) =>
-  names.split(" ").flatMap((name) => forms(name, ["=1", "=(1+1)"]));
+  names.split(" ").flatMap((name) => forms(name, ["=1", "=4'd1", "=(1+1)"]));
 const effects = (name: string, first: string, second: string, parameter: string) =>
   forms(name, [`=${first}`, `=${second}`, `=((1==1)?${first}:${second})`, `=${parameter}`]);
 const interrupts = ["posedge", "level"].map((modifier) => ({
@@ -48,6 +50,7 @@ const groups: readonly Group[] = [
     statements: [...flags("saturate incrsaturate"), ...numbers("saturate incrsaturate")],
     own: "counter;",
   },
+  { statements: flags("saturate incrsaturate"), own: "counter; overflow;" },
   {
     statements: [...flags("threshold incrthreshold"), ...numbers("threshold incrthreshold")],
     own: "counter;",
@@ -64,23 +67,28 @@ const groups: readonly Group[] = [
     kind: "addrmap",
   })),
 ];
+/** The grammar has no dynamic assignment with a modifier. */
+const isDynamic = (statements: readonly Statement[]) =>
+  statements.every(({ text }) => !text.includes(" "));
 interface Bodies {
   readonly defaults?: readonly (readonly Statement[])[];
   readonly own?: readonly Statement[];
   readonly dynamic?: readonly Statement[];
   readonly unused?: boolean;
+  readonly absent?: boolean;
 }
 const list = (statements: readonly Statement[], prefix: string) =>
   statements.map(({ text }) => `${prefix}${text};`).join(" ");
 function design({ own: extra = "", kind = "field" }: Group, bodies: Bodies): RivalDesign {
-  const { defaults = [], own = [], dynamic = [], unused = false } = bodies;
+  const { defaults = [], own = [], dynamic = [], unused = false, absent = false } = bodies;
   const [outer = "", middle = "", inner = ""] = defaults.map((body) => list(body, "default "));
-  const body = `${kind === "field" ? "sw=rw; hw=rw; " : ""}${extra} ${list(own, "")}`;
+  const access = `${kind === "field" ? "sw=rw; hw=rw; " : ""}${absent ? "ispresent=false; " : ""}`;
+  const body = `${access}${extra} ${list(own, "")}`;
   const other = "reg { field {} g; } r1;";
   const subject = {
-    field: `reg { ${inner} field { ${body} } x[4]; ${list(dynamic, "x->")} } r0;`,
+    field: `reg { ${inner} field { ${body} } x[4]; ${absent ? `field { ${extra} ${list(defaults.at(-1) ?? [], "")} } y[4]; ` : ""}${list(dynamic, "x->")} } r0;`,
     signal: `reg { ${inner} signal { ${body} } x; field {} f; ${list(dynamic, "x->")} } r0;`,
-    addrmap: `addrmap { ${inner} addrmap { ${body} ${other} } x; ${list(dynamic, "x->")} } r0;`,
+    addrmap: `addrmap { ${inner} addrmap { ${body} ${other} } x; ${absent ? other : ""} ${list(dynamic, "x->")} } r0;`,
   }[kind];
   const block = kind === "addrmap" ? "addrmap" : "regfile";
   const text =
@@ -89,7 +97,10 @@ function design({ own: extra = "", kind = "field" }: Group, bodies: Bodies): Riv
     (unused
       ? `${block} unused { ${subject} }; ${other} };`
       : `${block} { ${middle} ${subject} } g; };`);
-  return { text, strict: defaults.some((statements) => statements.length > 1) };
+  const exclusive = [...defaults, own, dynamic].some(
+    ([first, second]) => first && second && areRivals(first, second),
+  );
+  return { text, exclusive };
 }
 function* pairs({ statements }: Group) {
   for (const a of statements) for (const b of statements) if (a.name !== b.name) yield [a, b];
@@ -107,9 +118,11 @@ export function* rivalDesigns(): Generator<RivalDesign> {
       yield design(group, { defaults: [pair], own: a });
       yield design(group, { defaults: [a, b] });
       yield design(group, { defaults: [a], own: b });
+      yield design(group, { defaults: [a, b, a], absent: true });
       yield design(group, { defaults: [a, b], own: a });
-      if (group.kind !== "addrmap") {
-        yield design(group, { dynamic: pair });
+      const hasDynamic = group.kind !== "addrmap" && isDynamic(b);
+      if (hasDynamic && isDynamic(a)) yield design(group, { dynamic: pair });
+      if (hasDynamic) {
         yield design(group, { own: a, dynamic: b });
         yield design(group, { defaults: [a], dynamic: b });
       }

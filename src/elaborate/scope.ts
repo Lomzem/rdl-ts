@@ -18,6 +18,14 @@ interface Tables {
 }
 type Defaults = ReadonlyMap<string, { readonly node: AssignmentNode; readonly scope: Scope }>;
 const none: ReadonlyMap<string, never> = new Map<string, never>();
+/**
+ * What an assignment sets. An interrupt can have an edge and `nonsticky`, but one assignment takes
+ * only one of them.
+ */
+export function slotOf({ property, modifier }: AssignmentNode) {
+  if (!modifier) return property;
+  return modifier === "nonsticky" ? `nonsticky ${property}` : `edge ${property}`;
+}
 /** The names that one component body declares. Most bodies declare nothing, so tables start absent. */
 export class Scope {
   private snapshot?: Scope;
@@ -72,9 +80,16 @@ export class Scope {
   setEnum(definition: EnumDefinition) {
     (this.shared().enums ??= new Map()).set(definition.name, definition);
   }
+  /** Returns false if the body already has such a default. */
   setDefault(node: AssignmentNode) {
-    this.defaults = new Map(this.defaults).set(node.property, { node, scope: this });
+    const slot = slotOf(node);
+    // Any default for `intr` already says what one without a modifier says.
+    const isRepeated = [...this.defaults].some(([other, { node: known }]) =>
+      node.modifier ? other === slot : known.property === node.property,
+    );
+    this.defaults = new Map(this.defaults).set(slot, { node, scope: this });
     this.snapshot = undefined;
+    return !isRepeated;
   }
   withoutDefaults() {
     return new Scope(this.parent, this.owner, this.shared());

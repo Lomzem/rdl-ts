@@ -1,6 +1,6 @@
 import { none } from "../source/index.js";
 import type { SyntaxNode } from "../syntax/index.js";
-import { builtinProperties } from "./properties.js";
+import { builtinProperties, synonymsOf } from "./properties.js";
 import { enabled, stringify, type Session } from "./session.js";
 import { clearProperty, derivedTrue, setProperty } from "./assignments.js";
 import type { Assignment, Draft, Write } from "./types.js";
@@ -43,10 +43,6 @@ interface Setting {
 }
 const settingsOf = (writes: readonly Write[]) =>
   writes.flatMap((write) => namesOf(write.node).map((name): Setting => ({ name, write })));
-const synonyms = new Map([
-  ["saturate", "incrsaturate"],
-  ["threshold", "incrthreshold"],
-]);
 /** A `false` for one of these says the other one. */
 const opposites = new Map([
   ["sync", "async"],
@@ -64,8 +60,10 @@ function effectOf({ name, write }: Setting, isInterrupt: boolean) {
   // An interrupt has `stickybit` unless the source says otherwise.
   if (!enabled(value))
     return name === "sticky" && isInterrupt ? "stickybit" : (opposites.get(name) ?? "");
-  const known = synonyms.get(name) ?? name;
-  return value.kind === "boolean" ? known : `${known}=${stringify(value)}`;
+  const [known = name] = synonymsOf(name);
+  if (value.kind === "boolean") return known;
+  // The width of a number is no part of its meaning.
+  return `${known}=${value.kind === "integer" ? value.value : stringify(value)}`;
 }
 function lastOf(settings: readonly Setting[], group: readonly string[] = []) {
   let last: Setting | undefined;

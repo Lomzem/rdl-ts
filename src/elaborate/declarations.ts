@@ -20,7 +20,7 @@ import {
 } from "./session.js";
 import { reportRivals } from "./rivals.js";
 import type { Udp } from "./types.js";
-import type { Scope } from "./scope.js";
+import { slotOf, type Scope } from "./scope.js";
 import { builtinProperties, isBuiltinPropertyType } from "./properties.js";
 import { evaluate, parseOption, enumeration } from "./expressions.js";
 import { checkStruct, checkType, convert } from "./structs.js";
@@ -97,14 +97,13 @@ export function register(run: Session, s: Scope, nodes: readonly SyntaxNode[]) {
       for (const inst of node.instances) addInstance(run, s, inst, node);
     if (node.kind === "instance") addInstance(run, s, node);
     if (node.kind === "assignment" && node.default) {
-      if (s.defaults.has(node.property))
+      run.spend(s.defaults.size * COST.scope);
+      if (!s.setDefault(node))
         run.report(
           "property.duplicate-default",
           "Duplicate default for '" + node.property + "'.",
           node.range,
         );
-      run.spend(s.defaults.size * COST.scope);
-      s.setDefault(node);
     }
     if (node.kind === "constraint")
       run.report(
@@ -212,10 +211,7 @@ export function audit(
     }
     if (node.kind !== "assignment") continue;
     if (!node.default) {
-      const { modifier, property } = node;
-      // An interrupt can have an edge and `nonsticky`, but one assignment takes only one of them.
-      const part = modifier && (modifier === "nonsticky" ? " nonsticky" : " edge");
-      const key = (node.target ? node.target + "->" : "") + property + (part ?? "");
+      const key = (node.target ? node.target + "->" : "") + slotOf(node);
       if (assigned.has(key))
         run.report(
           "property.duplicate",

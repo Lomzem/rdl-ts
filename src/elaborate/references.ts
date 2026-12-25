@@ -1,5 +1,6 @@
 import type { RdlValue, ReferenceValue } from "../values/index.js";
 import { componentKinds, COST, enabled, flag, int, value, type Session } from "./session.js";
+import { synonymsOf } from "./properties.js";
 import { members, memberType } from "./structs.js";
 import type { Draft } from "./types.js";
 const hardware = new Set(
@@ -15,7 +16,15 @@ const matching = new Set(
 const single = new Set("we wel hwset hwclr swwe swwel incr decr resetsignal".split(" "));
 /** Outputs that every field has. A property of the same name only makes them visible to hardware. */
 const outputs = new Set("anded ored xored swacc swmod".split(" "));
-const counterOutputs = new Set(["overflow", "underflow"]);
+/** For each output of a counter that wraps, the property that keeps the counter from it. */
+const limits = new Map([
+  ["overflow", "incrsaturate"],
+  ["underflow", "decrsaturate"],
+]);
+/** The name of the property that keeps a counter from ever setting an output. */
+export function limitOf(d: Draft, output: string) {
+  return synonymsOf(limits.get(output) ?? "").find((name) => enabled(value(d, name)));
+}
 const opposites = new Map([
   ["we", "wel"],
   ["wel", "we"],
@@ -33,9 +42,10 @@ function exists(run: Session, t: Draft, key: string) {
       (f) => flag(f, "intr") && (key === "intr" || value(f, "haltenable") || value(f, "haltmask")),
     );
   }
-  if (t.kind === "field" && (outputs.has(key) || (counterOutputs.has(key) && flag(t, "counter"))))
+  if (t.kind === "field" && (outputs.has(key) || (limits.has(key) && flag(t, "counter"))))
     return true;
-  return enabled(value(t, key)) || enabled(value(t, opposites.get(key) ?? key));
+  const names = [...synonymsOf(key), opposites.get(key) ?? key];
+  return names.some((name) => enabled(value(t, name)));
 }
 function hardwareReference(run: Session, d: Draft, t: Draft, name: string, v: ReferenceValue) {
   const range = d.syntax.range;
@@ -96,6 +106,13 @@ export function checkReference(
       "reference.property",
       "No referenceable property '" + v.property + "' on '" + path() + "'.",
       d.syntax.range,
+    );
+  const limit = v.property && limitOf(target, v.property);
+  if (limit)
+    run.warn(
+      "property.tool-dependent",
+      `systemrdl-compiler rejects a reference to '${v.property}' of a field with '${limit}'.`,
+      d.syntax,
     );
   if (!run.udps.has(name)) hardwareReference(run, d, target, name, v);
   if (componentKinds.has(expected) && target.kind !== expected)

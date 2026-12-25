@@ -70,18 +70,21 @@ export function mapDifference(
   return firstDifference(new Set(warned), new Set(causesOf(report.map.roots, expected)));
 }
 /**
- * What is wrong with the result for rivals. Each difference needs a diagnostic, and each diagnostic
- * needs a difference. Only a `strict` design can have an error that the reference does not give.
+ * What is wrong with the result for rivals. Two of them in one body are an error. Without them each
+ * difference needs a diagnostic, and each diagnostic needs a difference.
  */
-export function rivalFault(report: Analysis, reference: Reference, strict: boolean) {
+export function rivalFault(report: Analysis, reference: Reference, exclusive: boolean) {
   const warning = report.diagnostics.find(({ code }) => code === "property.tool-dependent");
   const error = report.diagnostics.find(({ severity }) => severity === "error");
+  if (exclusive)
+    return report.diagnostics.some((d) => d.code === "property.exclusive" && d.severity === "error")
+      ? undefined
+      : { kind: "rivals in one body without an error" };
   if (!reference.accepted)
     return error || warning
       ? undefined
       : { kind: "accepted without a diagnostic", detail: reference.errors[0] };
-  if (strict && !error) return { kind: "rivals in one body without an error" };
-  if (error) return strict ? undefined : { kind: "false error", detail: error.message };
+  if (error) return { kind: "false error", detail: error.message };
   if (report.status !== "valid") return { kind: "no result", detail: report.status };
   const lines = (rows: readonly Row[]) => new Set(rows.map((row) => JSON.stringify(sorted(row))));
   const detail = firstDifference(
@@ -172,12 +175,13 @@ function assignedText(node: Instance, name: string) {
 function describeRivals(node: Instance) {
   const record: Record<string, string> = {};
   for (const name of rivals[node.kind] ?? []) {
-    let text = assignedText(node, name);
-    for (const synonym of synonyms[name] ?? []) {
-      const other = assignedText(node, synonym);
-      text ??= other === "true" && name.startsWith("on") ? synonym : other;
-    }
-    if (text) record[name] = text;
+    const texts = [name, ...(synonyms[name] ?? [])].flatMap((own) => {
+      const text = assignedText(node, own);
+      if (text === undefined) return [];
+      return text === "true" && own !== name && name.startsWith("on") ? own : text;
+    });
+    // More than one value means that a rival is still there.
+    if (texts.length) record[name] = texts.join(" and ");
   }
   if (node.kind === "field" && record.intr) record.intr = node.interruptType ?? "";
   return record;

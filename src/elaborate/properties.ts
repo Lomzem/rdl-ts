@@ -78,6 +78,15 @@ add("onread", "onreadtype", ["field"]);
 add("onwrite", "onwritetype", ["field"]);
 add("precedence", "precedencetype", ["field"], true, reservedEnum("sw"));
 add("encode", "enumtype", ["field"]);
+/** Names of one property (Table 19), the one that the other is an alias of first. */
+const synonyms = new Map(
+  ["incrsaturate saturate", "incrthreshold threshold"].flatMap((names) => {
+    const known = names.split(" ");
+    return known.map((name) => [name, known]);
+  }),
+);
+/** All names of the property that has this name. */
+export const synonymsOf = (name: string): readonly string[] => synonyms.get(name) ?? [name];
 for (const group of [
   "activehigh activelow",
   "sync async",
@@ -93,9 +102,7 @@ for (const group of [
   "nonsticky sticky stickybit",
   "incrvalue incrwidth",
   "decrvalue decrwidth",
-  // Two names of one property (Table 19).
-  "saturate incrsaturate",
-  "threshold incrthreshold",
+  ...new Set([...synonyms.values()].map((names) => names.join(" "))),
   "swwe swwel",
   "onread rclr rset",
   "onwrite woclr woset",

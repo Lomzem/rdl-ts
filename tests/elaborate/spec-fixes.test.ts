@@ -27,6 +27,8 @@ const cases: [string, string][] = [
     "signal{} pin; struct S {ref link;}; addrmap top #(S P=S'{link:pin}){" + word + "};",
   ],
   ["property.duplicate-default", top("default sw=r;default sw=w;" + word)],
+  ["property.duplicate-default", top("default posedge intr;default level intr;" + word)],
+  ["property.duplicate-default", top("default nonsticky intr;default intr;" + word)],
   ["dynamic.order", top('ctrl.f->desc="x";' + word)],
   ["struct.member-type", "struct S {NoSuch x;};" + top()],
   ["struct.cycle", "struct A {A self;};" + top()],
@@ -193,6 +195,15 @@ test.each([
   ["the opposite of a write enable", "field {we;hw=w;} a;field {} f;f->next=a->wel;"],
   ["the opposite of a software write enable", "field {swwe;} a;field {} f;f->next=a->swwel;"],
   ["the opposite of a low software write enable", "field {swwel;} a;field {} f;f->next=a->swwe;"],
+  ...[
+    ["saturate", "incrsaturate"],
+    ["incrsaturate", "saturate"],
+    ["threshold", "incrthreshold"],
+    ["incrthreshold", "threshold"],
+  ].map(([own, other]) => [
+    `a reference to ${own} by the name ${other}`,
+    `field {counter;${own}=5;} a[4];field {} f;f->next=a->${other};`,
+  ]),
   [
     "a property that is as wide as its field",
     "field {reset=1;} a[4];field {} f[4];f->next=a->reset;",
@@ -202,6 +213,7 @@ test.each([
     "field {} a[2];field {counter;} f[4];f->incrvalue=a;",
   ],
   ["an edge and a persistence for one interrupt", "field {nonsticky intr;posedge intr;} f;"],
+  ["a default edge and persistence", "default posedge intr;default nonsticky intr;field {} f;"],
   ["a field that turns a default interrupt off", "default posedge intr;field {intr=false;} f;"],
 ])("accepts %s", (_, body) => {
   valid(top(`reg {${body}} ctrl;`));
@@ -392,6 +404,7 @@ test.each([
   ["sticky=false", "stickybit=false", "sticky=false", 0],
   ["saturate", "incrsaturate=false", "saturate", 1],
   ["saturate", "incrsaturate", "saturate", 0],
+  ["saturate=1'd1", "incrsaturate=1", "saturate=1'd1", 0],
 ])("defaults of %s, then %s, then %s give %d warnings", (outer, middle, inner, expected) => {
   const found = compile(nestedDefaults(outer, middle, inner, "hw=w;")).diagnostics;
   expect(found.filter(({ code }) => code === "property.tool-dependent")).toHaveLength(expected);
@@ -410,11 +423,32 @@ test.each([
   ["sticky;intr;", 0],
   ["intr;we;", 0],
   ["nonsticky intr;we;", 0],
+  ["counter;saturate;overflow;", 1],
+  ["counter;incrsaturate=1;overflow=false;", 1],
+  ["counter;decrsaturate;underflow;", 1],
+  ["counter;saturate=false;overflow;", 0],
+  ["counter;decrsaturate;overflow;", 0],
 ])("a field with %s gives %d warnings, because the specification allows it", (own, expected) => {
   const { status, diagnostics } = compile(top(`reg {field {${own}} f;} r0;`));
   expect(status).toBe("valid");
   const codes = Array.from({ length: expected }, () => "property.tool-dependent");
   expect(diagnostics.map(({ code }) => code)).toEqual(codes);
+});
+test("a reference to the overflow of a counter that saturates gives a warning", () => {
+  const { status, diagnostics } = compile(
+    top("reg {field {counter;saturate;} a;field {} f;f->next=a->overflow;} r0;"),
+  );
+  expect(status).toBe("valid");
+  expect(diagnostics.map(({ code }) => code)).toEqual(["property.tool-dependent"]);
+});
+test.each([
+  ["saturate=5", "incrsaturate=5", []],
+  ["threshold", "incrthreshold", []],
+  ["saturate=5", "incrsaturate=6", ["alias.property"]],
+  ["incrthreshold", "threshold=false", ["alias.property"]],
+])("an alias with %s of a register with %s gives %j", (own, primary, expected) => {
+  const types = `reg A {field {counter;${primary};} f[4];};reg B {field {counter;${own};} f[4];};`;
+  expect(codes(top(`${types}A a0;alias a0 B b0;`))).toEqual(expected);
 });
 test.each(["rclr", "rset"])("an own %s decides after alternating defaults", (own) => {
   valid(top(`default rclr;regfile {default rset;reg {default rclr;field {${own};} f;} r0;} g;`));

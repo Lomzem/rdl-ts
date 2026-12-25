@@ -140,11 +140,12 @@ for (const [i, { name, text }] of all.entries()) {
   console.log(`Compiler comparison passed: ${name}`);
 }
 let crashes = 0;
-for (const [i, { text, strict }] of rivals.entries()) {
+for (const [i, { text, exclusive }] of rivals.entries()) {
   const expected = results[all.length + i];
   assert(expected);
   if ("crashed" in expected) crashes++;
-  else assert.equal(rivalFault(compile(text, { top: "top" }), expected, strict), undefined, text);
+  else
+    assert.equal(rivalFault(compile(text, { top: "top" }), expected, exclusive), undefined, text);
 }
 console.log(`Compiler comparison passed: ${rivals.length} designs with rivals`);
 console.log(`Left out, because the reference crashed: ${crashes}`);

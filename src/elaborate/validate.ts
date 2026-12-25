@@ -1,6 +1,16 @@
-import { builtinProperties } from "./properties.js";
-import { enabled, flag, int, member, stringify, value, writable, type Session } from "./session.js";
-import { checkReference } from "./references.js";
+import { builtinProperties, synonymsOf } from "./properties.js";
+import {
+  builtin,
+  enabled,
+  flag,
+  int,
+  member,
+  stringify,
+  value,
+  writable,
+  type Session,
+} from "./session.js";
+import { checkReference, limitOf } from "./references.js";
 import type { Draft } from "./types.js";
 import { none } from "../source/index.js";
 import { bitLength, isSized, type RdlValue } from "../values/index.js";
@@ -78,16 +88,24 @@ const counterLimits = new Set(
 const enables = new Set(["we", "wel", "swwe", "swwel"]);
 const counterWidths = new Set(["incrwidth", "decrwidth"]);
 const edges = new Set(["posedge", "negedge", "bothedge"]);
-/** Warns about combinations that the specification allows. */
+/** Warns about a combination that the specification allows. */
+function warnRejected(run: Session, d: Draft, own: string, other: string) {
+  run.warn(
+    "property.tool-dependent",
+    `systemrdl-compiler rejects a field with both '${own}' and '${other}'.`,
+    d.syntax,
+  );
+}
 function warnStickiness(run: Session, d: Draft, own: string) {
-  const others = ["we", "wel"].filter((name) => enabled(value(d, name)));
-  if (own === "sticky" && edges.has(d.interruptType ?? "")) others.push(`${d.interruptType} intr`);
-  for (const other of others)
-    run.warn(
-      "property.tool-dependent",
-      `systemrdl-compiler rejects a field with both '${own}' and '${other}'.`,
-      d.syntax,
-    );
+  for (const name of ["we", "wel"]) if (enabled(value(d, name))) warnRejected(run, d, own, name);
+  if (own === "sticky" && edges.has(d.interruptType ?? ""))
+    warnRejected(run, d, own, `${d.interruptType} intr`);
+}
+function warnSaturation(run: Session, d: Draft) {
+  for (const output of ["overflow", "underflow"]) {
+    const limit = builtin(d, output) ? undefined : limitOf(d, output);
+    if (limit) warnRejected(run, d, limit, output);
+  }
 }
 const hasWideMember = (v: RdlValue, width: bigint) =>
   v.kind === "enumType" && v.members.some((m) => exceeds(m.value, width));
@@ -113,6 +131,7 @@ function field(run: Session, d: Draft) {
       run.report("field.write-access", "swwe and swwel require software write access.", range);
   }
   if (d.otherStickiness) warnStickiness(run, d, d.otherStickiness);
+  warnSaturation(run, d);
   if (touches(d, counterLimits))
     for (const name of counterLimits)
       if (exceeds(int(d, name), width))
@@ -136,11 +155,16 @@ function field(run: Session, d: Draft) {
     );
 }
 const differences = new Set("desc name onread onwrite rclr rset sw woclr woset".split(" "));
+const compared = Object.keys(builtinProperties).filter(
+  (name) => !differences.has(name) && synonymsOf(name)[0] === name,
+);
+/** The value of a property under the name that the source gives it. */
+const valueOf = (d: Draft, name: string) =>
+  value(d, synonymsOf(name).find((known) => enabled(value(d, known))) ?? name);
 function compare(run: Session, d: Draft, primary: Draft) {
-  for (const name of Object.keys(builtinProperties)) {
-    if (differences.has(name)) continue;
-    const a = value(d, name),
-      b = value(primary, name);
+  for (const name of compared) {
+    const a = valueOf(d, name),
+      b = valueOf(primary, name);
     if (a === b || (a?.kind === "integer" && b?.kind === "integer" && a.value === b.value))
       continue;
     if (stringify(a) !== stringify(b))
