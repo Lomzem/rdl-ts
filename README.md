@@ -91,6 +91,44 @@ Two instances with the same path are a pair. Without a path match, the compariso
 
 If a map is incomplete, an item that it lacks can still exist. The comparison then reports `undetermined` instead of `removed` or `added`, infers no pairs, and sets `unlisted` to `"unknown"`. A reference that moves from one such item to another is `unknown`. In all other cases, an item that is not in `changes` did not change.
 
+## Show register changes in `git diff`
+
+The package has a command for Node.js and Bun. Install the tarball of a [release](https://github.com/Lomzem/rdl-ts/releases), and set up each repository once:
+
+```sh
+npm install -g <tarball URL>   # or: bun add -g <tarball URL>
+cd <repository>
+rdl-diff setup
+```
+
+`git diff` then shows the changed registers of each `.rdl` file in front of its text diff:
+
+```text
+registers in dma.rdl
+! ~ dma.ctrl             mode: sw rw → r, bits [1:0] → [2:0]; +burst[7:4]
+! ~ dma.status … count7  9 registers moved by +0x4
+  ~ dma.version ≈        name id → version
+  + dma.limit            at 0x8
+12 components changed; 10 breaking; 1 renamed; 1 additive
+```
+
+`!` marks a breaking change, `+` an added, `-` a removed, and `~` a changed component. `≈` marks a pair that the comparison inferred. The most severe changes come first. The words in the last row are the impacts of [`compareMaps`](#compare-two-versions).
+
+`setup` writes only to `.git/config` and `.git/info/attributes`, so it has no effect on other people. It refuses if a setting or an attribute rule can give `.rdl` files another driver, unless you add `--force`. It adds its lines at the end and changes no other line, so `rdl-diff setup --undo` restores both files byte for byte. If you edited the files after setup, `--undo` removes only the lines of setup. If you edited these lines, it removes nothing and says so. After an update of this package, run `rdl-diff setup` again.
+
+`git apply` accepts the output of `git diff`, with or without `--binary`. If `rdl-diff` is not installed, `git diff` shows the text diff of git.
+
+- `git log -p` and `git show` use the command only with `--ext-diff`. `git add -p` and `git format-patch` never use it.
+- `git difftool` starts your tool as before. A program in the variable `GIT_EXTERNAL_DIFF` has priority over `rdl-diff`, but the setting `diff.external` has not. `GIT_EXTERNAL_DIFF_TRUST_EXIT_CODE` has no effect on `.rdl` files.
+- Git does not tell a driver about options such as `-w`, `-U10`, `--word-diff`, or `--color`. For these, use `git diff --no-ext-diff`, which shows only the text diff. Git also ignores `--output` for a file with a driver.
+- Git gives a driver only one file. If a file needs an include or a component from another file, does not compile, or takes more than 10 seconds, then you get the text diff and one line with the reason. `RDL_DIFF_TIMEOUT` sets another number of seconds, and `Infinity` means no limit.
+
+Without git, `rdl-diff old.rdl new.rdl` compares two files. It also reads the includes next to each file. In front of the text diff, long rows and reports are cut. `--registers` shows only the registers, in full. Put `--` before a file name that starts with `-`. With `--exit-code`, the command exits with 3 for a breaking change, with 2 if it cannot compare the files, and with 0 for all else:
+
+```sh
+git show HEAD:dma.rdl | rdl-diff --registers --exit-code /dev/stdin dma.rdl
+```
+
 ## Limits
 
 The library does not execute Perl or evaluate constraints. It reports gaps for unsupported constructs such as indexed array overrides and runtime-dependent references. Use named arguments for instance parameters. Structured edits require reliable physical source ranges. Resource limits bound expansion, syntax depth, expression work, and elaboration. `repeatedCharacters` separately bounds the text that macros and files included more than once add to `expandedCharacters`. It also sets the work limit of the preprocessor, which stops small sources that take a long time to expand. `repeatedInstances` bounds the instances that types multiply a small source into. The parser stops after 1,000 syntax errors and reports a `resource.syntax-errors` error. An analysis reports at most 10,000 address overlaps. If more pairs overlap, it reports a `resource.overlaps` gap.
@@ -103,6 +141,7 @@ bun run check
 bun run format
 bun run test:lint
 bun run test:node
+bun run test:install
 bunx playwright install chromium
 bun run test:browser
 bun run bench --check
