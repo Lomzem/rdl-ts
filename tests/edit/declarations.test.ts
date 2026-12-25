@@ -86,6 +86,16 @@ test.each<[string, Files, ExternalProperty]>([
     owner("E"),
   ],
   [
+    "a statement with two instances after the type",
+    { main: "signal S {};\n" + enumeration + "S s1, s2;\n" + top },
+    owner("E"),
+  ],
+  [
+    "an external statement with two instances after the type",
+    { main: "signal S {};\n" + enumeration + "external S s1,\ns2;\n" + top },
+    owner("E"),
+  ],
+  [
     "a type from a macro that an unused file also declares",
     { main: make + "`MAKE(E);\n" + top, unused: enumeration },
     owner("E"),
@@ -238,6 +248,7 @@ const line = fc.constantFrom(
   '`include "leaf"\n',
   "reg R { field {} f; };\n",
   "signal {} s;\n",
+  "signal W {};\nW w1,\nw2;\n",
   "`define X\n",
   "// note\n",
   "",

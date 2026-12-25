@@ -1,6 +1,6 @@
 import { countLeading } from "../source/index.js";
 import { preprocess, type ReadSpan } from "../preprocess/index.js";
-import { readSyntax, type ParsedDocument } from "../syntax/index.js";
+import { readSyntax, type ParsedDocument, type SyntaxNode } from "../syntax/index.js";
 import type { Configuration } from "../elaborate/index.js";
 import type { ProjectInput } from "./input.js";
 
@@ -10,7 +10,7 @@ export interface Place {
 }
 interface Statement {
   readonly start: number;
-  readonly end: number;
+  end: number;
   readonly type?: string;
 }
 /** The expanded roots of one configuration, joined in the order that it reads them. */
@@ -52,6 +52,25 @@ function visitsOf(spans: readonly ReadSpan[]) {
     visits.set(span.documentId, known);
   }
   return visits;
+}
+function statementsOf(nodes: readonly SyntaxNode[]) {
+  const statements: Statement[] = [];
+  let shared: number | undefined;
+  for (const node of nodes) {
+    const { start, end } = node.range;
+    const type = node.kind === "enum" || node.kind === "struct" ? node.name : undefined;
+    const typeStart = node.kind === "instance" ? node.typeRange?.start : undefined;
+    const previous = statements.at(-1);
+    // Each instance of one statement has its own node, which does not cover the type or the commas.
+    if (previous && typeStart !== undefined && typeStart === shared) previous.end = end;
+    else if (typeStart === undefined || start <= typeStart) statements.push({ start, end, type });
+    else {
+      const prefixed = node.kind === "instance" && (node.storage ?? node.alias) !== undefined;
+      statements.push({ start: prefixed ? (previous?.end ?? 0) : typeStart, end });
+    }
+    shared = typeStart;
+  }
+  return statements;
 }
 /** Answers in what order the configurations of a project read its source. */
 export class ReadingOrder {
@@ -111,11 +130,12 @@ export class ReadingOrder {
       const parsed = this.parsed.get(unit.root);
       const { nodes } =
         parsed?.text === unit.text ? parsed : readSyntax(unit.text, unit.root, limits);
-      for (const node of nodes) {
-        const { start, end } = node.range;
-        const type = node.kind === "enum" || node.kind === "struct" ? node.name : undefined;
-        statements.push({ start: base + start, end: base + end, type });
-      }
+      for (const statement of statementsOf(nodes))
+        statements.push({
+          ...statement,
+          start: base + statement.start,
+          end: base + statement.end,
+        });
       for (const span of unit.spans ?? []) spans.push({ ...span, position: base + span.position });
       base += unit.text.length + 1;
     }
