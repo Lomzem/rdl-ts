@@ -8,7 +8,7 @@ import type {
   ExpressionNode,
   ParsedDocument,
 } from "../syntax/index.js";
-import type { PropertyValue, FieldInstance } from "../map/index.js";
+import type { PropertyOrigin, PropertyValue, FieldInstance } from "../map/index.js";
 import type { Scope } from "./scope.js";
 export interface Configuration {
   readonly id: string;
@@ -48,6 +48,10 @@ export interface Binding {
   node: Declaration;
   scope: Scope;
 }
+export interface Setter {
+  readonly origin: PropertyOrigin;
+  readonly body: Scope;
+}
 export interface Draft {
   path: string;
   name: string;
@@ -74,6 +78,8 @@ export interface Draft {
   primary?: Draft;
   interruptType?: FieldInstance["interruptType"];
   nonsticky?: boolean;
+  /** Where the latest assignment to each property with rivals is. */
+  setters?: Map<string, Setter>;
   dimensions: readonly bigint[];
   address: bigint;
   size: bigint;

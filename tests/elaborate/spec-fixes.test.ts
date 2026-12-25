@@ -293,3 +293,42 @@ test("a parameter without a value is an error only where the source reads it", (
     "parameter.value",
   ]);
 });
+const originsOf = (body: string, names: readonly string[]) => {
+  const { map } = valid(top(body));
+  const { properties = {} } = map.find("top.r0.f") ?? {};
+  return names.filter((name) => {
+    const p = properties[name];
+    return p?.state === "known" && p.origin !== "builtin" && p.origin !== "derived";
+  });
+};
+test.each([
+  ["an inner default", "default rclr;reg {default rset;field {} f;} r0;", ["rset"]],
+  ["an outer dynamic assignment", "reg {field {} f;f->rclr;} r0;r0.f->rset;", ["rset"]],
+  [
+    "a default of a property with another name",
+    "default woclr;reg {default onwrite=wzs;field {} f;} r0;",
+    ["onwrite"],
+  ],
+])("%s replaces the exclusive property of another body", (_, body, expected) => {
+  expect(originsOf(body, ["rclr", "rset", "onread", "woclr", "woset", "onwrite"])).toEqual(
+    expected,
+  );
+});
+test.each([
+  "reg {default rset;default rclr;field {} f;} r0;",
+  "reg {field {} f;f->rclr;f->rset;} r0;",
+  "reg {field {rclr;rset;} f;} r0;",
+])("two exclusive properties in one body are an error: %s", (body) => {
+  expect(codes(top(body))).toEqual(["property.exclusive"]);
+});
+test.each([
+  ["default stickybit;", "intr;", true],
+  ["default nonsticky intr;", "sticky;", false],
+  ["default stickybit;", "nonsticky intr;", false],
+  ["default stickybit;", "sticky;", false],
+])("%s is replaced by a later %s", (initial, own, stickybit) => {
+  const { map } = valid(top(`${initial}reg {field {hw=w;${own}} f;} r0;`));
+  const { properties } = map.find("top.r0.f") ?? {};
+  expect(properties?.stickybit).toMatchObject({ value: { value: stickybit } });
+  expect(properties?.sticky).toMatchObject({ value: { value: own === "sticky;" } });
+});
