@@ -249,7 +249,7 @@ function expectedFacts(steps: readonly Step[]) {
         ...(old.reset === next.reset
           ? []
           : old.fields.map(
-              (f) => `top.${next.name}.${f} reset ${old.reset} > ${next.reset} behaviour`,
+              (f) => `top.${next.name}.${f} reset ${old.reset} > ${next.reset} behavior`,
             )),
       ];
     }),

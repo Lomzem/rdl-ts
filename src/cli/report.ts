@@ -118,7 +118,7 @@ const inferredSign = (inferred: boolean) => (inferred ? " ≈" : "");
 /** The class `unknown` is only for incomplete maps, and this command compares no such map. */
 const severity: readonly Impact[] = [
   "breaking",
-  "behaviour",
+  "behavior",
   "renamed",
   "additive",
   "documentation",

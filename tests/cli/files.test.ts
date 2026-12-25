@@ -48,7 +48,7 @@ test("shows one row for each component, the breaking ones first, and the totals"
       "  ~ top.other ≈          name plain → other",
       "  + top.more[2]          at 0x20000, 3 registers",
       "  + top.bank.extra       at 0x1000",
-      "1,211 components changed; 1,204 breaking; 1 behaviour; 1 renamed; 5 additive",
+      "1,211 components changed; 1,204 breaking; 1 behavior; 1 renamed; 5 additive",
     ),
   );
   expect(status).toBe(0);
@@ -68,7 +68,7 @@ test("a map inside another one is in the report only one time", () => {
     top("inner i;\n", "outer") +
     top(reg("b"));
   expect(registers(maps(0), maps(1)).out).toBe(
-    lines(title, "  ~ outer.i.a  f: reset 0x0 → 0x1", "1 component changed; 1 behaviour"),
+    lines(title, "  ~ outer.i.a  f: reset 0x0 → 0x1", "1 component changed; 1 behavior"),
   );
 });
 test("tells an access width from a width, and entries from their width", () => {
@@ -243,7 +243,7 @@ test("orders rows, changes and fields by severity", () => {
       '  ~ top.reset   f: reset 0x0 → 0x1; desc "Old" → "New"',
       "  + top.fresh   at 0xc",
       '  ~ top.text    desc "Old" → "New"',
-      "5 components changed; 2 breaking; 1 behaviour; 1 additive; 1 documentation",
+      "5 components changed; 2 breaking; 1 behavior; 1 additive; 1 documentation",
     ),
   );
 });

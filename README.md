@@ -104,7 +104,7 @@ if (before.status !== "failed" && after.status !== "failed") {
 }
 ```
 
-`compareMaps` lists each register, register file, memory, address map, and signal that changed. A property with two names, such as `saturate` and `incrsaturate`, or `rclr` and `onread=rclr`, is one property. An array is one item. A register includes the changes of its fields. Each change has both instances, the values before and after, and an `impact`. In ascending order, the impacts are `documentation`, `additive`, `renamed`, `behaviour`, `unknown`, and `breaking`. The impact of an item is the highest one of its differences and its fields. `counts` has the number of items for each impact.
+`compareMaps` lists each register, register file, memory, address map, and signal that changed. A property with two names, such as `saturate` and `incrsaturate`, or `rclr` and `onread=rclr`, is one property. An array is one item. A register includes the changes of its fields. Each change has both instances, the values before and after, and an `impact`. In ascending order, the impacts are `documentation`, `additive`, `renamed`, `behavior`, `unknown`, and `breaking`. The impact of an item is the highest one of its differences and its fields. `counts` has the number of items for each impact.
 
 Bits that only a reserved field covers count as free. A field is reserved if its whole name is `rsvd`, `reserved`, `unused`, `undefined`, or `unimplemented`, or one of these with bit numbers, such as `_reserved_31_8`. Case and an underscore at the start have no effect. A change of the reserved field itself is `documentation`.
 

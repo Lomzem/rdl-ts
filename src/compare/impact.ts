@@ -6,7 +6,7 @@ const order: readonly Impact[] = [
   "documentation",
   "additive",
   "renamed",
-  "behaviour",
+  "behavior",
   "unknown",
   "breaking",
 ];
@@ -16,7 +16,7 @@ export function countByImpact(items: Iterable<{ readonly impact: Impact }>) {
     documentation: 0,
     additive: 0,
     renamed: 0,
-    behaviour: 0,
+    behavior: 0,
     unknown: 0,
     breaking: 0,
   };
@@ -75,7 +75,7 @@ function softwareImpact(a: Access | undefined, b: Access | undefined, instance: 
     ...(gainsWrite ? allWriteEffects : []),
   ];
   if (hasEffect(instance, gained)) return "breaking";
-  return isUnavailable(instance, gained) ? "unknown" : "behaviour";
+  return isUnavailable(instance, gained) ? "unknown" : "behavior";
 }
 const writeGates = new Set(["swwe", "swwel", "precedence"]);
 /** True if the hardware can discard a software write to a field with this value of a write gate. */
@@ -86,9 +86,9 @@ function discardsWrites(property: PropertyValue | undefined) {
   return value.kind !== "boolean" || value.value;
 }
 function gateImpact(after: PropertyValue | undefined, old: Instance): Impact {
-  if (!discardsWrites(after)) return "behaviour";
+  if (!discardsWrites(after)) return "behavior";
   if (isUnavailable(old, ["sw"])) return "unknown";
-  return accessOf(old.properties.sw)?.write === 0 ? "behaviour" : "breaking";
+  return accessOf(old.properties.sw)?.write === 0 ? "behavior" : "breaking";
 }
 export function propertyImpact(
   name: string,
@@ -100,12 +100,12 @@ export function propertyImpact(
   if (name === "doc_group") return "documentation";
   if (name === "sw") return softwareImpact(accessOf(before), accessOf(after), pair.after);
   if (writeGates.has(name)) return gateImpact(after, pair.before);
-  if (name === "hw") return isReduced(accessOf(before), accessOf(after)) ? "breaking" : "behaviour";
+  if (name === "hw") return isReduced(accessOf(before), accessOf(after)) ? "breaking" : "behavior";
   if (softwareProperties.has(name)) return "breaking";
   if (name === "encode") return "renamed";
   const values = [before, after].flatMap((p) => (p?.state === "known" ? [p.value] : []));
   if (values.every((value) => isDocumentation(name, value))) return "documentation";
-  return "behaviour";
+  return "behavior";
 }
 
 const widthOf = ({ lsb, msb }: BitRange) => Math.abs(lsb - msb) + 1;
@@ -140,10 +140,10 @@ export function newBitsImpact(
   const { reset, sw } = field.properties;
   if (isUnavailable(field, ["reset", "sw", ...effects])) return "unknown";
   const access = accessOf(sw);
-  if (hasEffect(field, effects) || (access && isWriteOnce(access))) return "behaviour";
-  if (reset?.state === "known" && reset.value.kind !== "integer") return "behaviour";
+  if (hasEffect(field, effects) || (access && isWriteOnce(access))) return "behavior";
+  if (reset?.state === "known" && reset.value.kind !== "integer") return "behavior";
   const known = BigInt(before ? widthOf(before) : 0);
-  return (field.reset ?? 0n) >> known === 0n ? "additive" : "behaviour";
+  return (field.reset ?? 0n) >> known === 0n ? "additive" : "behavior";
 }
 /** The class of a field that only one of the two registers has. `register` is the old one. */
 export function loneFieldImpact(

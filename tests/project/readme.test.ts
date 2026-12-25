@@ -50,7 +50,7 @@ test("README examples query and export an array, analyze an edit, save a propert
         "breaking",
         {
           differences: [{ kind: "address", before: 4n, after: 8n }],
-          fields: [{ differences: [{ kind: "property", name: "reset", impact: "behaviour" }] }],
+          fields: [{ differences: [{ kind: "property", name: "reset", impact: "behavior" }] }],
         },
       ],
     ],

@@ -64,7 +64,7 @@ const reduced = (before: number | bigint, after: number | bigint, otherwise: Imp
 function signalDifferences(before: SignalInstance, after: SignalInstance, out: Difference[]) {
   const [a, b] = [before.signalWidth, after.signalWidth];
   if (a !== b)
-    out.push({ kind: "signalWidth", before: a, after: b, impact: reduced(a, b, "behaviour") });
+    out.push({ kind: "signalWidth", before: a, after: b, impact: reduced(a, b, "behavior") });
 }
 function layoutDifferences(
   before: AddressableInstance,
@@ -92,9 +92,9 @@ function layoutDifferences(
         kind: "virtual",
         before: before.virtual,
         after: after.virtual,
-        impact: "behaviour",
+        impact: "behavior",
       });
-    widthDifference("regWidth", before.regWidth, after.regWidth, "behaviour", out);
+    widthDifference("regWidth", before.regWidth, after.regWidth, "behavior", out);
     widthDifference("accessWidth", before.accessWidth, after.accessWidth, "breaking", out);
   }
   if (before.kind === "mem" && after.kind === "mem") {
@@ -128,7 +128,7 @@ function fieldDifferences(
     } else out.push({ kind: "bits", before: a, after: b, impact: "breaking" });
   }
   const [a, b] = [before.interruptType, after.interruptType];
-  if (a !== b) out.push({ kind: "interruptType", before: a, after: b, impact: "behaviour" });
+  if (a !== b) out.push({ kind: "interruptType", before: a, after: b, impact: "behavior" });
 }
 function resetOf({ properties, reset }: FieldInstance): PropertyValue | undefined {
   if (properties.reset || reset === undefined) return properties.reset;
@@ -283,7 +283,7 @@ export function differencesOf(
   else if ("address" in before && "address" in after) {
     layoutDifferences(before, after, rules, out);
     const [a, b] = [before.external, after.external];
-    if (a !== b) out.push({ kind: "external", before: a, after: b, impact: "behaviour" });
+    if (a !== b) out.push({ kind: "external", before: a, after: b, impact: "behavior" });
   }
   propertyDifferences(before, after, rules, out);
   for (const difference of out) Object.freeze(difference);

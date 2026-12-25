@@ -12,17 +12,11 @@ import type {
  * - `documentation`: names, descriptions, folders, other text, and fields that only mark reserved bits.
  * - `additive`: something new that leaves the rest as it was.
  * - `renamed`: generated symbols change, but the hardware does not.
- * - `behaviour`: the hardware acts differently, but software can use each part as before.
+ * - `behavior`: the hardware acts differently, but software can use each part as before.
  * - `unknown`: a value is not available, so the change can have any other class.
  * - `breaking`: software for the old map can fail.
  */
-export type Impact =
-  | "documentation"
-  | "additive"
-  | "renamed"
-  | "behaviour"
-  | "unknown"
-  | "breaking";
+export type Impact = "documentation" | "additive" | "renamed" | "behavior" | "unknown" | "breaking";
 
 export interface BitRange {
   readonly lsb: number;

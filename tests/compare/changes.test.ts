@@ -116,10 +116,10 @@ const classes: Row[] = [
     "new high bits, other reset",
     field("reset=1;", "f[3:0]"),
     field("reset=0x11;", "f[4:0]"),
-    "top.q.f resized 3:0 > 4:0 behaviour",
-    "top.q.f reset 1 > 17 behaviour",
+    "top.q.f resized 3:0 > 4:0 behavior",
+    "top.q.f reset 1 > 17 behavior",
   ],
-  ["new high bits that clear on read", ...grown("rclr;"), "top.q.f resized 3:0 > 4:0 behaviour"],
+  ["new high bits that clear on read", ...grown("rclr;"), "top.q.f resized 3:0 > 4:0 behavior"],
   [
     "new high bits of another field",
     ...grown("", "field {} g[4:4];"),
@@ -149,19 +149,19 @@ const classes: Row[] = [
     "new field, other reset",
     top(reg("q", free)),
     top(reg("q", free + "field {reset=1;} f;")),
-    "added top.q.f behaviour",
+    "added top.q.f behavior",
   ],
   [
     "new field that clears on read",
     top(reg("q", free)),
     top(reg("q", free + "field {onread=rclr;} f;")),
-    "added top.q.f behaviour",
+    "added top.q.f behavior",
   ],
   [
     "new field with one write",
     top(reg("q", free)),
     top(reg("q", free + "field {sw=rw1;} f;")),
-    "added top.q.f behaviour",
+    "added top.q.f behavior",
   ],
   [
     "new field on used bits",
@@ -205,7 +205,7 @@ const classes: Row[] = [
     "new field with a reset on reserved bits",
     top(reg("q", "field {} rsvd[7:0];")),
     top(reg("q", "field {reset=1;} f[7:0];")),
-    "added top.q.f behaviour",
+    "added top.q.f behavior",
     "removed top.q.rsvd documentation",
   ],
   [
@@ -257,19 +257,19 @@ const classes: Row[] = [
   ["new enum entry", enums("A=1;"), enums("A=1; B=2;"), "top.q.f enumMember - > B=2 additive"],
   ["more elements", top(reg("q[2]")), top(reg("q[4]")), "top.q dimensions [2] > [4] additive"],
   // The hardware acts differently.
-  ["reset", field("reset=1;"), field("reset=2;"), "top.q.f reset 1 > 2 behaviour"],
-  ["first reset", field(""), field("reset=2;"), "top.q.f reset unset > 2 behaviour"],
+  ["reset", field("reset=1;"), field("reset=2;"), "top.q.f reset 1 > 2 behavior"],
+  ["first reset", field(""), field("reset=2;"), "top.q.f reset unset > 2 behavior"],
   ["hardware access reduced", field("hw=rw;"), field("hw=r;"), "top.q.f hw rw > r breaking"],
   ["hardware access removed", field("hw=r;"), field("hw=na;"), "top.q.f hw r > na breaking"],
-  ["hardware access widened", field("hw=r;"), field("hw=rw;"), "top.q.f hw r > rw behaviour"],
-  ["write access gained", field("sw=r;"), field("sw=rw;"), "top.q.f sw r > rw behaviour"],
+  ["hardware access widened", field("hw=r;"), field("hw=rw;"), "top.q.f hw r > rw behavior"],
+  ["write access gained", field("sw=r;"), field("sw=rw;"), "top.q.f sw r > rw behavior"],
   [
     "interrupt type",
     field("intr;"),
     field("posedge intr;"),
-    "top.q.f interruptType level > posedge behaviour",
+    "top.q.f interruptType level > posedge behavior",
   ],
-  ["external", top(reg("q")), top("external " + reg("q")), "top.q external false > true behaviour"],
+  ["external", top(reg("q")), top("external " + reg("q")), "top.q external false > true behavior"],
   // Text.
   ["description", field('desc="a";'), field('desc="b";'), "top.q.f desc a > b documentation"],
   ["display name", field(""), field('name="F";'), "top.q.f name f > F documentation"],
@@ -284,21 +284,16 @@ const classes: Row[] = [
       `${gate} on a field that software could not write`,
       field("sw=r;"),
       field(`sw=rw; ${gate}=true;`),
-      "top.q.f sw r > rw behaviour",
-      `top.q.f ${gate} false > true behaviour`,
+      "top.q.f sw r > rw behavior",
+      `top.q.f ${gate} false > true behavior`,
     ],
-    [
-      `${gate} removed`,
-      field(`${gate}=true;`),
-      field(""),
-      `top.q.f ${gate} true > false behaviour`,
-    ],
+    [`${gate} removed`, field(`${gate}=true;`), field(""), `top.q.f ${gate} true > false behavior`],
   ]),
   [
     "writes of software win again",
     field("precedence=hw;"),
     field("precedence=sw;"),
-    "top.q.f precedence hw > sw behaviour",
+    "top.q.f precedence hw > sw behavior",
   ],
   [
     "instance that is no longer present",
@@ -322,7 +317,7 @@ const classes: Row[] = [
     "number of a user, which can describe hardware",
     property("longint unsigned", "1"),
     property("longint unsigned", "2"),
-    "top.q p 1 > 2 behaviour",
+    "top.q p 1 > 2 behavior",
   ],
 ];
 test.each(classes)("class: %s", (_rule, before, after, ...expected) => {
@@ -354,7 +349,7 @@ const layouts: Row[] = [
     top("external regfile {" + reg("q") + "} ram;"),
     "added top.ram additive",
     "removed top.ram breaking",
-    "top.ram.q virtual true > false behaviour",
+    "top.ram.q virtual true > false behavior",
   ],
   [
     "write access for the first time, with a side effect",
@@ -381,8 +376,8 @@ const layouts: Row[] = [
     "one user property instead of another",
     pair + top(reg("q", "one=1; field {} f;")),
     pair + top(reg("q", "two=1; field {} f;")),
-    "top.q one 1 > - behaviour",
-    "top.q two - > 1 behaviour",
+    "top.q one 1 > - behavior",
+    "top.q two - > 1 behavior",
   ],
   ["order of enum entries", enums("A=1; B=2;"), enums("B=2; A=1;")],
   ["equal values", field("reset=1;"), field("reset=4'h1; sw=rw; precedence=sw;")],
@@ -404,9 +399,9 @@ test("the class of a register is the strictest one, and the counts include each 
   const before = mapOf(top(reg("z") + registers("old", 0)));
   const after = mapOf(top(reg("z") + registers("new", 1) + reg("e")));
   const { changes, counts } = compareMaps(before, after);
-  expect(changes.map(({ impact }) => impact)).toEqual(["behaviour", "documentation", "additive"]);
-  const none = { documentation: 0, additive: 0, renamed: 0, behaviour: 0, unknown: 0, breaking: 0 };
-  expect(counts).toEqual({ ...none, documentation: 1, additive: 1, behaviour: 1 });
+  expect(changes.map(({ impact }) => impact)).toEqual(["behavior", "documentation", "additive"]);
+  const none = { documentation: 0, additive: 0, renamed: 0, behavior: 0, unknown: 0, breaking: 0 };
+  expect(counts).toEqual({ ...none, documentation: 1, additive: 1, behavior: 1 });
   const shifted = mapOf(top(registers("old", 0) + reg("z @ 0x40")));
   expect(compareMaps(before, shifted).counts).toEqual({ ...none, breaking: 5 });
 });
@@ -455,19 +450,14 @@ test.each(equals)("sources that mean the same have no change: %s = %s", (one, ot
   expect(facts).toEqual([]);
 });
 const otherNames: Row[] = [
-  ["limit", counter("saturate=5;"), counter("incrsaturate=6;"), "incrsaturate 5 > 6 behaviour"],
+  ["limit", counter("saturate=5;"), counter("incrsaturate=6;"), "incrsaturate 5 > 6 behavior"],
   [
     "limit that is gone",
     counter("saturate;"),
     counter("incrsaturate=false;"),
-    "saturate true > false behaviour",
+    "saturate true > false behavior",
   ],
-  [
-    "output",
-    counter("incrthreshold=5;"),
-    counter("threshold;"),
-    "incrthreshold 5 > true behaviour",
-  ],
+  ["output", counter("incrthreshold=5;"), counter("threshold;"), "incrthreshold 5 > true behavior"],
   ["read effect", field("rclr;"), field("onread=rset;"), "onread rclr > rset breaking"],
   ["short read effect", field("rclr;"), field("rset;"), "onread rclr > rset breaking"],
   ["write effect", field("onwrite=wot;"), field("woclr;"), "onwrite wot > woclr breaking"],
@@ -571,7 +561,7 @@ const matches: Row[] = [
     top(reg("x", "field {} en; field {} f; f->next=en;") + reg("b") + "b.f->next=x.en;"),
     "added top.x additive",
     "removed top.a breaking",
-    "top.b.f next top.a.on > top.x.en behaviour",
+    "top.b.f next top.a.on > top.x.en behavior",
   ],
   [
     "references that follow a rename of the only difference",
@@ -754,9 +744,9 @@ const matches: Row[] = [
     "new names in a register file that is now external",
     top(`regfile {signal {} a; ${reg("q", "field {} f;")}} u;`),
     top(`external regfile {signal {} b; ${reg("q", "field {} g;")}} u;`),
-    "top.u external false > true behaviour",
+    "top.u external false > true behavior",
     "top.u.b? name a > b renamed",
-    "top.u.q external false > true behaviour",
+    "top.u.q external false > true behavior",
     "top.u.q.g? name f > g renamed",
   ],
   [
@@ -940,7 +930,7 @@ test("another change inside a run keeps the run together but stays on its own", 
       "added top.x additive",
       "shifted 4 top.a top.c top.d breaking",
       "top.b address 4 > 8 breaking",
-      "top.b.f reset 0 > 1 behaviour",
+      "top.b.f reset 0 > 1 behavior",
     ],
   );
 });
@@ -1041,7 +1031,7 @@ test("a map from a caller can have a reset value without a property", () => {
       ],
     });
   expect(describeChanges(compareMaps(withReset(1n), withReset(2n)))).toEqual([
-    "top.q.f reset 1 > 2 behaviour",
+    "top.q.f reset 1 > 2 behavior",
   ]);
 });
 test("a comparison is frozen and holds the instances of both maps", () => {
