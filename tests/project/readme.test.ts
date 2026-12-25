@@ -22,7 +22,7 @@ async function execute(block: string) {
   return result.logs;
 }
 
-test("README examples query and export an array and save the previewed property", async () => {
+test("README examples query and export an array, save the previewed property and compare two maps", async () => {
   const readme = readFileSync(new URL("../../README.md", import.meta.url), "utf8");
   const blocks = Array.from(readme.matchAll(/^```ts\r?\n([\s\S]*?)^```\s*$/gmu), (m) => m[1] ?? "");
   const results = await Promise.all(blocks.map(execute));
@@ -41,5 +41,17 @@ test("README examples query and export an array and save the previewed property"
       ],
     ],
     [[[{ documentId: "main", text: description }], [], []], [[{ id: "main", text: description }]]],
+    [
+      ["unchanged", 1, 1],
+      ["added", "additive", { after: { path: "top.status" } }],
+      [
+        "changed",
+        "breaking",
+        {
+          differences: [{ kind: "address", before: 4n, after: 8n }],
+          fields: [{ differences: [{ kind: "property", name: "reset", impact: "behaviour" }] }],
+        },
+      ],
+    ],
   ]);
 });

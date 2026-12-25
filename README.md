@@ -66,6 +66,31 @@ By default, `prepare` analyzes every configuration. To select a subset, pass `{ 
 
 Edits apply as a group to the original project. A stale candidate, a read-only change, or overlapping replacements fail. Unchanged text retains its comments and line endings. The application owns file storage and must detect external changes.
 
+## Compare two versions
+
+```ts
+import { compareMaps, compile } from "@lomzem/rdl";
+
+const design = (registers: string) => compile(`addrmap top { ${registers} };`);
+const control = "reg { field {} enable; } control;";
+const count = (reset: number) => `reg { field {} value[8] = ${reset}; } count;`;
+const before = design(control + count(0));
+const after = design(control + "reg { field {} busy; } status;" + count(1));
+if (before.status !== "failed" && after.status !== "failed") {
+  const { unlisted, changes, counts } = compareMaps(before.map, after.map);
+  console.log(unlisted, counts.additive, counts.breaking);
+  for (const change of changes) console.log(change.status, change.impact, change);
+}
+```
+
+`compareMaps` lists each register, register file, memory, address map, and signal that changed. A property with two names, such as `saturate` and `incrsaturate`, or `rclr` and `onread=rclr`, is one property. An array is one item. A register includes the changes of its fields. Each change has both instances, the values before and after, and an `impact`. In ascending order, the impacts are `documentation`, `additive`, `renamed`, `behaviour`, `unknown`, and `breaking`. The impact of an item is the highest one of its differences and its fields. `counts` has the number of items for each impact.
+
+Bits that only a reserved field covers count as free. A field is reserved if its whole name is `rsvd`, `reserved`, `unused`, `undefined`, or `unimplemented`, or one of these with bit numbers, such as `_reserved_31_8`. Case and an underscore at the start have no effect. A change of the reserved field itself is `documentation`.
+
+Two instances with the same path are a pair. Without a path match, the comparison pairs two instances only if their content is equal and no other candidate exists. Their text, such as `desc`, can differ if they are at the same place. If both maps are complete and each has one top address map, these two are a pair even if their names differ. A signal has no place, so two signals need the same parent and the same text. Each pair without a path match has `inferred: true`. A reference that follows such a pair, for example in `next` or `swwe`, is listed with both paths as `renamed`. It is not listed if only a container that holds both ends has another path. If the target has no counterpart, the reference has the class of its property. Two or more items that only moved, next to each other and by the same distance, are one `shifted` change with all pairs in `members`.
+
+If a map is incomplete, an item that it lacks can still exist. The comparison then reports `undetermined` instead of `removed` or `added`, infers no pairs, and sets `unlisted` to `"unknown"`. A reference that moves from one such item to another is `unknown`. In all other cases, an item that is not in `changes` did not change.
+
 ## Limits
 
 The library does not execute Perl or evaluate constraints. It reports gaps for unsupported constructs such as indexed array overrides and runtime-dependent references. Use named arguments for instance parameters. Structured edits require reliable physical source ranges. Resource limits bound expansion, syntax depth, expression work, and elaboration. `repeatedCharacters` separately bounds the text that macros and files included more than once add to `expandedCharacters`. It also sets the work limit of the preprocessor, which stops small sources that take a long time to expand. `repeatedInstances` bounds the instances that types multiply a small source into. The parser stops after 1,000 syntax errors and reports a `resource.syntax-errors` error. An analysis reports at most 10,000 address overlaps. If more pairs overlap, it reports a `resource.overlaps` gap.
@@ -81,6 +106,7 @@ bun run test:node
 bunx playwright install chromium
 bun run test:browser
 bun run bench --check
+bun run bench:compare
 ```
 
 For the optional compiler comparison, install `systemrdl-compiler==1.32.2` and run `bun run test:reference`. To compare the files of a directory instead, run `bun run test:corpus <directory>`. It lists each design that is not complete here or has another map. Set `RDL_REFERENCE_PYTHON` to select the interpreter. See [third-party notices](THIRD_PARTY_NOTICES.md).

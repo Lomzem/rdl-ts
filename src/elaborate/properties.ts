@@ -87,6 +87,9 @@ const synonyms = new Map(
 );
 /** All names of the property that has this name. */
 export const synonymsOf = (name: string): readonly string[] => synonyms.get(name) ?? [name];
+/** The value of `onread` or `onwrite` that a boolean property such as `rclr` stands for. */
+export const sideEffectOf = (name: string) =>
+  rules[name]?.type === "boolean" ? reservedEnum(name) : undefined;
 for (const group of [
   "activehigh activelow",
   "sync async",

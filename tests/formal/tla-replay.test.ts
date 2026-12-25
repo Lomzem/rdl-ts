@@ -17,6 +17,12 @@ import { elaborate } from "../../src/elaborate/index.js";
 import { open, openWithCache, readProjectState, type Project } from "../../src/project/index.js";
 import { prepare, apply, type EditCommand } from "../../src/edit/index.js";
 import { toJson, toMarkdown, toCHeader } from "../../src/export/index.js";
+import {
+  compareMaps,
+  type ComponentInstance,
+  type InstancePair,
+  type MapComparison,
+} from "../../src/compare/index.js";
 import source from "../../spec/tla/vectors/Source.json" with { type: "json" };
 import preprocessCases from "../../spec/tla/vectors/Preprocess.json" with { type: "json" };
 import syntax from "../../spec/tla/vectors/Syntax.json" with { type: "json" };
@@ -28,6 +34,7 @@ import layouts from "../../spec/tla/vectors/Layout.json" with { type: "json" };
 import projects from "../../spec/tla/vectors/Project.json" with { type: "json" };
 import edits from "../../spec/tla/vectors/Edit.json" with { type: "json" };
 import exportsCases from "../../spec/tla/vectors/Export.json" with { type: "json" };
+import comparisons from "../../spec/tla/vectors/Compare.json" with { type: "json" };
 
 function unwrap<T>(r: Result<T, { code: string }>) {
   if (!r.ok) throw new Error(r.error.code);
@@ -576,5 +583,78 @@ test("Export: incomplete maps, unique names and one entry per register", () => {
       size: Number(first.size),
       padding: Number(second.address - first.address - first.size),
     }).toEqual({ size: v.size, padding: v.padding });
+  }
+});
+
+type Comparison = (typeof comparisons)[number];
+/** The registers of one map. A content that is a name is a reference to that register. */
+const registersOf = (entries: Comparison["old"] | Comparison["new"]) =>
+  Object.entries(entries).flatMap(([name, text]) => {
+    const [address, content, partner, fate] = text.split(" ");
+    return partner && fate ? [{ name, address, content, partner, fate }] : [];
+  });
+function comparedMap(
+  name: string,
+  entries: Comparison["old"] | Comparison["new"],
+  complete: boolean,
+) {
+  const registers = registersOf(entries);
+  const items = registers.map(
+    (item) =>
+      "reg {field {sw=rw;} f = " +
+      (item.content === "p" ? 1 : 0) +
+      ";} " +
+      item.name +
+      " @" +
+      item.address +
+      ";",
+  );
+  const links = registers
+    .filter((item) => registers.some((other) => other.name === item.content))
+    .map((item) => item.name + ".f->next = " + item.content + ".f;");
+  const body = items.join("") + "reg {field {sw=r;} kept;} kept @0x100;" + links.join("");
+  return registerMap(analyze("addrmap " + name + " {" + body + "};" + (complete ? "" : "<%%>")));
+}
+/** Each fact of the model that a comparison must list. The top address map is a register here. */
+function expectedFacts(v: Comparison) {
+  const [before, after] = [registersOf(v.old), registersOf(v.new)];
+  if (v.oldTop !== "named") {
+    const both = v.oldTop === "inferred";
+    const top = { address: "0", content: "" };
+    before.push({ ...top, name: "top", partner: both ? "next" : "-", fate: v.oldTop });
+    after.push({ ...top, name: "next", partner: both ? "top" : "-", fate: v.newTop });
+    if (!both) {
+      before.push({ ...top, name: "kept", partner: "-", fate: v.oldTop });
+      after.push({ ...top, name: "kept", partner: "-", fate: v.newTop });
+    }
+  }
+  const old = before.flatMap(({ name, address, content, partner, fate }) => {
+    const to = after.find((item) => item.name === partner);
+    if (!to) return ["old " + name + " " + fate];
+    const same = to.name === name && to.address === address && to.content === content;
+    return same ? [] : [name + " " + partner + " " + fate];
+  });
+  const alone = after.filter((item) => item.partner === "-");
+  return [...old, ...alone.map(({ name, fate }) => "new " + name + " " + fate)].sort();
+}
+function comparedFacts({ changes }: MapComparison) {
+  const pair = ({ before, after, inferred }: InstancePair<ComponentInstance>) =>
+    before.name + " " + after.name + " " + (inferred ? "inferred" : "named");
+  return changes
+    .flatMap((change) => {
+      if (change.status === "shifted") return change.members.map(pair);
+      if (change.status === "changed") return [pair(change)];
+      if (change.before) return ["old " + change.before.name + " " + change.status];
+      return ["new " + change.after.name + " " + change.status];
+    })
+    .sort();
+}
+test("Compare: each register has one pair or one fate", () => {
+  for (const v of comparisons) {
+    const before = comparedMap("top", v.old, v.whole);
+    const after = comparedMap(v.newTop === "named" ? "top" : "next", v.new, v.complete);
+    const result = compareMaps(before, after);
+    expect({ v, facts: comparedFacts(result) }).toEqual({ v, facts: expectedFacts(v) });
+    expect(result.unlisted).toBe(v.whole && v.complete ? "unchanged" : "unknown");
   }
 });

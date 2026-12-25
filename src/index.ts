@@ -32,3 +32,5 @@ export { prepare, apply, literal } from "./edit/index.js";
 export type * from "./edit/index.js";
 export { toJson, toCHeader, toMarkdown } from "./export/index.js";
 export type * from "./export/index.js";
+export { compareMaps } from "./compare/index.js";
+export type * from "./compare/index.js";

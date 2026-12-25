@@ -12,6 +12,8 @@ import type { ElaborateInput, Draft } from "./types.js";
 export type { ElaborateInput, Configuration, ExternalProperty } from "./types.js";
 export {
   builtinProperties,
+  sideEffectOf,
+  synonymsOf,
   userTypesOf,
   isDynamicallyAssignable,
   type PropertyRule,

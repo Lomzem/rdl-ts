@@ -19,6 +19,7 @@ const specs = [
   "Project",
   "Edit",
   "Export",
+  "Compare",
 ];
 const java =
   process.env.JAVA ??
@@ -101,7 +102,7 @@ function coverage(spec: string, log: string) {
     assert(counts.length && counts.every((m) => Number(m[1]) > 0), spec + " never fired " + action);
   }
   const states = Number(/(\d+) distinct states found/.exec(log)?.[1]);
-  assert(states > 0 && states <= 500, spec + " state count " + states);
+  assert(states > 0 && states <= 2000, spec + " state count " + states);
   return states;
 }
 
