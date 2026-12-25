@@ -24,10 +24,10 @@ export interface JsonIrInstance {
   readonly msb?: number;
   readonly width?: number;
   readonly reset?: string;
-  readonly regWidth?: string;
-  readonly accessWidth?: string;
+  readonly regWidth?: number;
+  readonly accessWidth?: number;
   readonly memEntries?: string;
-  readonly memWidth?: string;
+  readonly memWidth?: number;
   readonly signalWidth?: number;
   readonly interruptType?: string;
   readonly properties: JsonObject;
@@ -95,12 +95,12 @@ function instance(n: Instance, radix: number): JsonIrInstance {
     stride: n.stride === undefined ? undefined : number(n.stride),
   };
   if (n.kind === "mem")
-    return { ...addressable, memWidth: number(n.memWidth), memEntries: number(n.memEntries) };
+    return { ...addressable, memWidth: n.memWidth, memEntries: number(n.memEntries) };
   if (n.kind === "reg")
     return {
       ...addressable,
-      regWidth: number(n.regWidth),
-      accessWidth: number(n.accessWidth),
+      regWidth: n.regWidth,
+      accessWidth: n.accessWidth,
       aliasTarget: n.aliasTarget,
       virtual: n.virtual,
     };

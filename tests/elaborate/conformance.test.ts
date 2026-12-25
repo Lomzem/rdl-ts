@@ -743,7 +743,11 @@ test.each([
     "reg {ispresent=false;field {} f;} a[2] @0xffff_ffff_ffff_fffc;Q b;",
     "address.range",
   ],
-  ["a memory", "external mem {memwidth=0x8000_0000_0000_0000;mementries=64;} a;", "address.range"],
+  [
+    "a memory",
+    "external mem {memwidth=0x10_0000_0000_0000;mementries=0x1_0000;} a;",
+    "address.range",
+  ],
 ])("reports %s that needs more than 64 bits, with a short message", (_, body, code) => {
   const { diagnostics } = analyze(`reg Q {field {} f;};addrmap top {${body}};`);
   expect(diagnostics.map((d) => d.code)).toEqual([code]);

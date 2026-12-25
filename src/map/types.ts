@@ -38,15 +38,15 @@ export interface RegfileInstance extends Addressable {
 }
 export interface RegInstance extends Addressable {
   readonly kind: "reg";
-  readonly regWidth: bigint;
-  readonly accessWidth: bigint;
+  readonly regWidth: number;
+  readonly accessWidth: number;
   readonly virtual: boolean;
   readonly aliasTarget?: string;
 }
 export interface MemInstance extends Addressable {
   readonly kind: "mem";
   readonly memEntries: bigint;
-  readonly memWidth: bigint;
+  readonly memWidth: number;
 }
 export interface SignalInstance extends Base {
   readonly kind: "signal";

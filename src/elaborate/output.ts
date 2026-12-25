@@ -75,6 +75,17 @@ export function outputTop(
   const enums = record(new Map(definitions.map((definition) => [definition.name, definition])));
   return instance(run, d, d.address, children, enums, items);
 }
+/** A number of bits, or 0 if no `number` is equal to it. */
+function bits(run: Session, d: Draft, count: bigint) {
+  const result = Number(count);
+  if (Number.isSafeInteger(result)) return result;
+  run.report(
+    "component.bits",
+    `A width or a bit position must not exceed ${Number.MAX_SAFE_INTEGER}.`,
+    d.syntax.range,
+  );
+  return 0;
+}
 type Child = Pick<Draft, "kind">;
 const isContent = ({ kind }: Child) => kind !== "signal";
 function instance(
@@ -107,15 +118,15 @@ function instance(
   const kind = d.kind;
   switch (kind) {
     case "signal":
-      return Object.freeze({ ...common, kind, signalWidth: Number(int(d, "signalwidth")) });
+      return Object.freeze({ ...common, kind, signalWidth: bits(run, d, int(d, "signalwidth")) });
     case "field": {
       const reset = value(d, "reset");
       return Object.freeze({
         ...common,
         kind,
-        lsb: Number(d.lsb),
-        msb: Number(d.msb),
-        width: Number(int(d, "fieldwidth")),
+        lsb: bits(run, d, d.lsb),
+        msb: bits(run, d, d.msb),
+        width: bits(run, d, int(d, "fieldwidth")),
         reset: reset?.kind === "integer" ? reset.value : undefined,
         interruptType: flag(d, "intr") ? (d.interruptType ?? "level") : undefined,
       });
@@ -126,15 +137,15 @@ function instance(
         ...layout,
         kind,
         memEntries: int(d, "mementries"),
-        memWidth: int(d, "memwidth"),
+        memWidth: bits(run, d, int(d, "memwidth")),
       });
     case "reg":
       return Object.freeze({
         ...common,
         ...layout,
         kind,
-        regWidth: int(d, "regwidth"),
-        accessWidth: int(d, "accesswidth"),
+        regWidth: bits(run, d, int(d, "regwidth")),
+        accessWidth: bits(run, d, int(d, "accesswidth")),
         virtual: d.parent?.kind === "mem",
         aliasTarget: d.primary?.path,
       });

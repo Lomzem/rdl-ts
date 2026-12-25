@@ -306,7 +306,7 @@ test("named argument expressions use the caller's scope", () => {
   const a = valid(
     "reg Word #(longint WIDTH){regwidth=WIDTH;field{} f;};addrmap top #(longint WIDTH=64){Word #(.WIDTH(WIDTH)) ctrl;};",
   );
-  expect(a.map.find("top.ctrl")).toMatchObject({ regWidth: 64n });
+  expect(a.map.find("top.ctrl")).toMatchObject({ regWidth: 64 });
 });
 test("11.3.1 a memory without memwidth is as wide as its widest register", () => {
   const next = (body: string) => {
@@ -607,4 +607,18 @@ test("a field without an interrupt has no interrupt type", () => {
   const { map } = valid(top("reg {field {posedge intr;} a,b;b->intr=false;} ctrl;"));
   expect(map.find("top.ctrl.a")).toMatchObject({ interruptType: "posedge" });
   expect(map.find("top.ctrl.b")).toMatchObject({ interruptType: undefined });
+});
+
+test.each([
+  ["regwidth", "reg { regwidth = W; field {} f; } a;"],
+  ["accesswidth", "reg { regwidth = W; accesswidth = W; field {} f; } a;"],
+  ["memwidth", "external mem { mementries = 1; memwidth = W; } a;"],
+  ["signalwidth", "signal { signalwidth = W; } s; reg { field {} f; } a;"],
+  ["a bit position", "reg { regwidth = W; field {} f[W - 1:W - 1]; } a;"],
+])("a width is exact, or the map is incomplete: %s", (_, body) => {
+  const compiled = (width: string) => compile(`addrmap top { ${body.replaceAll("W", width)} };`);
+  const [exact, tooWide] = [compiled("2 ** 52"), compiled("2 ** 60")];
+  expect(exact.status).toBe("valid");
+  expect(tooWide.status).toBe("partial");
+  expect(tooWide.diagnostics.map(({ code }) => code)).toContain("component.bits");
 });

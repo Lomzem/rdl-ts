@@ -36,11 +36,11 @@ interface Values<Kind extends string, Value> {
  */
 export type Difference =
   | Values<"name" | "parent", string>
-  | Values<"address" | "regWidth" | "accessWidth" | "memWidth" | "memEntries", bigint>
+  | Values<"address" | "memEntries", bigint>
   | Values<"stride", bigint | undefined>
   | Values<"dimensions", readonly bigint[]>
   | Values<"bits" | "resized", BitRange>
-  | Values<"signalWidth", number>
+  | Values<"regWidth" | "accessWidth" | "memWidth" | "signalWidth", number>
   | Values<"external" | "virtual", boolean>
   | Values<"aliasTarget", string | undefined>
   | Values<"interruptType", FieldInstance["interruptType"]>

@@ -50,6 +50,7 @@ class Header {
     if (
       !Number.isInteger(f.width) ||
       !Number.isInteger(f.lsb) ||
+      !Number.isInteger(reg.regWidth) ||
       f.width <= 0 ||
       f.lsb < 0 ||
       f.width > 1000000
@@ -58,7 +59,7 @@ class Header {
       return;
     }
     const width = BigInt(f.width);
-    const shift = msb0 ? reg.regWidth - 1n - BigInt(f.lsb) : BigInt(f.lsb);
+    const shift = msb0 ? BigInt(reg.regWidth - 1 - f.lsb) : BigInt(f.lsb);
     const last = (shift + width - 1n) / 64n;
     const stem = this.unique(path, last > 0n ? ("_MASK_WORD_" + last).length : "_SHIFT".length);
     this.define(stem, "SHIFT", shift);

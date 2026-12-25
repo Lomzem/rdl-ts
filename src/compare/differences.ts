@@ -99,13 +99,15 @@ function layoutDifferences(
   }
   if (before.kind === "mem" && after.kind === "mem") {
     widthDifference("memWidth", before.memWidth, after.memWidth, "breaking", out);
-    widthDifference("memEntries", before.memEntries, after.memEntries, "additive", out);
+    const [a, b] = [before.memEntries, after.memEntries];
+    if (a !== b)
+      out.push({ kind: "memEntries", before: a, after: b, impact: reduced(a, b, "additive") });
   }
 }
 function widthDifference(
-  kind: "regWidth" | "accessWidth" | "memWidth" | "memEntries",
-  before: bigint,
-  after: bigint,
+  kind: "regWidth" | "accessWidth" | "memWidth",
+  before: number,
+  after: number,
   increased: Impact,
   out: Difference[],
 ) {
