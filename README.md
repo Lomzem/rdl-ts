@@ -68,7 +68,7 @@ Edits apply as a group to the original project. A stale candidate, a read-only c
 
 ## Limits
 
-The library does not execute Perl or evaluate constraints. It reports gaps for unsupported constructs such as indexed array overrides and runtime-dependent references. Use named arguments for instance parameters. Structured edits require reliable physical source ranges. Resource limits bound expansion, syntax depth, expression work, and elaboration. The instance limit also bounds the number of address overlap diagnostics. If more pairs overlap, the analysis reports a `resource.overlaps` gap.
+The library does not execute Perl or evaluate constraints. It reports gaps for unsupported constructs such as indexed array overrides and runtime-dependent references. Use named arguments for instance parameters. Structured edits require reliable physical source ranges. Resource limits bound expansion, syntax depth, expression work, and elaboration. `repeatedCharacters` separately bounds the text that macros and files included more than once add to `expandedCharacters`. It also sets the work limit of the preprocessor, which stops small sources that take a long time to expand. `repeatedInstances` bounds the instances that types multiply a small source into. The parser stops after 1,000 syntax errors and reports a `resource.syntax-errors` error. An analysis reports at most 10,000 address overlaps. If more pairs overlap, it reports a `resource.overlaps` gap.
 
 ## Development
 

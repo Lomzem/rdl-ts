@@ -34,6 +34,32 @@ test("virtual includes map physical and logical offsets and retain macro provena
   expect(generated.chain?.[0]?.documentId).toBe("main");
   expect(createProvenanceIndex([generated, generated])).toBeUndefined();
 });
+test("a range has the history of its start, without a read of what is inside", () => {
+  const { units } = preprocess({
+    files: [{ id: "main", text: "`define M a;\nreg {\n" + "`M x ".repeat(5_000) + "};" }],
+    roots: ["main"],
+  });
+  const unit = units[0];
+  assert(unit);
+  let reads = 0;
+  const origins = new Proxy(unit.origins, {
+    get(target, key, receiver) {
+      reads++;
+      return Reflect.get(target, key, receiver) as unknown;
+    },
+  });
+  const start = unit.text.indexOf("reg");
+  const whole = { start, end: unit.text.length };
+  const history = provenanceForRange({ ...unit.provenance, origins }, "main", whole);
+  expect(reads).toBeLessThan(100);
+  expect(history).toMatchObject({ generated: true, range: { documentId: "main" } });
+  expect(history.chain).toBeUndefined();
+  const inside = { start: unit.text.indexOf("a;"), end: unit.text.length };
+  expect(provenanceForRange(unit.provenance, "main", inside).chain).toHaveLength(2);
+  expect(provenanceForRange(unit.provenance, "main", { start, end: start + 3 }).generated).toBe(
+    false,
+  );
+});
 test("nested macro arguments retain one copy of each definition in the expansion chain", () => {
   const definitions = Array.from(
     { length: 14 },

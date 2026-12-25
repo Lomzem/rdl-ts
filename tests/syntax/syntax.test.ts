@@ -181,6 +181,14 @@ describe("source syntax", () => {
     expect(parsed.nodes.at(-1)).toMatchObject({ name: "chip" });
     expect(parsed.nodes.at(-1)?.recovered).toBe(false);
   });
+  test("marks the declaration at which a syntax error is reported", () => {
+    const parsed = parse(
+      "addrmap chip { default sw=r reg { field {} f; } first; reg { field {} f; } second; };",
+    );
+    const chip = parsed.nodes[0];
+    assert(chip?.kind === "component");
+    expect(chip.body.map((node) => node.recovered)).toEqual([true, true, false]);
+  });
   test("retains opaque unterminated strings and comments as diagnostics", () => {
     for (const [text, code] of [
       ['addrmap chip { desc = "unterminated', "syntax.invalid-token"],
@@ -275,4 +283,18 @@ describe("expression fragments", () => {
       { text: "WIDTH", start: 17, end: 22 },
     ]);
   });
+});
+
+test("the parser stops after a number of errors and keeps the structure before them", () => {
+  const body = "reg { field {} f; } first; " + "] a = 1; ".repeat(20_000);
+  const { nodes, diagnostics } = parse("addrmap top {" + body + "};");
+  expect(named(flatten(nodes), "first")).toBeDefined();
+  expect(diagnostics.length).toBeLessThan(1_100);
+  expect(diagnostics.map((d) => d.code)).toContain("resource.syntax-errors");
+});
+// The parser once read all the text after each error. That exceeds the time limit of a test.
+test("recovery from an error does not read all the text after it", () => {
+  const { diagnostics } = parse("} a = 1; ".repeat(900) + "1 ".repeat(1_500_000));
+  expect(diagnostics.length).toBeGreaterThan(900);
+  expect(diagnostics.map((d) => d.code)).not.toContain("resource.syntax-errors");
 });

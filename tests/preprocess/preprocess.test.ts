@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import assert from "node:assert/strict";
 import { preprocess } from "../../src/preprocess/index.js";
-import type { Configuration, ProjectInput } from "../../src/index.js";
+import { DEFAULT_LIMITS, type Configuration, type ProjectInput } from "../../src/index.js";
 const config: Configuration = { id: "default", roots: ["main"] };
 function run(text: string, extra: Partial<ProjectInput> = {}, configuration = config) {
   return preprocess({ files: [{ id: "main", text }], ...configuration, ...extra });
@@ -108,6 +108,117 @@ describe("captured source preprocessing", () => {
     const result = run(text);
     expect(result.complete).toBe(false);
     expect(result.diagnostics.map((d) => d.code)).toContain(code);
+  });
+  test("limits what a small input can multiply into, but not the size of a supplied file", () => {
+    const line = "// " + "x".repeat(5_000) + "\n";
+    const steps = Array.from({ length: 12 }, (_, i) => i);
+    const macros = steps.map((i) => "`define M" + (i + 1) + " `M" + i + " `M" + i + "\n").join("");
+    const files = steps.map((i) => ({
+      id: "f" + (i + 1),
+      text: '`include "f' + i + '"\n`include "f' + i + '"\n',
+    }));
+    const includes = files.map(({ id }, i) => ({ from: id, request: "f" + i, to: "f" + i }));
+    for (const limits of [undefined, { ...DEFAULT_LIMITS }]) {
+      const large = run(line.repeat(500), { limits });
+      expect(large.complete).toBe(true);
+      expect(unit(large).text.length).toBe(line.length * 500);
+      const bombs = [
+        run("`define M0 " + "x".repeat(5_000) + "\n" + macros + "`M12", { limits }),
+        preprocess({
+          files: [{ id: "f0", text: line }, ...files],
+          includes,
+          roots: ["f12"],
+          limits,
+        }),
+      ];
+      for (const result of bombs) {
+        expect(result.gaps.map((gap) => gap.code)).toEqual(["expansion-limit"]);
+        expect(unit(result).text.length).toBeLessThanOrEqual(1_000_000 + line.length);
+      }
+    }
+  });
+  test("limits what a small input can make it read, but not what nested macros and guards need", () => {
+    const levels = Array.from(
+      { length: 30 },
+      (_, i) => `\n\`define M${i + 1} \`D(\`M${i})\`D(\`M${i})`,
+    );
+    const double = (text: string) => "`define D(x)\n`define M0 " + text + levels.join("");
+    for (const text of ["", "<%%>".repeat(75)]) {
+      const result = run(double(text) + "\n`M30", { limits: { repeatedCharacters: 100_000 } });
+      expect(result.gaps.at(-1)).toMatchObject({ code: "expansion-limit" });
+      expect(result.diagnostics.length).toBeLessThan(10_000);
+    }
+    const field = "field { sw = rw; hw = r; } f; ";
+    const call = `\`M3(${field.repeat(10)})\n`;
+    const nested =
+      "`define M0(x) x\n`define M1(x) `M0(x)\n`define M2(x) `M1(x)\n`define M3(x) `M2(x)\n";
+    expect(run(nested + call.repeat(3_000)).complete).toBe(true);
+  });
+  test("a guarded header can be large and included by many files", () => {
+    const line = 'reg c_t { name = "Common"; field { sw = rw; } value[31:0]; }; // text\n';
+    for (const [size, users] of [
+      [20_000, 1_000],
+      [200_000, 100],
+    ] as const) {
+      const header = "`ifndef H\n`define H\n" + line.repeat(size / line.length) + "`endif\n";
+      const ids = Array.from({ length: users }, (_, i) => "f" + i);
+      const result = preprocess({
+        files: [
+          { id: "h", text: header },
+          ...ids.map((id) => ({ id, text: '`include "h"\n' })),
+          { id: "main", text: ids.map((id) => '`include "' + id + '"\n').join("") },
+        ],
+        includes: ids.flatMap((id) => [
+          { from: id, request: "h", to: "h" },
+          { from: "main", request: id, to: id },
+        ]),
+        roots: ["main"],
+      });
+      expect(result.gaps).toEqual([]);
+    }
+  });
+  // In the next three tests, quadratic work exceeds the time limit of a test.
+  test("reads a long macro definition once", () => {
+    const count = 150_000;
+    const result = run("`define F(a) " + "a##b \\\n".repeat(count) + "\n`F(x)");
+    expect(result.gaps).toEqual([]);
+    expect(unit(result).text.match(/xb/g)?.length).toBe(count);
+  });
+  test("reads a long macro parameter list once", () => {
+    const names = Array.from({ length: 100_000 }, (_, i) => "p" + i);
+    const result = run(`\`define F(${names.join()}) p0 p99999\n\`F(a${",b".repeat(99_999)})`);
+    expect(result.gaps).toEqual([]);
+    expect(unit(result).text.trim()).toBe("a b");
+  });
+  test.each([
+    [
+      "spaces that pastes remove",
+      `\`define P(x) ${"x##".repeat(4_000)}a\n\`P(<%%>${" ".repeat(100_000)}<%%>)`,
+    ],
+    [
+      "errors in a macro body that macros build",
+      "`define MK(x) `define F(a,b) x\n" +
+        [1, 2, 3].map((i) => `\`define R${i}(x) ${"x ".repeat(i < 3 ? 80 : 10)}\n`).join("") +
+        "`MK(`R3(`R2(`R1(a##b))))\n`F(<,%%>)",
+    ],
+    ["calls that never end", "`define M(x) x\n" + "`M(".repeat(20_000)],
+  ])("stops at one limit: %s", (_name, text) => {
+    const result = run(text, { limits: { repeatedCharacters: 200_000 } });
+    const codes = result.diagnostics.map((d) => d.code);
+    expect(codes.indexOf("expansion-limit")).toBe(codes.length - 1);
+    expect(codes.length).toBeLessThan(20_000);
+  });
+  test("a limit message names the limit to raise", () => {
+    const text = "`define A 1234567890\n`define B\n`define C `B`B`B\n`A" + "`C".repeat(30);
+    for (const [limits, name] of [
+      [{ expandedCharacters: 8 }, "expandedCharacters"],
+      [{ repeatedCharacters: 8 }, "repeatedCharacters"],
+      [{ repeatedCharacters: 11 }, "repeatedCharacters"],
+    ] as const) {
+      const messages = run(text, { limits }).gaps.map((gap) => gap.message);
+      expect(messages.length).toBe(1);
+      expect(messages[0]).toContain("Raise " + name);
+    }
   });
   test("caps include recursion and expanded output", () => {
     const configuration = { ...config, includes: [{ from: "main", request: "self", to: "main" }] };

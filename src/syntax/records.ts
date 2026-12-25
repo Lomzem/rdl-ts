@@ -14,7 +14,17 @@ import type {
   EnumMemberNode,
 } from "./types.js";
 import { ExpressionBuilder } from "./expr-ast.js";
-import { nodes, token, child, firstToken, hasRecovery, unescape, type Ranges } from "./cst.js";
+import {
+  nodes,
+  token,
+  child,
+  clean,
+  firstToken,
+  targetName,
+  unescape,
+  type Ranges,
+} from "./cst.js";
+import type { Issues } from "./issues.js";
 const kinds: ComponentKind[] = ["reg", "regfile", "addrmap", "field", "signal", "mem"];
 const modifiers: Modifier[] = ["level", "posedge", "negedge", "bothedge", "nonsticky"];
 function storage(node: CstNode): Storage | undefined {
@@ -24,40 +34,16 @@ function storage(node: CstNode): Storage | undefined {
 function name(node: CstNode, key = "name") {
   return unescape(token(node, key)?.image ?? "");
 }
-function clean(text: string) {
-  return text
-    .replace(/\/\*[\s\S]*?\*\/|\/\/[^\r\n]*/gu, " ")
-    .replace(/\s+/gu, " ")
-    .trim();
-}
-
 export class Records {
-  private readonly issues: Diagnostic[];
   private readonly builder: ExpressionBuilder;
   constructor(
     private readonly text: string,
     private readonly ranges: Ranges,
+    private readonly issues: Issues,
     private readonly diagnostics: Diagnostic[],
+    private readonly readItem?: (start: number) => readonly SyntaxNode[] | undefined,
   ) {
     this.builder = new ExpressionBuilder(ranges);
-    this.issues = diagnostics.slice().sort((a, b) => (a.range?.start ?? 0) - (b.range?.start ?? 0));
-  }
-  private issuesIn(range: SourceRange, firstOnly = false) {
-    let low = 0,
-      high = this.issues.length;
-    while (low < high) {
-      const mid = Math.floor((low + high) / 2);
-      if ((this.issues[mid]?.range?.start ?? 0) < range.start) low = mid + 1;
-      else high = mid;
-    }
-    const result: Diagnostic[] = [];
-    for (let i = low; i < this.issues.length; i++) {
-      const d = this.issues[i];
-      if (!d?.range || d.range.start >= range.end) break;
-      result.push(d);
-      if (firstOnly) break;
-    }
-    return result;
   }
   private span(node: CstNode) {
     return this.ranges.node(node);
@@ -73,8 +59,9 @@ export class Records {
   private expression(node?: CstNode): ExpressionSyntax | undefined {
     if (!node) return;
     const range = this.span(node),
-      diagnostics = this.issuesIn(range);
-    const ast = hasRecovery(node) || diagnostics.length ? undefined : this.builder.build(node);
+      diagnostics = [...this.issues.within(range)];
+    const ast =
+      this.ranges.recovered.has(node) || diagnostics.length ? undefined : this.builder.build(node);
     if (!ast && !diagnostics.length) {
       const d: Diagnostic = {
         code: "syntax.expression",
@@ -97,7 +84,7 @@ export class Records {
       range,
       nameRange: this.tokenRange(t),
       bodyRange,
-      recovered: hasRecovery(node) || this.issuesIn(range, true).length > 0,
+      recovered: this.ranges.recovered.has(node) || this.issues.any(range),
       children: [],
     };
   }
@@ -168,6 +155,11 @@ export class Records {
   items(parent: CstNode): SyntaxNode[] {
     const result: SyntaxNode[] = [];
     for (const item of nodes(parent, "item")) {
+      const read = this.readItem?.(this.span(item).start);
+      if (read) {
+        for (const node of read) result.push(node);
+        continue;
+      }
       const statement = child(item, "statement");
       const node =
         statement &&
@@ -177,7 +169,8 @@ export class Records {
       const previous = this.diagnostics.length;
       const decoded = node ? this.decode(node, this.span(item)) : [];
       const recovered =
-        hasRecovery(item) || this.diagnostics.slice(previous).some((d) => d.severity === "error");
+        this.ranges.recovered.has(item) ||
+        this.diagnostics.slice(previous).some((d) => d.severity === "error");
       if (!decoded.length)
         result.push({ ...this.base(item), kind: "unknown", text: this.raw(item), recovered: true });
       for (const record of decoded)
@@ -368,7 +361,7 @@ export class Records {
       targetAst,
       targetRange,
       target: targetRange
-        ? clean(this.text.slice(targetRange.start, targetRange.end)).replace(/[\s\\]/gu, "")
+        ? targetName(this.text.slice(targetRange.start, targetRange.end))
         : undefined,
       modifier: modifiers.find((m) => m === modifier),
       expression: this.expression(child(node, "expression")),

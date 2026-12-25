@@ -1,13 +1,52 @@
-import { CstParser, tokenMatcher, type TokenType, type CstNode } from "chevrotain";
+import {
+  CstParser,
+  defaultParserErrorProvider,
+  EOF,
+  tokenMatcher,
+  type CstNode,
+  type IParserErrorMessageProvider,
+  type TokenType,
+} from "chevrotain";
 import { vocabulary as tokens } from "./tokens.js";
+/** Returns the offset of the last token in the well-formed item at an offset, or undefined. */
+export type ItemReader = (start: number) => number | undefined;
+const LONGEST_SEARCH = 2_000;
+/** Counts the errors, because the parser recovers from each one slowly and with a deeper call stack. */
+class Messages implements IParserErrorMessageProvider {
+  left = 0;
+  stop?: () => void;
+  private next() {
+    if (--this.left === 0) this.stop?.();
+    return defaultParserErrorProvider;
+  }
+  buildMismatchTokenMessage: IParserErrorMessageProvider["buildMismatchTokenMessage"] = (options) =>
+    this.next().buildMismatchTokenMessage(options);
+  buildNotAllInputParsedMessage: IParserErrorMessageProvider["buildNotAllInputParsedMessage"] = (
+    options,
+  ) => this.next().buildNotAllInputParsedMessage(options);
+  buildNoViableAltMessage: IParserErrorMessageProvider["buildNoViableAltMessage"] = (options) =>
+    this.next().buildNoViableAltMessage(options);
+  buildEarlyExitMessage: IParserErrorMessageProvider["buildEarlyExitMessage"] = (options) =>
+    this.next().buildEarlyExitMessage(options);
+}
 class RdlParser extends CstParser {
-  constructor() {
+  /** Reads well-formed items while this parser recovers from the errors around them. */
+  readItem?: ItemReader;
+  constructor(readonly messages = new Messages()) {
     super(tokens().vocabulary, {
+      errorMessageProvider: messages,
       recoveryEnabled: true,
       nodeLocationTracking: "onlyOffset",
       maxLookahead: 3,
     });
     this.performSelfAnalysis();
+    messages.stop = () => {
+      while (this.LA(1).tokenType !== EOF) this.SKIP_TOKEN();
+    };
+  }
+  /** Recovery from one error looks for a token to continue at, and must not read the whole input. */
+  protected override LA(offset: number) {
+    return super.LA(offset > LONGEST_SEARCH ? Infinity : offset);
   }
   private is(token: TokenType, offset = 1): boolean {
     return tokenMatcher(this.LA(offset), token);
@@ -31,7 +70,18 @@ class RdlParser extends CstParser {
   document = this.RULE("document", () => {
     this.MANY(() => this.SUBRULE(this.item));
   });
+  private takeItem() {
+    const first = this.LA(1);
+    const last = this.RECORDING_PHASE ? undefined : this.readItem?.(first.startOffset);
+    if (last === undefined) return false;
+    this.CONSUME(first.tokenType);
+    if (first.startOffset === last) return true;
+    while (this.LA(1).startOffset < last) this.SKIP_TOKEN();
+    this.CONSUME2(this.LA(1).tokenType);
+    return true;
+  }
   item = this.RULE("item", () => {
+    if (this.takeItem()) return;
     this.OR([
       ...tokens().opaque.map((token) => ({ ALT: () => this.CONSUME(token, { LABEL: "opaque" }) })),
       {

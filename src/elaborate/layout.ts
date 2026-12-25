@@ -1,8 +1,8 @@
 import type { ComponentKind } from "../source/index.js";
-import { integerValue } from "../values/index.js";
-import { builtin, flag, int, member, type Session } from "./session.js";
+import { bitLength, integerValue } from "../values/index.js";
+import { builtin, flag, int, member, writable, type Session } from "./session.js";
 import { numberOf } from "./expressions.js";
-import { setWidth } from "./assignments.js";
+import { derivedTrue, setProperty, setWidth } from "./assignments.js";
 import { checkFields, checkAddresses } from "./overlap.js";
 import type { Draft } from "./types.js";
 const allowed: Record<ComponentKind, ComponentKind[]> = {
@@ -13,9 +13,12 @@ const allowed: Record<ComponentKind, ComponentKind[]> = {
   mem: ["reg", "signal"],
   signal: [],
 };
+const isField = (d: Draft) => d.kind === "field";
+const isAddressable = (d: Draft) => d.kind !== "field" && d.kind !== "signal";
+const product = (a: bigint, b: bigint) => a * b;
 const power = (n: bigint) => n > 0n && (n & (n - 1n)) === 0n;
 function ceiling(n: bigint) {
-  return n <= 1n ? 1n : 1n << BigInt((n - 1n).toString(2).length);
+  return n <= 1n ? 1n : 1n << BigInt(bitLength(n - 1n));
 }
 function firstField(d: Draft): Draft | undefined {
   for (const child of d.children) {
@@ -35,17 +38,16 @@ function bitOrder(run: Session, d: Draft, inherited: boolean) {
       right = numberOf(run, first.parent.scope, range.lsb);
     if (left !== undefined && right !== undefined && left !== right) inherited = left < right;
   }
-  d.properties[inherited ? "msb0" : "lsb0"] = {
-    state: "known",
-    origin: "derived",
-    value: { kind: "boolean", value: true },
-  };
+  setProperty(d, inherited ? "msb0" : "lsb0", derivedTrue);
   return inherited;
 }
-function position(run: Session, d: Draft, f: Draft, next: bigint, msb0: boolean) {
+function fieldRange(run: Session, d: Draft, f: Draft) {
   const range = f.syntax.kind === "instance" ? f.syntax.bitRange : undefined;
-  const left = numberOf(run, d.scope, range?.msb),
-    right = numberOf(run, d.scope, range?.lsb);
+  const left = range && numberOf(run, d.scope, range.msb);
+  return { left, right: range && numberOf(run, d.scope, range.lsb) };
+}
+function position(run: Session, d: Draft, f: Draft, next: bigint, msb0: boolean) {
+  const { left, right } = f.plainRange ?? fieldRange(run, d, f);
   const width = int(f, "fieldwidth", 1n);
   if (left !== undefined && right !== undefined) {
     f.msb = left;
@@ -63,9 +65,10 @@ function position(run: Session, d: Draft, f: Draft, next: bigint, msb0: boolean)
     run.report("field.bounds", "Field lies outside its register.", f.syntax.range);
   const access = int(d, "accesswidth");
   if (
+    writable.has(member(f, "sw")) &&
     access > 0n &&
-    low / access !== high / access &&
-    ["w", "rw", "wr", "w1", "rw1"].includes(member(f, "sw"))
+    (low < 0n || high >= access) &&
+    low / access !== high / access
   )
     run.report(
       "field.accesswidth",
@@ -90,9 +93,13 @@ function registerLayout(run: Session, d: Draft, msb0: boolean) {
       d.declaration.range,
     );
   if (d.properties.accesswidth?.state === "unset")
-    d.properties.accesswidth = { state: "known", origin: "derived", value: integerValue(width) };
+    setProperty(d, "accesswidth", {
+      state: "known",
+      origin: "derived",
+      value: integerValue(width),
+    });
   d.size = width / 8n;
-  const fields = d.children.filter((c) => c.kind === "field");
+  const fields = d.children.filter(isField);
   let next = msb0 ? width - 1n : 0n;
   for (const field of fields) next = position(run, d, field, next, msb0);
   checkFields(run, fields);
@@ -140,14 +147,14 @@ function boundary(child: Draft, mode: string) {
   return ceiling(child.size);
 }
 function container(run: Session, d: Draft, mode: string, alignment: bigint) {
-  const items = d.children.filter((c) => c.kind !== "field" && c.kind !== "signal");
+  const items = d.children.filter(isAddressable);
   let next = 0n;
   const virtual = d.kind === "mem",
     bridge = flag(d, "bridge");
   for (const child of items) {
     const syntax = child.syntax;
     if (syntax.kind !== "instance") continue;
-    const count = child.dimensions.reduce((a, b) => a * b, 1n);
+    const count = child.dimensions.length ? child.dimensions.reduce(product) : 1n;
     const stride = numberOf(run, d.scope, syntax.stride) ?? child.size;
     if (stride < child.size)
       run.report(

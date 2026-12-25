@@ -1,6 +1,6 @@
-import { DEFAULT_LIMITS } from "../source/index.js";
 import { flag, member, type Session } from "./session.js";
 import type { Draft } from "./types.js";
+const MAX_ADDRESS_OVERLAPS = 10_000;
 interface Interval {
   start: bigint;
   end: bigint;
@@ -9,6 +9,17 @@ interface Interval {
 function compare(a: Interval, b: Interval) {
   return Number(a.start - b.start);
 }
+/** True if each item starts after the one before it. Such items need no search for overlaps. */
+function ascending(items: readonly Draft[], fields: boolean) {
+  let last: Draft | undefined;
+  for (const item of items) {
+    if (fields && item.lsb > item.msb) return false;
+    if (last && (fields ? item.lsb <= last.msb : item.address < last.address + last.occupiedSize))
+      return false;
+    last = item;
+  }
+  return true;
+}
 function report(run: Session, code: string, current: Interval, other: Interval) {
   run.report(
     code,
@@ -16,7 +27,8 @@ function report(run: Session, code: string, current: Interval, other: Interval) 
     current.item.syntax.range,
   );
 }
-export function checkFields(run: Session, fields: Draft[]) {
+export function checkFields(run: Session, fields: readonly Draft[]) {
+  if (ascending(fields, true)) return;
   const intervals = fields.map((item) => ({
     item,
     start: item.lsb < item.msb ? item.lsb : item.msb,
@@ -55,8 +67,8 @@ function registerAccess(item: Draft) {
 }
 export function checkAddresses(run: Session, parent: Draft, items: Draft[]) {
   const memory = parent.kind === "mem";
-  const limit = run.input.limits?.instances ?? DEFAULT_LIMITS.instances;
-  if (run.addressOverlaps > limit) return;
+  if (run.addressOverlaps > MAX_ADDRESS_OVERLAPS) return;
+  if (ascending(items, false)) return;
   const intervals = items.map((item) => ({
     item,
     access: memory ? undefined : registerAccess(item),
@@ -74,7 +86,7 @@ export function checkAddresses(run: Session, parent: Draft, items: Draft[]) {
       if (!memory && (primary(current.item) === prior.item || primary(prior.item) === current.item))
         continue;
       if (current.access && prior.access && current.access !== prior.access) continue;
-      if (++run.addressOverlaps > limit) {
+      if (++run.addressOverlaps > MAX_ADDRESS_OVERLAPS) {
         run.report(
           "resource.overlaps",
           "Address overlap diagnostic limit exceeded.",

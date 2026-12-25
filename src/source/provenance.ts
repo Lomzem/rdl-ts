@@ -1,7 +1,10 @@
+import { freezeNew } from "./common.js";
 import { locateOffset, type LineIndex, type SourceRange } from "./text.js";
 export interface SourceProvenance {
   readonly range: SourceRange;
+  /** True if a macro produced some part of the range. */
   readonly generated: boolean;
+  /** The macro calls, macro definitions and includes that the start of the range comes from. */
   readonly chain?: readonly SourceRange[];
   readonly logical?: { readonly file: string; readonly line: number };
 }
@@ -16,6 +19,8 @@ export interface ExpansionOrigin {
 export interface ProvenanceIndex {
   readonly origins: readonly ExpansionOrigin[];
   readonly lines?: LineIndex;
+  /** For each origin, the first origin from there on that a macro produced. */
+  readonly nextGenerated: readonly number[];
 }
 export function createProvenanceIndex(
   origins: readonly ExpansionOrigin[],
@@ -32,7 +37,13 @@ export function createProvenanceIndex(
       return;
     end = o.end;
   }
-  return { origins: Object.freeze([...origins]), lines };
+  const nextGenerated = origins.map(() => origins.length);
+  let next = origins.length;
+  for (let i = origins.length - 1; i >= 0; i--) {
+    if (origins[i]?.generated) next = i;
+    nextGenerated[i] = next;
+  }
+  return { origins: Object.freeze([...origins]), lines, nextGenerated };
 }
 function firstAfter({ origins }: ProvenanceIndex, offset: number) {
   let low = 0,
@@ -55,20 +66,19 @@ export function provenanceForRange(
 ): SourceProvenance {
   const { start, end } = range;
   const atEnd = start === index.origins.at(-1)?.end;
-  let i = atEnd ? index.origins.length - 1 : firstAfter(index, start);
+  const i = atEnd ? index.origins.length - 1 : firstAfter(index, start);
   const first = index.origins[i];
-  if (!first || first.start > start) return { range: { documentId, start, end }, generated: false };
-  const chain = new Map<string, SourceRange>();
-  let generated = first.generated,
-    last = first;
-  for (; i < index.origins.length; i++) {
-    const origin = index.origins[i];
-    if (!origin || origin.start >= end) break;
-    last = origin;
-    generated ||= origin.generated;
-    for (const link of origin.chain ?? [])
-      chain.set(`${link.documentId}:${link.start}:${link.end}`, link);
+  if (!first || first.start > start)
+    return freezeNew({ range: { documentId, start, end }, generated: false });
+  if (!first.generated && !first.chain && !first.logical && end <= first.end) {
+    const shift = first.source.start - first.start;
+    const source = { documentId: first.source.documentId, start: start + shift, end: end + shift };
+    const range = Object.freeze(source);
+    return Object.freeze({ range, generated: false, logical: undefined, chain: undefined });
   }
+  const last = index.origins[Math.max(i, firstAfter(index, end - 1))] ?? first;
+  const generated =
+    first.generated || (index.origins[index.nextGenerated[i] ?? 0]?.start ?? end) < end;
   const physicalStart = first.source.start + start - first.start;
   const physicalEnd = last.source.start + Math.min(end, last.end) - last.start;
   const sameFile =
@@ -90,10 +100,10 @@ export function provenanceForRange(
       (locateOffset(index.lines, first.start)?.line ?? 0);
     logical = { file: logical.file, line: logical.line + delta };
   }
-  return {
+  return freezeNew({
     range: physical,
     generated,
     logical,
-    chain: chain.size ? [...chain.values()] : undefined,
-  };
+    chain: first.chain,
+  });
 }

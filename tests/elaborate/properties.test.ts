@@ -129,13 +129,11 @@ test("lookup matches a byte scan of all registers, array elements, holes and ali
   );
 });
 
-test("dense collisions report a gap when pair diagnostics exceed the instance limit", () => {
-  const body = Array.from({ length: 7 }, (_, i) => "Word ctrl" + i + " @0;").join("");
-  const report = compile("reg Word {field {} data;};addrmap top {" + body + "};", {
-    limits: { instances: 15 },
-  });
+test("dense collisions report at most 10,000 overlaps and a gap", () => {
+  const body = Array.from({ length: 142 }, (_, i) => "Word ctrl" + i + " @0;").join("");
+  const report = compile("reg Word {field {} data;};addrmap top {" + body + "};");
   assert(report.status === "partial");
-  assert.equal(report.diagnostics.filter((d) => d.code === "address.overlap").length, 15);
+  assert.equal(report.diagnostics.filter((d) => d.code === "address.overlap").length, 10_000);
   assert.deepEqual(
     report.gaps.map((gap) => gap.code),
     ["resource.overlaps"],

@@ -1,12 +1,13 @@
-import { DEFAULT_LIMITS } from "../source/index.js";
+import { none } from "../source/index.js";
 import type { ComponentNode, InstanceNode, SyntaxNode, ExpressionSyntax } from "../syntax/index.js";
-import type { RdlValue } from "../values/index.js";
-import { lookup, scope, typeName, type Session } from "./session.js";
+import { smallDecimal, type RdlValue } from "../values/index.js";
+import { COST, lookup, typeName, type Session } from "./session.js";
 import { audit, register, instancesOf } from "./declarations.js";
-import { defaults, bind, dynamic } from "./assignments.js";
+import { defaults, bind, bindConstants, dynamic } from "./assignments.js";
 import { evaluate, parseOption, indexExpression } from "./expressions.js";
 import { convert } from "./structs.js";
-import type { Draft, Scope } from "./types.js";
+import type { Draft } from "./types.js";
+import { Scope } from "./scope.js";
 
 function containsReference(v: RdlValue): boolean {
   if (v.kind === "array") return v.elements.some(containsReference);
@@ -14,15 +15,17 @@ function containsReference(v: RdlValue): boolean {
   return v.kind === "reference";
 }
 function parameters(run: Session, d: Draft, caller: Scope) {
-  const args = new Map<string, ExpressionSyntax>(),
-    params = d.declaration.parameters;
+  const params = d.declaration.parameters,
+    given = d.syntax.kind === "instance" ? d.syntax.arguments : none;
   const overrides =
     !d.parent && d.kind === "addrmap" ? run.input.configuration.parameters : undefined;
+  if (!params.length && !given.length && !overrides) return;
+  const args = new Map<string, ExpressionSyntax>();
   const names = new Set(params.map((p) => p.name));
   for (const key of Object.keys(overrides ?? {}))
     if (!names.has(key))
       run.report("configuration.parameter", "Unknown top parameter '" + key + "'.");
-  for (const a of d.syntax.kind === "instance" ? d.syntax.arguments : []) {
+  for (const a of given) {
     if (!names.has(a.name))
       run.report("parameter.unknown", "Unknown parameter '" + a.name + "'.", a.range);
     if (args.has(a.name))
@@ -30,6 +33,7 @@ function parameters(run: Session, d: Draft, caller: Scope) {
     args.set(a.name, a.value);
   }
   for (const p of params) {
+    run.declare(p.name);
     const arg = args.get(p.name);
     const override = overrides && Object.hasOwn(overrides, p.name) ? overrides[p.name] : undefined;
     const range = override === undefined ? (arg ?? p).range : undefined;
@@ -47,17 +51,28 @@ function parameters(run: Session, d: Draft, caller: Scope) {
       continue;
     }
     const converted = convert(run, d.scope, p.type, v, range, origin);
-    if (converted) d.scope.parameters.set(p.name, converted);
+    if (converted) {
+      d.scope.setParameter(p.name, converted);
+    }
   }
 }
 function auditUnused(run: Session, s: Scope, nodes: readonly SyntaxNode[]) {
   for (const node of nodes) {
     if (node.kind !== "component" || run.instantiated.has(node)) continue;
-    const inner = scope(s);
+    const inner = new Scope(s);
     register(run, inner, node.body);
     audit(run, inner, node.body, node);
     auditUnused(run, inner, node.body);
   }
+}
+function plainRange(run: Session, syntax: InstanceNode | ComponentNode) {
+  const range = syntax.kind === "instance" ? syntax.bitRange : undefined;
+  const msb = range?.msb.ast,
+    lsb = range?.lsb.ast;
+  if (msb?.kind !== "number" || lsb?.kind !== "number") return;
+  const left = smallDecimal(msb.raw, run.input.limits)?.value,
+    right = smallDecimal(lsb.raw, run.input.limits)?.value;
+  if (left !== undefined && right !== undefined) return { left, right };
 }
 function instantiate(
   run: Session,
@@ -65,10 +80,10 @@ function instantiate(
   syntax: InstanceNode | ComponentNode,
   caller: Scope,
 ): Draft | undefined {
-  if (++run.count > (run.input.limits?.instances ?? DEFAULT_LIMITS.instances)) {
-    run.report("resource.instances", "Instance analysis limit exceeded.", syntax.range, true);
-    return;
-  }
+  const { body } = decl;
+  const cost =
+    COST.instance + decl.parameters.length * COST.parameter + body.length * COST.statement;
+  if (!run.spend(cost, syntax.range, 1)) return;
   if (run.building.size >= 128) {
     run.report(
       "resource.instantiation-depth",
@@ -83,14 +98,17 @@ function instantiate(
     return;
   }
   run.building.add(decl);
-  run.instantiated.add(decl);
+  const known = run.instantiated.size;
+  if (run.instantiated.add(decl).size === known) run.repeated.add(decl);
+  if (!syntax.name) run.declare("top");
   const parent = caller.owner,
     kind = decl.componentKind,
     name = syntax.name ?? "top";
-  const nameOfType = typeName(decl) ?? "";
+  const declared = typeName(decl),
+    nameOfType = declared ?? "";
   const definition =
-    (decl.anonymous && caller.anonymous.get(nameOfType)) || lookup(caller, nameOfType);
-  const local = scope(definition?.scope ?? caller),
+    (decl.anonymous && caller.name(nameOfType)?.anonymous) || lookup(caller, nameOfType);
+  const local = new Scope(definition?.scope ?? caller),
     path = parent ? parent.path + "." + name : name;
   const storage = syntax.storage ?? decl.storage;
   const external = storage
@@ -104,10 +122,17 @@ function instantiate(
     scope: local,
     declaration: decl,
     syntax,
+    source: run.provenance(syntax.range),
+    definition: run.provenance(decl.range),
+    typeName: declared,
+    bound: 0,
+    settled: false,
+    plainRange: plainRange(run, syntax),
     external,
     properties: defaults(kind, name),
-    children: [],
-    dimensions: [],
+    assigned: [],
+    children: none,
+    dimensions: none,
     address: 0n,
     size: 0n,
     occupiedSize: 0n,
@@ -115,22 +140,23 @@ function instantiate(
     lsb: 0n,
   };
   local.owner = d;
-  run.paths.set(path, d);
+  run.paths.add(d);
   if (syntax.kind === "instance" && syntax.alias) {
     d.alias = syntax.alias;
     d.primary = run.paths.get((parent ? parent.path + "." : "") + syntax.alias);
     if (!storage && d.primary) d.external = d.primary.external;
   }
   parameters(run, d, caller);
-  register(run, local, decl.body);
-  audit(run, local, decl.body);
-  d.children = children(run, local, decl.body);
-  auditUnused(run, local, decl.body);
+  register(run, local, body);
+  audit(run, local, body);
+  bindConstants(run, d);
+  d.children = children(run, local, body);
+  auditUnused(run, local, body);
   run.building.delete(decl);
   return d;
 }
 function children(run: Session, s: Scope, nodes: readonly SyntaxNode[]) {
-  const result: Draft[] = [];
+  let result: Draft[] | undefined;
   for (const node of nodes) {
     for (const inst of instancesOf(node)) {
       const decl = node.kind === "component" ? node : lookup(s, inst.typeName)?.node;
@@ -140,33 +166,35 @@ function children(run: Session, s: Scope, nodes: readonly SyntaxNode[]) {
         continue;
       }
       const d = instantiate(run, decl, inst, s);
-      if (d) result.push(d);
+      if (d) (result ??= []).push(d);
     }
   }
-  return result;
+  return result ?? none;
 }
 function properties(run: Session, d: Draft, caller: Scope) {
-  bind(run, d, caller);
+  if (!d.settled) bind(run, d, caller);
   for (const child of d.children) properties(run, child, d.scope);
+  if (d.settled) return;
   for (const node of d.declaration.body)
     if (node.kind === "assignment" && node.dynamic) dynamic(run, d.scope, node);
 }
 export function build(run: Session, nodes: readonly SyntaxNode[]) {
-  const roots = children(run, run.root, nodes);
+  const roots = [...children(run, run.root, nodes)];
   const top = run.input.configuration.top;
   const selected =
     top === undefined
       ? [...nodes].reverse().find((n) => n.kind === "component" && n.componentKind === "addrmap")
       : lookup(run.root, top)?.node;
   if (!selected) {
-    if (top !== undefined && run.root.instances.has(top))
+    if (top !== undefined && run.root.name(top)?.instance)
       run.report("configuration.top-kind", "The top must be an address map.");
     else if (top !== undefined) run.report("top.unknown", "Unknown top '" + top + "'.");
-    else if (!roots.length && !run.diagnostics.some((d) => d.severity === "error"))
+    else if (!roots.length && ![...run.diagnostics.values()].some((d) => d.severity === "error"))
       run.report("top.missing", "No address map is available.");
   } else if (selected.kind !== "component" || selected.componentKind !== "addrmap")
     run.report("configuration.top-kind", "The top must be an address map.", selected.range);
   else {
+    if (roots.some((d) => d.name === (selected.name ?? "top"))) run.paths.markAmbiguous();
     const d = instantiate(run, selected, selected, run.root);
     if (d) roots.push(d);
   }

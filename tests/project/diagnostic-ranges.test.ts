@@ -14,10 +14,12 @@ const valid = [
 ];
 
 function checkRanges(value: unknown, files: Readonly<Record<string, string>>) {
-  const pending = [value];
+  const pending = [value],
+    seen = new Set<unknown>();
   while (pending.length) {
     const item = pending.pop();
-    if (!item || typeof item !== "object") continue;
+    if (!item || typeof item !== "object" || seen.has(item)) continue;
+    seen.add(item);
     if ("documentId" in item && "start" in item && "end" in item) {
       const { documentId, start, end } = item;
       assert(
@@ -34,9 +36,9 @@ function compileWithLibrary(text: string) {
 }
 function check(text: string) {
   checkRanges(parseDocument(text, "main.rdl"), { "main.rdl": text });
-  const { diagnostics, ...analysis } = compileWithLibrary(text);
-  const gaps = "gaps" in analysis ? analysis.gaps : [];
-  checkRanges([diagnostics, gaps], { "main.rdl": text, lib: LIBRARY });
+  const analysis = compileWithLibrary(text);
+  const roots = analysis.status === "failed" ? [] : analysis.map.roots;
+  checkRanges([analysis, roots], { "main.rdl": text, lib: LIBRARY });
   const expression = parseExpression(text);
   if (!expression.ok) checkRanges(expression.error, { expression: text });
 }
@@ -66,11 +68,18 @@ test.each([
   const { diagnostics } = parseDocument(marked.replace("^", ""));
   expect(positions(diagnostics, "syntax.expression")).toContainEqual([gap, gap]);
 });
-test("truncated and corrupted sources report ranges inside their files", async () => {
-  for (const text of valid) {
-    assert.equal(compileWithLibrary(text).status, "valid");
-    for (let end = 0; end <= text.length; end++) check(text.slice(0, end));
-  }
+test.each(['addrmap top { name = "abc', "addrmap top { reg { field {} f["])(
+  "a value cut off by the end of the file is one syntax error: %s",
+  (text) => {
+    const errors = parseDocument(text).diagnostics.filter((d) => d.range?.start === text.length);
+    expect(errors.map((d) => d.code)).toEqual(["syntax.parse"]);
+  },
+);
+test.each(valid)("each truncated source finishes with every range inside its file: %#", (text) => {
+  assert.equal(compileWithLibrary(text).status, "valid");
+  for (let end = 0; end <= text.length; end++) check(text.slice(0, end));
+});
+test("corrupted sources finish with every range inside their files", async () => {
   const junk = fc.constantFrom(
     ..."{ } ( ) [ ] ; = @ , \" ' ` /* :: -> <% `endif \0 \ud800".split(" "),
     "",

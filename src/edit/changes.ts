@@ -1,5 +1,5 @@
 import { err, ok, type SourceRange, type Result, type Diagnostic } from "../source/index.js";
-import { documentOfNode, type SyntaxNode } from "../syntax/index.js";
+import { hasNode, type SyntaxNode } from "../syntax/index.js";
 import type { Project, SourceDocument } from "../project/index.js";
 import type { Analysis } from "../map/index.js";
 import type { TextEdit, EditError } from "./types.js";
@@ -43,9 +43,8 @@ export class Changes {
     this.configurations = project.configurations.map((c) => ({ ...c, roots: [...c.roots] }));
   }
   lookup(node: SyntaxNode): Outcome<SourceDocument> {
-    const parsed = documentOfNode(node);
-    const doc = parsed && this.documents.get(parsed.id);
-    if (!doc || doc.parsed !== parsed)
+    const doc = this.documents.get(node?.documentId);
+    if (!doc || !hasNode(doc, node))
       return failure("stale-target", "Select a node from the current project.");
     if (!doc.writable) return failure("read-only", "Read-only document: " + doc.id);
     if (node.recovered)

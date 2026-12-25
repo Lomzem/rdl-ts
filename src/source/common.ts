@@ -20,22 +20,48 @@ export interface CoverageGap {
 export interface Limits {
   readonly includeDepth: number;
   readonly expandedCharacters: number;
+  /**
+   * The part of `expandedCharacters` that macros and files included more than once can use. A small
+   * input can multiply such text.
+   */
+  readonly repeatedCharacters: number;
   readonly instances: number;
+  /**
+   * The number of `instances` that types can multiply a small source into. A larger source permits
+   * more, and long parameter lists, defaults and expressions permit less.
+   */
+  readonly repeatedInstances: number;
   readonly syntaxDepth: number;
   readonly expressionWork: number;
   readonly bitWidth: number;
 }
 export const DEFAULT_LIMITS: Limits = Object.freeze({
   includeDepth: 64,
-  expandedCharacters: 2_000_000,
-  instances: 100_000,
+  expandedCharacters: 32_000_000,
+  repeatedCharacters: 1_000_000,
+  instances: 600_000,
+  repeatedInstances: 200_000,
   syntaxDepth: 64,
   expressionWork: 8_000_000,
   bitWidth: 1_000_000,
 });
+export const none: readonly never[] = Object.freeze([]);
 export function nullRecord<V>(): Record<string, V> {
   const empty: (prototype: null) => Record<string, V> = Object.create;
   return empty(null);
+}
+/** Freezes a value that contains only new objects and objects that are already deeply frozen. */
+export function freezeNew<T>(value: T): T {
+  if (Object.isFrozen(value)) return value;
+  const pending: unknown[] = [value];
+  while (pending.length) {
+    const current = pending.pop();
+    if (!current || typeof current !== "object" || Object.isFrozen(current)) continue;
+    Object.freeze(current);
+    const children: unknown[] = Object.values(current);
+    for (const child of children) pending.push(child);
+  }
+  return value;
 }
 export function deepFreeze<T>(value: T): T {
   const pending: unknown[] = [value];

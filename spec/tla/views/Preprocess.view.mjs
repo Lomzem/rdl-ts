@@ -7,6 +7,8 @@ const labels = {
   last: "Inside the fallback",
   pop: "Back in the outer branch",
   emit: "Writing source segments",
+  read: "Reading nested macro calls",
+  repeat: "Repeating one line",
   done: "Expansion finished",
 };
 const actions = {
@@ -19,6 +21,14 @@ const actions = {
   Endif: "close the inner block",
   Close: "close the outer block",
   Process: "scan text with embedded Perl",
+  Expand: "scan text with two macro calls",
+  Call: "scan text with nested empty macros",
+  ReadCall: "read a macro body and its result",
+  ReadEnd: "finish or report the work limit",
+  Skip: "scan includes of a skipped file",
+  Undefined: "scan calls of an undefined macro",
+  Repeat: "process the next line",
+  RepeatEnd: "finish or report the work limit",
   AppendChunk: "append a segment within budget",
   Finish: "return text and diagnostics",
   Done: "keep the result",
@@ -29,6 +39,10 @@ export function state({ s }) {
     if (v.kind === "include")
       return v.rejected ? "Include limit reached" : "Included text returned";
     if (v.kind === "branch") return v.output ? "One branch emitted" : "Outer branch inactive";
+    if (v.kind === "macro") return v.length === 7 ? "Macros expanded" : "Text limit reached";
+    if (v.kind === "read") return v.complete ? "Nested macros read" : "Work limit reached";
+    if (v.kind === "skip") return v.complete ? "Skipped files read" : "Work limit reached";
+    if (v.kind === "error") return v.complete ? "Errors reported" : "Work limit reached";
     return "Embedded Perl reported";
   }
   return labels[s.phase];

@@ -8,12 +8,13 @@ import {
 import {
   evaluateExpression,
   integerValue,
+  smallDecimal,
   type RdlValue,
   type EnumMemberValue,
 } from "../values/index.js";
-import { lookup, identifier, instancePath, type Session } from "./session.js";
+import { COST, lookup, identifier, instancePath, type Session } from "./session.js";
 import { convert, literal, members } from "./structs.js";
-import type { Scope } from "./types.js";
+import type { Scope } from "./scope.js";
 
 export function parseOption(run: Session, text: string) {
   const parsed = parseExpression(text, run.input.limits);
@@ -44,6 +45,7 @@ export function enumeration(run: Session, s: Scope, node: EnumNode) {
     run.report("expression.cycle", "Circular or deeply nested enumeration.", node.range);
     return;
   }
+  if (!run.spend(node.members.length * COST.value, node.range)) return;
   run.evaluating.add(node);
   let next = 0n;
   const items: EnumMemberValue[] = [],
@@ -65,7 +67,7 @@ export function enumeration(run: Session, s: Scope, node: EnumNode) {
     items.push({ name: m.name, value: v.value, width: v.width });
   }
   const result = { name: node.name, members: items, source: run.provenance(node.range) };
-  s.enums.set(node.name, result);
+  s.setEnum(result);
   enumProperties(run, s, node);
   run.evaluating.delete(node);
   return result;
@@ -90,19 +92,36 @@ export function evaluate(
   physical = true,
   expected?: string,
 ) {
-  if (!ast) return;
+  if (!ast || run.exhausted) return;
+  const decimal = ast.kind === "number" ? smallDecimal(ast.raw, run.input.limits) : undefined;
+  if (decimal) return decimal;
+  if (ast.kind === "number" || ast.kind === "boolean" || ast.kind === "string") {
+    const constant = evaluateExpression(ast, run.input);
+    if (constant.ok) return constant.value;
+  }
+  return evaluateInScope(run, s, ast, physical, expected);
+}
+/** Apart from `evaluate`, because its closures cost more than most constants. */
+function evaluateInScope(
+  run: Session,
+  s: Scope,
+  ast: ExpressionNode,
+  physical: boolean,
+  expected?: string,
+) {
   const typeOnly = expected === "enumtype" && ast.kind === "identifier";
   if (physical) indexExpression(run, s, ast, 0, typeOnly);
   let runtime = false;
   const result = evaluateExpression(ast, {
     limits: run.input.limits,
+    spend: (steps, bits) => run.spend(steps * COST.step + bits * COST.bit),
     resolve: (name, qualifier = false) => {
       const v = resolve(run, s, name, qualifier || typeOnly);
       runtime ||= v?.kind === "reference";
       return v;
     },
     struct: (name, fields) => literal(run, s, name, fields, physical ? ast.range : undefined),
-    hasMember: (name, key) => members(s, name).has(key),
+    hasMember: (name, key) => members(run, s, name).has(key),
   });
   if (result.ok) return result.value;
   const { message, range } = result.error;
@@ -183,14 +202,14 @@ export function indexExpression(
       const m =
         node?.kind === "enum"
           ? node.members.find((item) => item.name === ast.name)
-          : members(s, type).get(ast.name);
+          : members(run, s, type).get(ast.name);
       if (m) run.reference(ast.name, identifier(m), ast.nameRange);
       if (m?.kind === "structMember") return { type: m.memberType };
       break;
     }
     case "struct": {
       indexName(run, s, ast.typeName, ast.typeRange, true);
-      const fields = members(s, ast.typeName);
+      const fields = members(run, s, ast.typeName);
       for (const entry of ast.entries) {
         const m = fields.get(entry.name);
         if (m) run.reference(m.name, identifier(m), entry.range);

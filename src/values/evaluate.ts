@@ -33,10 +33,11 @@ function shapeOf(v: RdlValue): Shape {
 }
 const comparison = ["==", "!=", "<", ">", "<=", ">=", "&&", "||"];
 const leftSized = ["**", "<<", ">>"];
+const leaves = new Set<ExpressionNode["kind"]>(["number", "boolean", "string", "identifier"]);
 class Evaluator {
   readonly budget: Budget;
-  private readonly cache = new WeakMap<ExpressionNode, Map<number, Evaluation>>();
-  private readonly shapes = new WeakMap<ExpressionNode, Inference>();
+  private cache?: Map<ExpressionNode, Map<number, Evaluation>>;
+  private shapes?: Map<ExpressionNode, Inference>;
   constructor(readonly ctx: ExpressionContext) {
     this.budget = new Budget(ctx.limits);
   }
@@ -49,6 +50,9 @@ class Evaluator {
       node.kind !== "parenthesized"
     )
       width = 0;
+    if (!depth && leaves.has(node.kind))
+      return this.checked(node, width, depth, typeOnly) ?? resource();
+    this.cache ??= new Map();
     let byWidth = this.cache.get(node);
     if (!byWidth) {
       byWidth = new Map();
@@ -57,24 +61,25 @@ class Evaluator {
     const key = typeOnly ? -1 : width;
     const cached = byWidth.get(key);
     if (cached) return cached;
+    const result = this.checked(node, width, depth, typeOnly);
+    if (result) byWidth.set(key, result);
+    return result ?? resource();
+  }
+  /** Undefined if the value does not fit in its own width. */
+  private checked(node: ExpressionNode, width: number, depth: number, typeOnly: boolean) {
     const computed = this.compute(node, width, depth + 1, typeOnly);
-    const result =
-      computed.ok || computed.error.range
-        ? computed
-        : err({ ...computed.error, range: node.range });
-    if (result.ok) {
-      const value = result.value;
-      if (value.kind === "integer" || value.kind === "enum") {
-        const bits = widthOf(value);
-        if (!this.budget.fits(bits) || value.value < 0n || value.value.toString(2).length > bits)
-          return resource();
-      }
+    if (!computed.ok)
+      return computed.error.range ? computed : err({ ...computed.error, range: node.range });
+    const value = computed.value;
+    if (value.kind === "integer" || value.kind === "enum") {
+      const bits = widthOf(value);
+      if (!this.budget.fits(bits) || value.value >> BigInt(bits) !== 0n) return;
     }
-    byWidth.set(key, result);
-    return result;
+    return computed;
   }
   private shape(node: ExpressionNode, depth: number): Inference {
     if (depth > 256 || !this.budget.spend(1)) return resource();
+    this.shapes ??= new Map();
     const cached = this.shapes.get(node);
     if (cached) return cached;
     const result = this.infer(node, depth + 1);
@@ -316,7 +321,9 @@ class Evaluator {
   }
 }
 export function evaluateExpression(expr: ExpressionNode, ctx: ExpressionContext = {}): Evaluation {
-  const result = new Evaluator(ctx).evaluate(expr);
+  const evaluator = new Evaluator(ctx);
+  const result = evaluator.evaluate(expr);
+  ctx.spend?.(evaluator.budget.steps, evaluator.budget.bits);
   if (result.ok) return result;
   return err({ ...result.error, range: result.error.range ?? expr.range });
 }

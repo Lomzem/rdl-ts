@@ -6,8 +6,8 @@ import {
   type RdlValue,
   type StructValue,
 } from "../values/index.js";
-import { componentKinds, identifier, lookup, type Session } from "./session.js";
-import type { Scope } from "./types.js";
+import { componentKinds, COST, identifier, lookup, type Session } from "./session.js";
+import type { Scope } from "./scope.js";
 
 export function memberType(m: StructMemberNode) {
   return m.memberType + (m.isArray ? "[]" : "");
@@ -50,9 +50,9 @@ export function checkType(
     range,
   );
 }
-export function members(s: Scope, type: string) {
+export function members(run: Session, s: Scope, type: string) {
   const fields = new Map<string, StructMemberNode>();
-  let found = lookup(s, type, true);
+  let found = run.exhausted ? undefined : lookup(s, type, true);
   const seen = new Set<StructNode>();
   while (found?.node.kind === "struct" && !seen.has(found.node)) {
     const { node } = found;
@@ -60,6 +60,7 @@ export function members(s: Scope, type: string) {
     for (const m of node.members) fields.set(m.name, m);
     found = node.base ? lookup(found.scope, node.base, true) : undefined;
   }
+  run.spend(fields.size * COST.statement);
   return fields;
 }
 export function checkStruct(
@@ -69,7 +70,7 @@ export function checkStruct(
   done: Set<StructNode>,
   chain = new Set<StructNode>(),
 ) {
-  if (done.has(node)) return;
+  if (done.has(node) || run.exhausted) return;
   if (chain.has(node))
     return run.report("struct.cycle", "Circular struct composition or inheritance.", node.range);
   if (chain.size >= 256)
@@ -83,7 +84,7 @@ export function checkStruct(
     else {
       run.use(node.base, identifier(base.node), node.baseRange);
       checkStruct(run, base.scope, base.node, done, chain);
-      for (const name of members(s, node.base).keys()) names.add(name);
+      for (const name of members(run, s, node.base).keys()) names.add(name);
     }
   }
   for (const m of node.members) {
@@ -115,7 +116,18 @@ export function convert(
   range?: SourceRange,
   origin = s,
 ) {
-  if (v.kind === "integer" && type.includes("|bit")) type = "bit";
+  if (v.kind === "integer" && (type.startsWith("bit|") || type.includes("|bit"))) type = "bit";
+  if (v.kind === "integer" && type === "bit" && v.width !== undefined) return v;
+  return coerce(run, s, type, v, range, origin);
+}
+function coerce(
+  run: Session,
+  s: Scope,
+  type: string,
+  v: RdlValue,
+  range: SourceRange | undefined,
+  origin: Scope,
+) {
   const result = coerceValue(type, v, {
     isSubtype: (current, base) => subtype(origin, current, base),
   });
@@ -147,7 +159,7 @@ export function literal(
     return;
   }
   const fields = nullRecord<RdlValue>();
-  const definitions = members(s, name);
+  const definitions = members(run, s, name);
   for (const key of Object.keys(provided))
     if (!definitions.has(key)) run.report("struct.member", "Unknown member '" + key + "'.", range);
   for (const m of definitions.values()) {

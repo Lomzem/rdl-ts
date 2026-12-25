@@ -1,4 +1,6 @@
 import {
+  DEFAULT_LIMITS,
+  freezeNew,
   provenanceForRange,
   type Diagnostic,
   type CoverageGap,
@@ -6,25 +8,17 @@ import {
   type SourceProvenance,
 } from "../source/index.js";
 import type { PreprocessResult, ExpandedUnit } from "../preprocess/index.js";
-import type { SymbolReference } from "../map/index.js";
+import type { PropertyValue, SymbolReference } from "../map/index.js";
 import type { SyntaxNode, ComponentNode } from "../syntax/index.js";
-import type { Draft, Scope, ElaborateInput, Udp, Binding } from "./types.js";
-export function scope(parent?: Scope): Scope {
-  return {
-    parent,
-    types: new Map(),
-    anonymous: new Map(),
-    instances: new Map(),
-    parameters: new Map(),
-    defaults: new Map(),
-    enums: new Map(),
-  };
-}
+import { reservedEnumValue } from "../values/index.js";
+import { Drafts } from "./drafts.js";
+import { Scope } from "./scope.js";
+import type { Draft, ElaborateInput, Udp, Binding } from "./types.js";
 export function lookup(s: Scope, name: string, explicitOnly = false): Binding | undefined {
   for (let current: Scope | undefined = s; current; current = current.parent) {
-    const found =
-      current.types.get(name) ?? (explicitOnly ? undefined : current.anonymous.get(name));
-    if (found) return found;
+    const found = current.name(name);
+    const binding = found?.type ?? (explicitOnly ? undefined : found?.anonymous);
+    if (binding) return binding;
   }
 }
 export function typeName(node: ComponentNode) {
@@ -37,49 +31,91 @@ export function identifier(node: SyntaxNode) {
 }
 export function instancePath(s: Scope, name: string): string | undefined {
   for (let current: Scope | undefined = s; current; current = current.parent) {
-    if (current.instances.has(name)) return current.owner ? current.owner.path + "." + name : name;
+    if (current.name(name)?.instance) return current.owner ? current.owner.path + "." + name : name;
     if (current.owner?.name === name) return current.owner.path;
   }
 }
+/** The time that a part of an elaboration takes, in the time of one instance. */
+export const COST = {
+  instance: 1,
+  statement: 0.1,
+  value: 0.3,
+  parameter: 0.5,
+  step: 0.05,
+  bit: 1 / 4000,
+};
 export class Session {
-  readonly root = scope();
+  readonly root = new Scope();
   readonly udps = new Map<string, Udp>();
-  readonly paths = new Map<string, Draft>();
+  readonly paths = new Drafts();
   readonly building = new Set<ComponentNode>();
   readonly instantiated = new Set<ComponentNode>();
+  readonly repeated = new Set<ComponentNode>();
+  /** Reserved enumerators, such as `rw`, that some declaration hides. */
+  readonly shadowed = new Set<string>();
+  /** The value of each assignment that is the same for all instances of a repeated component. */
+  readonly constants = new Map<object, PropertyValue>();
   readonly evaluating = new Set<SyntaxNode>();
-  readonly diagnostics: Diagnostic[];
+  readonly diagnostics = new Map<string, Diagnostic>();
   readonly gaps: CoverageGap[];
   readonly references = new Map<string, SymbolReference>();
   private readonly units = new Map<string, ExpandedUnit>();
   private readonly order = new Map<string, number>();
-  count = 0;
+  private readonly ids = new Map<unknown, number>();
+  exhausted = false;
+  private instances: number;
+  private work: number;
   addressOverlaps = 0;
   constructor(
     readonly input: ElaborateInput,
     expanded: PreprocessResult,
   ) {
-    this.diagnostics = [...expanded.diagnostics];
+    for (const diagnostic of expanded.diagnostics) this.diagnose(diagnostic);
     this.gaps = [...expanded.gaps];
+    const { instances, repeatedInstances } = { ...DEFAULT_LIMITS, ...input.limits };
+    this.instances = instances;
+    this.work = input.files.reduce((sum, { text }) => sum + text.length, repeatedInstances);
     for (const [i, unit] of expanded.units.entries()) {
       this.units.set(unit.root, unit);
       this.order.set(unit.root, i);
     }
   }
+  declare(name: string) {
+    if (reservedEnumValue(name)) this.shadowed.add(name);
+  }
   provenance(range: SourceRange): SourceProvenance {
     const unit = this.units.get(range.documentId);
     return unit
       ? provenanceForRange(unit.provenance, unit.root, range)
-      : { range, generated: false };
+      : freezeNew({ range, generated: false });
   }
   before(def: SourceRange, use: SourceRange) {
     const a = this.order.get(def.documentId),
       b = this.order.get(use.documentId);
     return a === undefined || b === undefined || a < b || (a === b && def.start <= use.start);
   }
+  /** Keeps one of the diagnostics that say the same about the same place. */
+  diagnose(diagnostic: Diagnostic) {
+    const { code, message, range } = diagnostic;
+    const place = range && `${this.id(range.documentId)} ${range.start} ${range.end}`;
+    this.diagnostics.set(`${code} ${place} ${message}`, diagnostic);
+  }
+  /** Returns false if no time or instance is left. After that, nothing is added or reported. */
+  spend(work: number, range?: SourceRange, instances = 0) {
+    if (this.exhausted) return false;
+    this.work -= work;
+    this.instances -= instances;
+    if (this.work >= 0 && this.instances >= 0) return true;
+    const limit = this.work < 0 ? "repeatedInstances" : "instances";
+    const message = `Elaboration limit exceeded. Raise ${limit} to allow more.`;
+    this.report("resource.instances", message, range, true);
+    this.exhausted = true;
+    return false;
+  }
   report(code: string, message: string, range?: SourceRange, gap = false) {
+    if (this.exhausted) return;
     const provenance = range && this.provenance(range);
-    this.diagnostics.push({
+    this.diagnose({
       code,
       message,
       severity: "error",
@@ -88,6 +124,12 @@ export class Session {
       provenance,
     });
     if (gap) this.gaps.push({ code, message, range: provenance?.range });
+  }
+  /** Numbers strings and histories, which can be long, so that no key contains them. */
+  private id(item: unknown) {
+    const id = this.ids.get(item) ?? this.ids.size;
+    this.ids.set(item, id);
+    return id;
   }
   reference(name: string, definition: SourceRange, use?: SourceRange) {
     if (!use) return;
@@ -99,7 +141,12 @@ export class Session {
       generated: provenance.generated,
       provenance,
     };
-    this.references.set(JSON.stringify(ref), ref);
+    const { chain, logical, generated } = provenance;
+    const places = [ref.definition, ref.range].map(
+      (r) => `${this.id(r.documentId)} ${r.start} ${r.end}`,
+    );
+    const history = `${generated} ${this.id(chain)} ${this.id(logical?.file)} ${logical?.line}`;
+    this.references.set(`${this.id(name)} ${places.join(" ")} ${history}`, ref);
   }
   use(name: string, definition: SourceRange, use?: SourceRange) {
     this.reference(name, definition, use);
@@ -131,4 +178,5 @@ export function member(d: Draft, name: string) {
   const v = value(d, name);
   return v?.kind === "enum" ? v.memberName : "";
 }
+export const writable = new Set(["w", "rw", "wr", "w1", "rw1"]);
 export const componentKinds = new Set(["addrmap", "regfile", "reg", "field", "signal", "mem"]);

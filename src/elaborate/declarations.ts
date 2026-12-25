@@ -8,7 +8,8 @@ import type {
 } from "../syntax/index.js";
 import { collectExpressionReferences } from "../values/index.js";
 import { componentKinds, identifier, lookup, typeName, type Session } from "./session.js";
-import type { Scope, Udp } from "./types.js";
+import type { Udp } from "./types.js";
+import type { Scope } from "./scope.js";
 import { builtinProperties } from "./properties.js";
 import { evaluate, parseOption, enumeration } from "./expressions.js";
 import { checkStruct, checkType, convert } from "./structs.js";
@@ -82,18 +83,20 @@ export function validateUdps(run: Session) {
   }
 }
 function addInstance(run: Session, s: Scope, node: InstanceNode) {
-  if (s.instances.has(node.name))
+  if (s.declareInstance(node)) run.declare(node.name);
+  else {
+    run.paths.markAmbiguous();
     run.report("name.duplicate", "Duplicate instance '" + node.name + "'.", identifier(node));
-  else s.instances.set(node.name, node);
+  }
 }
 export function register(run: Session, s: Scope, nodes: readonly SyntaxNode[]) {
   for (const node of nodes) {
     if (node.kind === "component" || node.kind === "struct" || node.kind === "enum") {
       const name = node.kind === "component" ? typeName(node) : node.name;
-      const types = node.kind === "component" && node.anonymous ? s.anonymous : s.types;
-      if (name && types.has(name))
+      const anonymous = node.kind === "component" && node.anonymous;
+      if (name && s.declareType(name, node, anonymous)) run.declare(name);
+      else if (name)
         run.report("name.duplicate", "Duplicate declaration '" + name + "'.", identifier(node));
-      else if (name) types.set(name, { node, scope: { ...s, defaults: new Map(s.defaults) } });
     }
     if (node.kind === "component") for (const inst of node.instances) addInstance(run, s, inst);
     if (node.kind === "instance") addInstance(run, s, node);
@@ -104,7 +107,7 @@ export function register(run: Session, s: Scope, nodes: readonly SyntaxNode[]) {
           "Duplicate default for '" + node.property + "'.",
           node.range,
         );
-      s.defaults.set(node.property, { node, scope: s });
+      s.setDefault(node);
     }
     if (node.kind === "constraint")
       run.report(
@@ -123,6 +126,7 @@ export function register(run: Session, s: Scope, nodes: readonly SyntaxNode[]) {
   }
 }
 function checkParameters(run: Session, s: Scope, node: ComponentNode) {
+  if (!node.parameters.length) return;
   const names = new Set<string>();
   const instances = new Set(node.body.flatMap((item) => instancesOf(item)).map((i) => i.name));
   for (const p of node.parameters) {
@@ -151,7 +155,7 @@ function auditUninstantiated(
   if (node.targetAst) {
     let base = node.targetAst;
     while (base.kind === "select" || base.kind === "index") base = base.base;
-    const first = base.kind === "identifier" && s.instances.get(base.name);
+    const first = base.kind === "identifier" && s.name(base.name)?.instance;
     if (first && !run.before(identifier(first), node.range))
       run.report(
         "dynamic.order",
@@ -182,11 +186,11 @@ export function audit(
   nodes: readonly SyntaxNode[],
   unused?: ComponentNode,
 ) {
-  const done = new Set<StructNode>();
+  let done: Set<StructNode> | undefined;
   const assigned = new Set<string>();
   for (const node of nodes) {
     if (node.kind === "component") checkParameters(run, s, node);
-    if (node.kind === "struct") checkStruct(run, s, node, done);
+    if (node.kind === "struct") checkStruct(run, s, node, (done ??= new Set()));
     if (node.kind === "enum" && (!unused || !unused.parameters.length)) enumeration(run, s, node);
     if (node.kind === "instance") {
       const decl = lookup(s, node.typeName);
@@ -197,18 +201,20 @@ export function audit(
           "Unknown component '" + node.typeName + "'.",
           node.typeRange ?? node.range,
         );
-      const target = node.alias && s.instances.get(node.alias);
+      const target = node.alias && s.name(node.alias)?.instance;
       if (target) run.use(target.name, identifier(target), node.aliasRange);
     }
     if (node.kind !== "assignment") continue;
-    const key = (node.target ?? "") + "->" + node.property;
-    if (!node.default && assigned.has(key))
-      run.report(
-        "property.duplicate",
-        "Duplicate assignment to '" + node.property + "'.",
-        node.range,
-      );
-    if (!node.default) assigned.add(key);
+    if (!node.default) {
+      const key = node.target ? node.target + "->" + node.property : node.property;
+      if (assigned.has(key))
+        run.report(
+          "property.duplicate",
+          "Duplicate assignment to '" + node.property + "'.",
+          node.range,
+        );
+      assigned.add(key);
+    }
     const builtin = builtinProperties[node.property],
       udp = run.udps.get(node.property);
     if (!builtin && !udp)

@@ -1,22 +1,34 @@
-import type { IToken } from "chevrotain";
 import {
   DEFAULT_LIMITS,
-  deepFreeze,
+  freezeNew,
   ok,
   err,
   type Diagnostic,
   type Limits,
   type Result,
+  type SourceRange,
 } from "../source/index.js";
 import type { SyntaxNode, ParsedDocument } from "./types.js";
-import { ExpressionBuilder, type ExpressionNode } from "./expr-ast.js";
-import { Ranges } from "./cst.js";
-import { Records } from "./records.js";
-import { grammar } from "./grammar.js";
-import { vocabulary } from "./tokens.js";
-const owners = new WeakMap<SyntaxNode, ParsedDocument>();
-export function documentOfNode(node: SyntaxNode) {
-  return owners.get(node);
+import { unaryOperators, type ExpressionNode } from "./expr-ast.js";
+import { ExpressionReader } from "./expression-reader.js";
+import { Kind, kindOf, tokenize, type TokenList } from "./lexer.js";
+import { Issues } from "./issues.js";
+import { Reader } from "./reader.js";
+import { recoverDocument, recoverExpression } from "./recovery.js";
+
+/** True if a document contains this node, and not only an equal one. Accepts any object. */
+export function hasNode(document: ParsedDocument, node: SyntaxNode): boolean {
+  const target: SourceRange | null | undefined = node.range;
+  if (!target) return false;
+  const { start, end } = target;
+  let level: readonly SyntaxNode[] = document.nodes;
+  while (level.length) {
+    if (level.includes(node)) return true;
+    level = level
+      .filter(({ range }) => range.start <= start && end <= range.end)
+      .flatMap((parent) => parent.children);
+  }
+  return false;
 }
 export function* walkSyntax(input: ParsedDocument | readonly SyntaxNode[]): Generator<SyntaxNode> {
   for (const node of "nodes" in input ? input.nodes : input) {
@@ -24,137 +36,127 @@ export function* walkSyntax(input: ParsedDocument | readonly SyntaxNode[]): Gene
     yield* walkSyntax(node.children);
   }
 }
-function excessiveDepth(input: readonly IToken[], limit: number): IToken | undefined {
+const OPENS = 1,
+  CLOSES = 2,
+  PREFIX = 3;
+const nestingRole = new Uint8Array(256);
+for (const image of ["(", "[", "{"]) nestingRole[kindOf(image)] = OPENS;
+for (const image of [")", "]", "}"]) nestingRole[kindOf(image)] = CLOSES;
+for (const image of unaryOperators) nestingRole[kindOf(image)] = PREFIX;
+const question = kindOf("?"),
+  semicolon = kindOf(";");
+function excessiveDepth({ kinds, length }: TokenList, limit: number): number | undefined {
   let nesting = 0;
   let prefixes = 0;
   let conditionals = 0;
-  for (const entry of input) {
-    const image = entry.image;
-    if (["(", "[", "{"].includes(image)) nesting++;
-    if ([")", "]", "}"].includes(image)) nesting = Math.max(0, nesting - 1);
-    if (["+", "-", "!", "~", "&", "|", "^", "~&", "~|", "~^", "^~"].includes(image)) prefixes++;
+  for (let i = 0; i < length; i++) {
+    const kind = kinds[i] ?? 0;
+    const role = nestingRole[kind];
+    if (role === OPENS) nesting++;
+    if (role === CLOSES) nesting = Math.max(0, nesting - 1);
+    if (role === PREFIX) prefixes++;
     else prefixes = 0;
-    if (image === "?") conditionals++;
-    if (image === ";") conditionals = 0;
-    if (nesting > limit || prefixes > limit || conditionals > limit) return entry;
+    if (kind === question) conditionals++;
+    if (kind === semicolon) conditionals = 0;
+    if (nesting > limit || prefixes > limit || conditionals > limit) return i;
   }
-  return undefined;
 }
 
 /** Offsets are UTF-16 code units in the input. */
 export function tokenizeExpression(
   text: string,
 ): readonly { readonly text: string; readonly start: number; readonly end: number }[] {
-  const ranges = new Ranges("expression", text.length);
-  return vocabulary()
-    .lexer.tokenize(text)
-    .tokens.map((t) => {
-      const { start, end } = ranges.token(t);
-      return { text: t.image, start, end };
-    });
+  const tokens = tokenize(text);
+  return Array.from({ length: tokens.length }, (_, i) => ({
+    text: tokens.image(i),
+    start: tokens.starts[i] ?? 0,
+    end: tokens.ends[i] ?? 0,
+  }));
 }
 
-function scan(text: string, ranges: Ranges, limits: Partial<Limits>) {
-  const { lexer, opaque, Perl, BrokenPerl } = vocabulary();
-  const lexed = lexer.tokenize(text);
+function scan(text: string, documentId: string, limits: Partial<Limits>) {
+  const tokens = tokenize(text);
   const diagnostics: Diagnostic[] = [];
-  for (const t of lexed.groups.invalid ?? [])
+  const range = (start: number, end: number): SourceRange => ({ documentId, start, end });
+  for (const { start, end } of tokens.invalid)
     diagnostics.push({
       code: "syntax.invalid-token",
       severity: "error",
       phase: "syntax",
-      message: `Invalid or unterminated source token ${JSON.stringify(t.image.slice(0, 40))}.`,
-      range: ranges.token(t),
+      message: `Invalid or unterminated source token ${JSON.stringify(text.slice(start, Math.min(end, start + 40)))}.`,
+      range: range(start, end),
     });
-  for (const error of lexed.errors)
+  for (let i = 0; i < tokens.length; i++) {
+    const kind = tokens.kinds[i] ?? 0;
+    if (kind < Kind.Perl || kind > Kind.Macro) continue;
+    const perl = kind === Kind.Perl || kind === Kind.BrokenPerl;
     diagnostics.push({
-      code: "syntax.lexical",
-      severity: "error",
+      code: perl ? "unsupported.perl" : "syntax.preprocessing-required",
+      severity: "warning",
       phase: "syntax",
-      message: error.message,
-      range: {
-        documentId: ranges.documentId,
-        start: error.offset,
-        end: error.offset + error.length,
-      },
+      message: perl
+        ? "Embedded Perl is retained without execution."
+        : "This source construct requires preprocessing before language analysis.",
+      range: range(tokens.starts[i] ?? 0, tokens.ends[i] ?? 0),
     });
-  for (const t of lexed.tokens)
-    if (opaque.includes(t.tokenType))
-      diagnostics.push({
-        code:
-          t.tokenType === Perl || t.tokenType === BrokenPerl
-            ? "unsupported.perl"
-            : "syntax.preprocessing-required",
-        severity: "warning",
-        phase: "syntax",
-        message:
-          t.tokenType === Perl || t.tokenType === BrokenPerl
-            ? "Embedded Perl is retained without execution."
-            : "This source construct requires preprocessing before language analysis.",
-        range: ranges.token(t),
-      });
+  }
   const limit = Math.min(
     limits.syntaxDepth && Number.isSafeInteger(limits.syntaxDepth)
       ? limits.syntaxDepth
       : DEFAULT_LIMITS.syntaxDepth,
     DEFAULT_LIMITS.syntaxDepth,
   );
-  const depth = excessiveDepth(lexed.tokens, limit);
-  if (depth) {
+  const depth = excessiveDepth(tokens, limit);
+  if (depth !== undefined)
     diagnostics.push({
       code: "resource.syntax-depth",
       severity: "error",
       phase: "resource",
       message: `Source exceeds the parser nesting limit of ${limit}.`,
-      range: ranges.token(depth),
+      range: range(tokens.starts[depth] ?? 0, tokens.ends[depth] ?? 0),
     });
-  }
-  return { lexed, diagnostics, depth };
+  return { tokens, diagnostics, blocked: depth !== undefined };
 }
-function recognize(text: string, ranges: Ranges, limits: Partial<Limits>, expression: boolean) {
-  const { lexed, diagnostics, depth } = scan(text, ranges, limits);
-  const comments = (lexed.groups.comments ?? []).map((t) => ({
-    range: ranges.token(t),
-    text: t.image,
-  }));
-  if (depth || (expression && diagnostics.length)) return { diagnostics, comments };
-  const parser = grammar();
-  parser.input = lexed.tokens;
-  const cst = expression ? parser.expression() : parser.document();
-  for (const { message, token } of parser.errors)
-    diagnostics.push({
-      code: "syntax.parse",
-      severity: "error",
-      phase: "syntax",
-      message,
-      range: ranges.token(token),
-    });
-  if (parser.errors.length) ranges.placeEmptyNodes(cst, lexed.tokens);
-  return { cst, diagnostics, comments };
+function read(text: string, documentId: string, limits: Partial<Limits>, frozen: boolean) {
+  const { tokens, diagnostics, blocked } = scan(text, documentId, limits);
+  if (blocked) return { tokens, diagnostics, nodes: [] };
+  const reader = new Reader(tokens, documentId, frozen, new Issues(diagnostics));
+  const nodes = reader.document() ?? recoverDocument(tokens, documentId, diagnostics, reader);
+  return { tokens, diagnostics, nodes };
+}
+/** Skips the cost of freezing nodes. For callers that do not expose the nodes. */
+export function readSyntax(
+  text: string,
+  documentId: string,
+  limits: Partial<Limits> = {},
+): Pick<ParsedDocument, "nodes" | "diagnostics"> {
+  return read(text, documentId, limits, false);
 }
 export function parseDocument(
   text: string,
   documentId = "main",
   limits: Partial<Limits> = {},
 ): ParsedDocument {
-  const ranges = new Ranges(documentId, text.length);
-  const { cst, diagnostics, comments } = recognize(text, ranges, limits, false);
-  const nodes = cst ? new Records(text, ranges, diagnostics).items(cst) : [];
-  const document = deepFreeze({ id: documentId, text, nodes, diagnostics, comments });
-  for (const node of walkSyntax(nodes)) owners.set(node, document);
-  return document;
+  const { tokens, diagnostics, nodes } = read(text, documentId, limits, true);
+  const comments = tokens.comments.map(({ start, end }) => ({
+    range: { documentId, start, end },
+    text: text.slice(start, end),
+  }));
+  return freezeNew({ id: documentId, text, nodes, diagnostics, comments });
 }
 export function parseExpression(
   text: string,
   limits: Partial<Limits> = {},
 ): Result<ExpressionNode, Diagnostic> {
   const documentId = "expression";
-  const ranges = new Ranges(documentId, text.length);
-  const { cst, diagnostics } = recognize(text, ranges, limits, true);
+  const { tokens, diagnostics } = scan(text, documentId, limits);
+  const ast = diagnostics.length
+    ? undefined
+    : (new ExpressionReader(tokens, documentId, true).complete() ??
+      recoverExpression(tokens, documentId, diagnostics));
   const issue = diagnostics[0];
   if (issue) return err({ ...issue, severity: "error" });
-  const ast = new ExpressionBuilder(ranges).build(cst);
-  if (ast) return ok(deepFreeze(ast));
+  if (ast) return ok(freezeNew(ast));
   return err({
     code: "syntax.expression",
     message: "Expected a complete expression.",

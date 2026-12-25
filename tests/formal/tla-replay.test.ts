@@ -6,6 +6,7 @@ import {
   locateOffset,
   lookupOrigin,
   offsetFromPosition,
+  provenanceForRange,
   type Result,
 } from "../../src/source/index.js";
 import { preprocess, type PreprocessResult } from "../../src/preprocess/index.js";
@@ -47,10 +48,15 @@ test("Source: line and provenance searches agree at every offset", () => {
       source: { documentId: "a", start, end },
       generated: false,
     });
-    const origins = [segment(0, v.cut), segment(v.cut, 7)];
+    const second = { ...segment(v.cut, 7), generated: v.generated };
+    second.source = { documentId: "b", start: 10, end: v.generated ? 13 : 17 - v.cut };
+    const origins = [segment(0, v.cut), second];
     const index = createProvenanceIndex(origins, lines);
     assert(index);
     expect(lookupOrigin(index, v.offset)).toEqual(origins[v.origin]);
+    const place = provenanceForRange(index, "expanded", { start: v.offset, end: v.offset });
+    const documentId = v.offset < v.cut ? "a" : "b";
+    expect(place.range).toEqual({ documentId, start: v.lo, end: v.hi });
   }
 });
 
@@ -89,6 +95,45 @@ test("Preprocess: nested branches, cyclic includes and bounded output", () => {
       expect(result.diagnostics.map((d) => d.code)).toEqual(v.rejected ? ["include-depth"] : []);
       assert(v.separators !== undefined);
       expect(expanded(result).text).toBe((v.rejected ? "" : "Q") + " ".repeat(v.separators));
+    } else if (v.kind === "macro") {
+      assert(v.repeated !== undefined && v.count !== undefined);
+      const result = preprocess({
+        roots,
+        files: [{ id: "a", text: "a\x60M\x60M c" }],
+        macros: { M: "xx" },
+        limits: { expandedCharacters: v.limit, repeatedCharacters: v.repeated },
+      });
+      expect(result.gaps.map((d) => d.code)).toEqual(v.length === 7 ? [] : ["expansion-limit"]);
+      const unit = expanded(result);
+      expect(unit.text).toBe("axxxx c".slice(0, v.length));
+      expect(unit.origins.length).toBe(v.count);
+    } else if (v.kind === "read") {
+      assert(v.pad !== undefined && v.calls !== undefined);
+      const result = preprocess({
+        roots,
+        files: [{ id: "a", text: `\`M${v.calls}${" ".repeat(v.pad)}` }],
+        macros: { M0: "", M1: "`M0`M0", M2: "`M1`M1", M3: "`M2`M2" },
+        limits: { repeatedCharacters: v.repeated },
+      });
+      expect(result.gaps.map((d) => d.code)).toEqual(v.complete ? [] : ["expansion-limit"]);
+      if (v.complete) expect(expanded(result).text).toBe(" ".repeat(v.pad));
+    } else if (v.kind === "skip" || v.kind === "error") {
+      assert(v.count !== undefined && v.skipped !== undefined && v.done !== undefined);
+      const line = v.kind === "skip" ? '\x60include "h"\n' : "\x60Z";
+      const header = "\x60ifdef Q\n" + "x".repeat(v.skipped) + "\n\x60endif";
+      const result = preprocess({
+        roots,
+        files: [
+          { id: "a", text: line.repeat(v.count) },
+          ...(v.kind === "skip" ? [{ id: "h", text: header }] : []),
+        ],
+        includes: [{ from: "a", request: "h", to: "h" }],
+        limits: { repeatedCharacters: v.repeated },
+      });
+      const errors = Array<string>(v.kind === "error" ? v.done : 0).fill("undefined-macro");
+      expect(result.gaps.map((d) => d.code)).toEqual(
+        v.complete ? errors : [...errors, "expansion-limit"],
+      );
     } else {
       assert(v.kind === "perl" && v.complete !== undefined && v.count !== undefined);
       const result = preprocess({
@@ -266,7 +311,8 @@ test("Elaborate: declaration order, property precedence, recursion, lexical rese
       expect(issues(a).includes(d.kind + ".cycle")).toEqual(d.cycle);
     } else if (d.kind === "property") {
       const defaults = d.hasDefault ? "default sw=r;" : "";
-      const assigned = d.assigned ? "sw=w;" : "";
+      const value = d.constant ? "w" : "(w)";
+      const assigned = d.assigned ? `sw=${value};` : "";
       const dynamic = d.dynamic ? "ctrl.f->sw=w1;" : "";
       a = analyze(top(defaults + "reg {field {" + assigned + "} f;} ctrl;" + dynamic));
       const sw = registerMap(a).find("top.ctrl.f")?.properties.sw;
