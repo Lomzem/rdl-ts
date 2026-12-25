@@ -40,7 +40,6 @@ function bitOrder(run: Session, d: Draft) {
   }
   return { msb0, inferred: true };
 }
-/** Puts the positions that the source gives into `plainRange`. */
 function readRange(run: Session, d: Draft, f: Draft) {
   const range = f.syntax.kind === "instance" ? f.syntax.bitRange : undefined;
   if (!range || f.plainRange) return;

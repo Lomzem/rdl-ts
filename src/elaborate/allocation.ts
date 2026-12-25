@@ -15,7 +15,6 @@ export function roundUp(n: bigint) {
   return n <= 1n ? 1n : 1n << BigInt(bitLength(n - 1n));
 }
 export const countOf = ({ dimensions }: Draft) => dimensions.reduce((a, b) => a * b, 1n);
-/** The bytes from the start of the first element to the end of the last one. */
 export function spanOf(d: Draft, size: bigint, stride = size) {
   return (countOf(d) - 1n) * stride + size;
 }
