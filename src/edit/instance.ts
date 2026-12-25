@@ -66,7 +66,7 @@ export function removePart(
   const spans = node.kind === "instance" ? spansOf(doc, node) : undefined;
   const span = spans?.get(part);
   if (!spans || !span) return failure("missing-target", "No such expression here.");
-  return changes.add({ ...node.range, start: placeOf(spans, part), end: span.end }, "", true);
+  return changes.add({ ...node.range, start: placeOf(spans, part), end: span.end }, "", "inline");
 }
 export function setBitRange(
   changes: Changes,

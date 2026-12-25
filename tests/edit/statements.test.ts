@@ -130,6 +130,38 @@ test.each([
     );
   }
 });
+test.each([
+  ["F[7:0] = 8'h1 /* w */;", "F[7:0] /* w */;"],
+  ["F[7:0] = 8'h1/* w */;", "F[7:0]/* w */;"],
+  ["F[7:0] = /* w */ 8'h1;", "F[7:0] /* w */;"],
+  ["F[7:0] /* v */ =/* w */ 8'h1;", "F[7:0] /* v */ /* w */;"],
+  ["F[7:0] = 8'h1 // w\r\n;", "F[7:0] // w\r\n;"],
+  ["F[7:0] = // w\r\n8'h1;", "F[7:0] // w\r\n;"],
+])("the removal of a reset leaves the comments of %j on their line", (before, after) => {
+  const text = (field: string) => `reg R { field {} ${field} };`;
+  const project = opened(text(before));
+  const command = { kind: "removeExpression", target: node(project, "F"), slot: "reset" } as const;
+  expect(edit(project, [command])).toBe(text(after));
+});
+test.each([
+  ["{ sw = r; }", ["sw"], "{}"],
+  ["{ sw = r; hw = r; }", ["sw", "hw"], "{}"],
+  ["{sw = r;}", ["sw"], "{}"],
+  ["{ sw = r; hw = r; we; }", ["hw"], "{ sw = r; we; }"],
+  ["{sw = r;hw = r; we;}", ["hw"], "{sw = r; we;}"],
+  ["{ sw = r; hw = r; }", ["sw"], "{ hw = r; }"],
+  ["{ sw = r; hw = r; }", ["hw"], "{ sw = r; }"],
+  ["{ sw = r; /* w */ }", ["sw"], "{ /* w */ }"],
+  ["{ /* w */ sw = r; }", ["sw"], "{ /* w */ }"],
+  ["{\n  sw = r;\n}", ["sw"], "{\n}"],
+])("the removal of statements from %j leaves no second space", (before, removed, after) => {
+  const project = opened(`field F ${before};`);
+  const target = node(project, "F");
+  const commands = removed.map(
+    (property) => ({ kind: "removeProperty", target, property }) as const,
+  );
+  expect(edit(project, commands)).toBe(`field F ${after};`);
+});
 test("only a field gets a bit range", () => {
   const project = opened("reg R {field {} f;};addrmap top {R a[2];signal {} s;};");
   const target = node(project, "a");
@@ -266,7 +298,7 @@ test.each([
   ["  // before\n  C a;\n  C b;\n", ["a"], "  // before\n  C b;\n"],
   ["  C a; C b;\n", ["a"], "  C b;\n"],
   ["  C a; C b;\n", ["b"], "  C a;\n"],
-  ["  C a; C b; C c;\n", ["b"], "  C a;  C c;\n"],
+  ["  C a; C b; C c;\n", ["b"], "  C a; C c;\n"],
   ["  C a; C b;\n", ["a", "b"], ""],
   ["  reg {\n    field {} f;\n  } a;\n", ["a"], ""],
   ["  reg R {\n    field {} f;\n  };\n", ["R"], ""],
