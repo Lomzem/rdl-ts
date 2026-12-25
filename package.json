@@ -1,7 +1,8 @@
 {
   "name": "@lomzem/rdl",
-  "version": "0.2.0",
+  "version": "0.1.0",
   "description": "Source-preserving SystemRDL analysis and editing",
+  "license": "MIT",
   "bin": {
     "rdl-diff": "./dist/rdl-diff.js"
   },
