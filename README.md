@@ -3,8 +3,10 @@
 Parse, analyze, edit, and export SystemRDL 2.0 in browsers or Node.js 22 and later. The API is synchronous. Your application supplies source strings and saves the resulting files.
 
 ```sh
-npm install @lomzem/rdl
+npm install https://github.com/Lomzem/rdl-ts/releases/download/v0.1.0/lomzem-rdl-0.1.0.tgz
 ```
+
+`bun add` accepts the same URL. The package is not in the npm registry.
 
 ## Compile and query a register map
 
@@ -28,7 +30,26 @@ if (analysis.status === "valid") {
 
 A partial analysis has a map and coverage gaps. A failed analysis has no map. JSON includes the map's `complete` flag and stores integers of type `bigint` as strings. C and Markdown exports require a complete map.
 
-`RegisterMap.walk()`, `registers()`, and `fields()` iterate over declarations without expanding arrays. Use `find(path)` for an indexed element and `at(address)` for all address hits. Use `parentOf(instance)` and `effectiveProperty(instance, name)` to inspect an instance.
+`RegisterMap.walk()`, `registers()`, and `fields()` iterate over declarations without expanding arrays. Use `find(path)` for an indexed element and `at(address)` for all address hits. Use `parentOf(instance)` and `effectiveProperty(instance, name)` to inspect an instance. `source(instance)`, `definition(instance)`, and `propertySource(instance, name)` give its places in the source. A map returns `undefined` for an instance of another map.
+
+`structuredClone` can copy `map.roots`, for example to send them from a Worker, and `createMap({ complete, roots })` makes a map of the copy. The copy has no places in the source, so ask the original map for them.
+
+## Analyze a text again after each change
+
+```ts
+import { openSource } from "@lomzem/rdl";
+
+const text = "addrmap top { reg { field {} enable; } control; reg { field {} busy; } status; };";
+const first = openSource(text);
+if (first.ok) {
+  const before = first.value.analyze("default");
+  const next = openSource(text.replace("enable", "start"), {}, first.value);
+  const after = next.ok && next.value.analyze("default");
+  if (before.ok && after && after.ok) console.log(before.value.status, after.value.status);
+}
+```
+
+Give `openSource(text, options, previous)` or `open(input, previous)` the last project. Analyze that project first, because only its finished analyses can be reused. The analysis is equal to one without `previous`, but it elaborates only the statements in the top address map that the change can affect. An instance that did not change is the same object in both maps. A change to a default, to a property declaration, to the parameters of the top, or to a type or macro with many uses takes as long as a new analysis.
 
 ## Preview and apply an edit
 
