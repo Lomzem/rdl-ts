@@ -135,7 +135,16 @@ function instance(
     enums,
     children: present.length ? Object.freeze(present) : none,
   };
-  const layout = { address, size: d.size, occupiedSize: d.occupiedSize, stride: d.stride };
+  const { size, occupiedSize, stride, placement } = d;
+  const explicitAddress = placement.address !== undefined,
+    layout = {
+      address,
+      size,
+      occupiedSize,
+      stride,
+      alignment: placement.alignment,
+      explicitAddress,
+    };
   const kind = d.kind;
   switch (kind) {
     case "signal":

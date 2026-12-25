@@ -4,7 +4,9 @@ from concurrent.futures import ProcessPoolExecutor
 from importlib.metadata import version
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import systemrdl.compiler
 from systemrdl import RDLCompileError, RDLCompiler
+from systemrdl.core.elaborate import StructuralPlacementListener
 from systemrdl.messages import MessagePrinter, Severity
 from systemrdl.rdltypes import NoValue, PropertyReference
 from systemrdl.node import (
@@ -28,6 +30,16 @@ class Errors(MessagePrinter):
     def print_message(self, severity, text, src_ref):
         if severity >= Severity.ERROR:
             self.errors.append(text)
+
+class Placement(StructuralPlacementListener):
+    """Notes which addresses the source gives, before the reference fills in the others."""
+    def resolve_addresses(self, node, is_bridge=False):
+        for child in node.children(skip_not_present=False):
+            if isinstance(child, AddressableNode):
+                child.inst.explicit_address = child.inst.addr_offset is not None
+        super().resolve_addresses(node, is_bridge)
+
+systemrdl.compiler.StructuralPlacementListener = Placement
 
 def compile_design(source):
     printer = Errors()
@@ -73,6 +85,9 @@ def records_of(root):
         if isinstance(node, AddressableNode):
             record["address"] = str(node.raw_absolute_address)
             record["size"] = str(node.size)
+            record["explicitAddress"] = str(getattr(node.inst, "explicit_address", False)).lower()
+            if node.inst.addr_align is not None:
+                record["alignment"] = str(node.inst.addr_align)
             if node.array_dimensions:
                 record["dimensions"] = ",".join(map(str, node.array_dimensions))
                 record["stride"] = str(node.array_stride)

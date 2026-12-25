@@ -487,12 +487,46 @@ test.each([
   const codes = Array.from({ length: expected }, () => "property.tool-dependent");
   expect(diagnostics.map(({ code }) => code)).toEqual(codes);
 });
-test("a reference to the overflow of a counter that saturates gives a warning", () => {
-  const { status, diagnostics } = compile(
-    top("reg {field {counter;saturate;} a;field {} f;f->next=a->overflow;} r0;"),
-  );
+test.each([
+  "reg {field {counter;saturate;} a;field {} f;f->next=a->overflow;} r0;",
+  "reg {field {} a;default next=a;field {hw=r;} f;} r0;",
+])("what only systemrdl-compiler refuses gives a warning: %s", (body) => {
+  const { status, diagnostics } = compile(top(body));
   expect(status).toBe("valid");
   expect(diagnostics.map(({ code }) => code)).toEqual(["property.tool-dependent"]);
+});
+test.each([
+  ["default next=gone->anded;", "gone"],
+  ["default next=ctrl.f;default resetsignal=gone[1].s;", "gone"],
+  ["default encode=gone;", "gone"],
+  ["default encode=ctrl;", "ctrl"],
+  ["default reset=gone::one;", "gone"],
+  ["default next=(false?ctrl.f:gone.f);", "gone"],
+])("a default needs the declaration of each name, also if nothing takes it: %s", (body, name) => {
+  const fields = "reg {field {} a;field {reset=0;} b;} user;";
+  const names = "signal {activehigh;} s;enum e {one=1;};";
+  for (const [text, uses] of [
+    [`${word}${body}`, 0],
+    [`${word}${names}${body}${fields}`, 1],
+    [`regfile {${word}${body}} group;`, 0],
+    [`regfile {${word}${body}} group[2];`, 0],
+  ] as const) {
+    const report = compile(top(text));
+    const found = report.diagnostics.filter(({ code }) => code === "expression.name");
+    expect(found.map(({ message }) => message)).toEqual([`Unknown identifier '${name}'.`]);
+    expect(uses || report.diagnostics.length).toBe(1);
+  }
+});
+test("a default after the top needs the declaration of each name", () => {
+  expect(codes(top() + "default next=gone;")).toEqual(["expression.name"]);
+});
+test("a default that nothing takes needs no value of the right type", () => {
+  valid(
+    top(`${word}enum e {one=1;};default next=ctrl.f->intr;default encode=e;default reset="a";`),
+  );
+  expect(codes(top(`${word}default next=later;signal {} later;`))).toEqual([
+    "name.before-declaration",
+  ]);
 });
 test.each([
   ["saturate=5", "incrsaturate=5", []],

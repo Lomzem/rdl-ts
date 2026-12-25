@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { compile } from "../../src/index.js";
+import { compile, openSource } from "../../src/index.js";
 import assert from "node:assert/strict";
 import { nullRecord } from "../../src/source/index.js";
 import {
@@ -12,6 +12,7 @@ import {
 test("address hits select array elements and all aliases without enumerating array dimensions", () => {
   const common = {
     external: false,
+    explicitAddress: false,
     dimensions: [],
     properties: {},
     parameters: {},
@@ -112,4 +113,75 @@ test("nested array elements contribute independent address offsets", () => {
   assert(a.status === "valid");
   expect(a.map.find("top.group[2].bank[1]")).toMatchObject({ address: 0x198n });
   expect(a.map.find("top.group.bank")).toMatchObject({ address: 0x110n });
+});
+/** The `%=` and the `@` of each instance, as `16 @`. */
+function placesOf(roots: readonly Instance[]) {
+  const map = createMap({ roots, complete: true });
+  return Object.fromEntries(
+    [...map.walk()].flatMap((node) => {
+      if (!("address" in node)) return [];
+      const at = node.explicitAddress ? "@" : "";
+      return [[node.path.slice("top.".length), `${node.alignment ?? ""} ${at}`.trim()]];
+    }),
+  );
+}
+test("an instance tells its own alignment and whether the source gives its address", () => {
+  const text = `\`define AT @0x400
+    \`define ALIGN(n) %= n
+    reg R {field {} f;};
+    regfile G #(longint unsigned A = 8, longint unsigned P = 64) {
+      alignment = 4; R plain; R aligned %= A; R at @P; R list[2] += 8 %= (A * 2);
+    };
+    addrmap top {
+      R none; R sized %= 8'd64; R grouped %= (64); R macro \`ALIGN(32); R fixed \`AT;
+      R zero[2] @0x500 += 8, after; G g; G #(.A(32), .P(0x100)) h %= 0x200;
+      external mem {mementries = 8; memwidth = 32; R v @8; R next_v;} m @0x2000;
+    };`;
+  const report = compile(text);
+  assert(report.status === "valid");
+  const { roots } = report.map;
+  const expected = {
+    "": "",
+    none: "",
+    sized: "64",
+    grouped: "64",
+    macro: "32",
+    fixed: "@",
+    zero: "@",
+    after: "",
+    m: "@",
+    "m.v": "@",
+    "m.next_v": "",
+    g: "",
+    "g.plain": "",
+    "g.aligned": "8",
+    "g.at": "@",
+    "g.list": "16",
+    h: "512",
+    "h.plain": "",
+    "h.aligned": "32",
+    "h.at": "@",
+    "h.list": "64",
+  };
+  expect(placesOf(roots)).toEqual(expected);
+  expect(placesOf(structuredClone(roots))).toEqual(expected);
+  expect(report.map.find("top.h.list[1]")).toMatchObject({
+    alignment: 64n,
+    explicitAddress: false,
+  });
+});
+test("a bridge places its views without an address of their own", () => {
+  const view = "addrmap {reg {field {} f;} ctrl;}";
+  const report = compile(`addrmap top {bridge; ${view} a; ${view} b @0;};`);
+  assert(report.status === "valid");
+  expect(placesOf(report.map.roots)).toMatchObject({ a: "", b: "@" });
+});
+test("an edit that gives an instance the address that it has changes only that fact", () => {
+  const text = (at: string) => `addrmap top {reg {field {} f;} a; reg {field {} f;} b${at};};`;
+  const first = openSource(text(""));
+  assert(first.ok && first.value.analyze("default").ok);
+  const next = openSource(text(" @4"), { previous: first.value });
+  const after = next.ok && next.value.analyze("default");
+  assert(after && after.ok && after.value.status === "valid");
+  expect(placesOf(after.value.map.roots)).toMatchObject({ a: "", b: "@" });
 });

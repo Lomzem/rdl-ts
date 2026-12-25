@@ -29,6 +29,10 @@ interface Addressable extends Base {
   readonly size: bigint;
   readonly occupiedSize: bigint;
   readonly stride?: bigint;
+  /** The value of `%=` for this instance. The property `alignment` is about the instances in it. */
+  readonly alignment?: bigint;
+  /** Whether the source gives the address with `@`. If not, the layout rules do. */
+  readonly explicitAddress: boolean;
 }
 export interface AddrmapInstance extends Addressable {
   readonly kind: "addrmap";

@@ -75,7 +75,7 @@ function joined(text: string, edits: readonly TextEdit[], removals: ReadonlySet<
   }
   return result;
 }
-/** Extends removals, so that they leave no empty line and no spaces at an end of a line. */
+/** Extends removals, so that they leave no empty line and no space beside another one. */
 function trimmed(text: string, edits: readonly TextEdit[], removals: ReadonlySet<TextEdit>) {
   const result: TextEdit[] = [];
   const all = joined(text, edits, removals);
@@ -109,7 +109,9 @@ function trimmed(text: string, edits: readonly TextEdit[], removals: ReadonlySet
         result.push({ ...edit, start: before });
       else result.push({ ...edit, start, end: stop === feed ? feed : end });
     } else if (startsLine) result.push({ ...edit, end });
-    else result.push(endsLine ? { ...edit, start } : edit);
+    else if (endsLine) result.push({ ...edit, start });
+    else if (text[start - 1] === "{" && text[end] === "}") result.push({ ...edit, start, end });
+    else result.push(start < edit.start ? { ...edit, end } : edit);
   }
   return result;
 }
@@ -194,7 +196,8 @@ export class Changes {
     const components = this.components.get(property);
     return components?.has("all") === true || components?.has(kind) === true;
   }
-  add(range: SourceRange, text: string, retain = false): Outcome {
+  /** Comments in the range stay on lines of their own, or `inline`, each after a space. */
+  add(range: SourceRange, text: string, retain: boolean | "inline" = false): Outcome {
     const doc = this.documents.get(range.documentId);
     if (!doc) return failure("missing-document", "Missing document: " + range.documentId);
     if (!doc.writable) return failure("read-only", "Read-only document: " + doc.id);
@@ -206,8 +209,12 @@ export class Changes {
     );
     if (comments.length && !retain)
       return failure("comment-intersection", "Replacement would remove a comment.");
-    const saved = comments.map((c) => c.text + newline(doc.text, c.range.end)).join("");
-    this.edits.push({ ...range, text: saved + text });
+    const saved = comments.map((c) => {
+      const line = c.text + newline(doc.text, c.range.end);
+      if (retain !== "inline") return line;
+      return " " + (c.text.startsWith("//") ? line : c.text);
+    });
+    this.edits.push({ ...range, text: saved.join("") + text });
     return ok(undefined);
   }
   assign(parent: SyntaxNode, assignment: Assignment) {

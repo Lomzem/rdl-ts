@@ -5,7 +5,8 @@ import { COST, lookup, type Session } from "./session.js";
 import { typeName } from "./parts.js";
 import { audit, register, instancesOf } from "./declarations.js";
 import { defaults, bind, bindConstants, dynamic } from "./assignments.js";
-import { evaluate, parseOption, indexExpression, toNumber } from "./expressions.js";
+import { checkNames, evaluate, parseOption, indexExpression, toNumber } from "./expressions.js";
+import { builtinProperties } from "./properties.js";
 import { convert } from "./structs.js";
 import type { Draft } from "./types.js";
 import { Scope } from "./scope.js";
@@ -188,11 +189,15 @@ function properties(run: Session, d: Draft, caller: Scope) {
   if (!d.settled) bind(run, d, caller);
   for (const child of d.children) properties(run, child, d.scope);
   run.part = d.part;
-  if (!d.settled) assignTargets(run, d.scope, d.declaration.body);
+  if (!d.settled) assignmentsIn(run, d.scope, d.declaration.body);
 }
-function assignTargets(run: Session, s: Scope, nodes: readonly SyntaxNode[]) {
+/** Runs the dynamic assignments of a body, and checks its defaults, which nothing may take. */
+function assignmentsIn(run: Session, s: Scope, nodes: readonly SyntaxNode[]) {
   run.each(nodes, (node) => {
-    if (node.kind === "assignment" && node.dynamic) dynamic(run, s, node);
+    if (node.kind !== "assignment") return;
+    if (node.dynamic) dynamic(run, s, node);
+    const ast = node.default ? node.expression?.ast : undefined;
+    if (ast) checkNames(run, s, ast, builtinProperties[node.property]?.type === "enumtype");
   });
 }
 export function build(run: Session, nodes: readonly SyntaxNode[]) {
@@ -218,6 +223,6 @@ export function build(run: Session, nodes: readonly SyntaxNode[]) {
   }
   auditUnused(run, run.root, nodes);
   for (const d of roots) properties(run, d, run.root);
-  assignTargets(run, run.root, nodes);
+  assignmentsIn(run, run.root, nodes);
   return { roots, selected };
 }

@@ -6,6 +6,7 @@ import {
   type ExpressionSyntax,
 } from "../syntax/index.js";
 import {
+  collectExpressionReferences,
   evaluateExpression,
   integerValue,
   isReservedEnumType,
@@ -163,7 +164,8 @@ function evaluateInScope(
         ? owner.parameters.get(name)
         : resolve(run, s, name, qualifier || typeOnly, use);
       if (owner && !v) unset = name;
-      if (!v) unresolved = name;
+      // The evaluation asks again for a name with its selection.
+      if (!v) unresolved ??= name;
       runtime ||= v?.kind === "reference";
       return v;
     },
@@ -332,4 +334,16 @@ export function indexExpression(
       break;
   }
   return {};
+}
+/** Reports each name without a declaration in an expression whose value nothing may need. */
+export function checkNames(run: Session, s: Scope, ast: ExpressionNode, typeOnly: boolean) {
+  indexExpression(run, s, ast, 0, typeOnly);
+  for (const { kind, name, range } of collectExpressionReferences(ast)) {
+    if (kind === "member" || kind === "property") continue;
+    if (!run.spend(s.depth * COST.scope)) return;
+    const isType = typeOnly || kind === "type";
+    const isInstance = !isType && (parameterScope(run, s, name, range) ?? placeOf(run, s, name));
+    if (!isInstance && !lookup(run, s, name, range, isType))
+      run.unknown("expression.name", "identifier", name, range);
+  }
 }
