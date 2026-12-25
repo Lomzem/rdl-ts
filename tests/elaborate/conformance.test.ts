@@ -373,6 +373,10 @@ describe("independent SystemRDL conformance fixtures", () => {
     const design = (address: number) =>
       `addrmap top {alignment=8;regfile {reg {field {} f;} ctrl @${address};} block;};`;
     rejects(design(4), "address.alignment");
+    rejects(
+      "addrmap top {alignment=8;reg {field {} f;} a @0;reg {field {} f;} b @12;};",
+      "address.alignment",
+    );
     expect(errors(analyze(design(8)))).toEqual([]);
   });
   test("10.7.1 a register can differ from its map in bit order, but not in itself", () => {
@@ -412,6 +416,9 @@ describe("independent SystemRDL conformance fixtures", () => {
     ]);
     expect(warnings("reg {field {} a[0:3];} x;T y;regfile {T z[2];} block;")).toEqual([
       place("field", "position of 'f'", "[31:31]", "[0:0]", " 1 later field shifts with it."),
+    ]);
+    expect(warnings("reg {field {} a[0:3];} x;reg {field {} b[3:3];field {} c;} y;")).toEqual([
+      place("field", "position of 'c'", "[2:2]", "[4:4]"),
     ]);
     expect(warnings("lsb0=false;reg {field {} a[0:3];} x;T y;")).toEqual([]);
   });

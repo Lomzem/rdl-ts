@@ -175,6 +175,8 @@ test.each([
   ["an output that the field does not enable", "field {} a;field {next=a->anded;} f;"],
   ["the overflow of a counter", "field {counter;} a;field {next=a->overflow;} f;"],
   ["the opposite of a write enable", "field {we;hw=w;} a;field {next=a->wel;} f;"],
+  ["the opposite of a software write enable", "field {swwe;} a;field {next=a->swwel;} f;"],
+  ["the opposite of a low software write enable", "field {swwel;} a;field {next=a->swwe;} f;"],
   ["a property that is as wide as its field", "field {reset=1;} a[4];field {next=a->reset;} f[4];"],
   ["a step that is narrower than the counter", "field {} a[2];field {counter;incrvalue=a;} f[4];"],
   ["an edge and a persistence for one interrupt", "field {nonsticky intr;posedge intr;} f;"],
@@ -401,4 +403,25 @@ test("12.2 the storage of the outermost regfile applies to every register in it"
   );
   const external = [...map.registers()].filter((r) => r.external).map((r) => r.path);
   expect(external).toEqual(["top.ext.a", "top.ext.in.ctrl", "top.free.a"]);
+});
+test("only an escaped name can refer to a field that is named like a reserved word", () => {
+  const { map } = valid(top("reg {field {} \\rw;field {sw=true ? rw : r;next=\\rw;} f;} ctrl;"));
+  const { sw, next } = map.find("top.ctrl.f")?.properties ?? {};
+  expect(sw).toMatchObject({ value: { kind: "enum", memberName: "rw" } });
+  expect(next).toMatchObject({ value: { kind: "reference", path: [{}, {}, { name: "rw" }] } });
+});
+test("an enumerator keeps its width in a cast and as a number", () => {
+  const report = compile(
+    "enum E {B=4'h3;};property tag {type=bit;component=reg;};" +
+      top("reg {tag=E::B;field {reset={bit'(E::B),4'h0};} f[8];} ctrl;"),
+  );
+  if (report.status !== "valid") throw new Error("Expected a complete map");
+  const { map } = report;
+  expect(map.find("top.ctrl")?.properties.tag).toMatchObject({ value: { value: 3n, width: 4 } });
+  expect(map.find("top.ctrl.f")).toMatchObject({ reset: 0x30n });
+});
+test("a field without an interrupt has no interrupt type", () => {
+  const { map } = valid(top("reg {field {posedge intr;} a,b;b->intr=false;} ctrl;"));
+  expect(map.find("top.ctrl.a")).toMatchObject({ interruptType: "posedge" });
+  expect(map.find("top.ctrl.b")).toMatchObject({ interruptType: undefined });
 });
