@@ -25,7 +25,19 @@ export const directives = new Set([
   "line",
   ...ignored,
 ]);
-export const identifier = /^[a-zA-Z_][a-zA-Z_0-9$]*/;
+const identifier = /[a-zA-Z_][a-zA-Z_0-9$]*/y;
+const plainIdentifier = /[a-zA-Z_][a-zA-Z_0-9]*/y;
+const space = /\s*/y;
+function matchAt(pattern: RegExp, text: string, start: number): string {
+  pattern.lastIndex = start;
+  return pattern.exec(text)?.[0] ?? "";
+}
+/** Returns an empty string if no macro name starts there. */
+export const identifierAt = (text: string, start: number) => matchAt(identifier, text, start);
+export const afterSpace = (text: string, start: number) =>
+  start + matchAt(space, text, start).length;
+export const escapedEnd = (text: string, start: number) =>
+  start + 1 + matchAt(plainIdentifier, text, start + 1).length;
 
 const newline = /[\r\n]/g;
 export function newlineAt(text: string, start: number): number {
@@ -46,7 +58,7 @@ const closers = new Map([
 export function scanMacroArguments(
   text: string,
   start: number,
-): { values: string[]; end: number } | undefined {
+): { values?: string[]; end: number } {
   const values: string[] = [];
   const stack = [")"];
   let from = start + 1;
@@ -58,20 +70,20 @@ export function scanMacroArguments(
     }
     if (text.startsWith("//", i)) {
       const end = newlineAt(text, i);
-      if (end < 0) return undefined;
+      if (end < 0) break;
       i = end;
       continue;
     }
     if (text.startsWith("/*", i)) {
       const end = text.indexOf("*/", i + 2);
-      if (end < 0) return undefined;
+      if (end < 0) break;
       i = end + 1;
       continue;
     }
     const closer = closers.get(char);
     if (closer) stack.push(closer);
     else if (")]}".includes(char)) {
-      if (stack.pop() !== char) return undefined;
+      if (stack.pop() !== char) return { end: i };
       if (stack.length === 0) {
         values.push(text.slice(from, i).trim());
         return { values, end: i + 1 };
@@ -81,7 +93,7 @@ export function scanMacroArguments(
       from = i + 1;
     }
   }
-  return undefined;
+  return { end: text.length };
 }
 export function quotedEnd(text: string, start: number): number {
   for (let i = start + 1; i < text.length; i++) {
@@ -111,25 +123,24 @@ export function withoutLineComments(text: string, removeBlock = false): string {
   }
   return output;
 }
-export function directiveText(text: string, i: number, name: string) {
-  let end = newlineAt(text, i);
-  if (end < 0) end = text.length;
-  if (name === "define")
-    while (end < text.length && /\\\r?$/.test(text.slice(i, end))) {
-      const next = newlineAt(text, afterNewline(text, end));
-      end = next < 0 ? text.length : next;
-    }
-  if (["ifdef", "ifndef", "elsif", "undef"].includes(name)) {
-    const argumentToken = /^[ \t]*[a-zA-Z_][a-zA-Z_0-9$]*/.exec(text.slice(i, end));
-    end = i + (argumentToken?.[0].length ?? 0);
-  } else if (
-    ["else", "endif", "resetall", "celldefine", "endcelldefine", "end_keywords"].includes(name)
-  )
-    end = i;
+const argumentName = /[ \t]*[a-zA-Z_][a-zA-Z_0-9$]*/y;
+const named = new Set(["ifdef", "ifndef", "elsif", "undef"]);
+const bare = new Set(["else", "endif", "resetall", "celldefine", "endcelldefine", "end_keywords"]);
+export function directiveEnd(text: string, start: number, name: string): number {
+  if (named.has(name)) return start + matchAt(argumentName, text, start).length;
+  if (bare.has(name)) return start;
+  let end = newlineAt(text, start);
+  while (name === "define" && end > start && text[end - 1] === "\\")
+    end = newlineAt(text, afterNewline(text, end));
+  return end < 0 ? text.length : end;
+}
+export function directiveText(text: string, start: number, end: number, name: string) {
+  if (named.has(name) || bare.has(name))
+    return { raw: "", argument: text.slice(start, end).trim() };
   const raw = text
-    .slice(i, end)
+    .slice(start, end)
     .replace(/\\(?:\r\n|\r|\n)/g, "\n")
     .replace(/\r$/, "");
   const argument = withoutLineComments(raw, true).trim();
-  return { end, raw, argument };
+  return { raw, argument };
 }

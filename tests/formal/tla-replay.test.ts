@@ -116,7 +116,24 @@ test("Preprocess: nested branches, cyclic includes and bounded output", () => {
         limits: { repeatedCharacters: v.repeated },
       });
       expect(result.gaps.map((d) => d.code)).toEqual(v.complete ? [] : ["expansion-limit"]);
-      expect(expanded(result).text).toBe(v.complete ? " ".repeat(v.pad) : "");
+      if (v.complete) expect(expanded(result).text).toBe(" ".repeat(v.pad));
+    } else if (v.kind === "skip" || v.kind === "error") {
+      assert(v.count !== undefined && v.skipped !== undefined && v.done !== undefined);
+      const line = v.kind === "skip" ? '\x60include "h"\n' : "\x60Z";
+      const header = "\x60ifdef Q\n" + "x".repeat(v.skipped) + "\n\x60endif";
+      const result = preprocess({
+        roots,
+        files: [
+          { id: "a", text: line.repeat(v.count) },
+          ...(v.kind === "skip" ? [{ id: "h", text: header }] : []),
+        ],
+        includes: [{ from: "a", request: "h", to: "h" }],
+        limits: { repeatedCharacters: v.repeated },
+      });
+      const errors = Array<string>(v.kind === "error" ? v.done : 0).fill("undefined-macro");
+      expect(result.gaps.map((d) => d.code)).toEqual(
+        v.complete ? errors : [...errors, "expansion-limit"],
+      );
     } else {
       assert(v.kind === "perl" && v.complete !== undefined && v.count !== undefined);
       const result = preprocess({

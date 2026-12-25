@@ -153,13 +153,62 @@ describe("captured source preprocessing", () => {
     const nested =
       "`define M0(x) x\n`define M1(x) `M0(x)\n`define M2(x) `M1(x)\n`define M3(x) `M2(x)\n";
     expect(run(nested + call.repeat(5_000)).complete).toBe(true);
-    const guarded = "`ifndef H\n`define H\n" + `// ${field}\n`.repeat(600) + "`endif\n";
-    const files = [
-      { id: "guarded", text: guarded },
-      { id: "main", text: '`include "h"\n'.repeat(500) },
-    ];
-    const includes = [{ from: "main", request: "h", to: "guarded" }];
-    expect(preprocess({ files, includes, roots: ["main"] }).complete).toBe(true);
+  });
+  test("a guarded header can be large and included by many files", () => {
+    const line = 'reg c_t { name = "Common"; field { sw = rw; } value[31:0]; }; // text\n';
+    for (const [size, users] of [
+      [20_000, 1_000],
+      [200_000, 100],
+    ] as const) {
+      const header = "`ifndef H\n`define H\n" + line.repeat(size / line.length) + "`endif\n";
+      const ids = Array.from({ length: users }, (_, i) => "f" + i);
+      const result = preprocess({
+        files: [
+          { id: "h", text: header },
+          ...ids.map((id) => ({ id, text: '`include "h"\n' })),
+          { id: "main", text: ids.map((id) => '`include "' + id + '"\n').join("") },
+        ],
+        includes: ids.flatMap((id) => [
+          { from: id, request: "h", to: "h" },
+          { from: "main", request: id, to: id },
+        ]),
+        roots: ["main"],
+      });
+      expect(result.gaps).toEqual([]);
+    }
+  });
+  // In the next two tests, quadratic work exceeds the time limit of a test.
+  test("reads a long macro definition once", () => {
+    const count = 150_000;
+    const result = run("`define F(a) " + "a##b \\\n".repeat(count) + "\n`F(x)");
+    expect(result.gaps).toEqual([]);
+    expect(unit(result).text.match(/xb/g)?.length).toBe(count);
+  });
+  test.each([
+    [
+      "errors in a macro body that macros build",
+      "`define MK(x) `define F(a,b) x\n" +
+        [1, 2, 3].map((i) => `\`define R${i}(x) ${"x ".repeat(i < 3 ? 80 : 10)}\n`).join("") +
+        "`MK(`R3(`R2(`R1(a##b))))\n`F(<,%%>)",
+    ],
+    ["calls that never end", "`define M(x) x\n" + "`M(".repeat(20_000)],
+  ])("stops at one limit: %s", (_name, text) => {
+    const result = run(text, { limits: { repeatedCharacters: 200_000 } });
+    const codes = result.diagnostics.map((d) => d.code);
+    expect(codes.indexOf("expansion-limit")).toBe(codes.length - 1);
+    expect(codes.length).toBeLessThan(20_000);
+  });
+  test("a limit message names the limit to raise", () => {
+    const text = "`define A 1234567890\n`define B\n`define C `B`B`B\n`A" + "`C".repeat(30);
+    for (const [limits, name] of [
+      [{ expandedCharacters: 8 }, "expandedCharacters"],
+      [{ repeatedCharacters: 8 }, "repeatedCharacters"],
+      [{ repeatedCharacters: 11 }, "repeatedCharacters"],
+    ] as const) {
+      const messages = run(text, { limits }).gaps.map((gap) => gap.message);
+      expect(messages.length).toBe(1);
+      expect(messages[0]).toContain("Raise " + name);
+    }
   });
   test("caps include recursion and expanded output", () => {
     const configuration = { ...config, includes: [{ from: "main", request: "self", to: "main" }] };
