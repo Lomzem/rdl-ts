@@ -145,6 +145,27 @@ test.each<[string, before: string, first: string, last: string, after: string]>(
     "};",
   ],
   [
+    "only the statements that it does not affect have many overlaps",
+    `addrmap top {reg {${field}} first;`,
+    `regfile {reg {${field}} x;} a;`,
+    `regfile {${overlapping}} a;`,
+    `regfile {${overlapping}} b;};`,
+  ],
+  [
+    "the type of an external instance changes",
+    `addrmap top {\nreg {${field}} first;\n`,
+    "reg C {field {} f;};",
+    "reg C {field {} f[2];};",
+    "\nexternal C b;\n};",
+  ],
+  [
+    "the type of an instance after a comment that ends like a statement changes",
+    `addrmap top {\nreg {${field}} first;\nreg {${field}} a;\n`,
+    "reg C {field {} f;};",
+    "reg C {field {sw=r;} f;};",
+    "\nalias // one;\na C b @0x10;\n};",
+  ],
+  [
     "a signal and a type share a malformed statement",
     `signal {activelow;} s\n${register}addrmap top {reg {${field}} first;`,
     "",
