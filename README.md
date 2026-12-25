@@ -32,6 +32,8 @@ A partial analysis has a map and coverage gaps. A failed analysis has no map. JS
 
 Addresses, sizes, dimensions, and integer property values are of type `bigint`. Widths and bit positions are of type `number`.
 
+`explicitAddress` of an instance tells whether the source gives its address with `@`. If not, the layout rules do. `alignment` is the value of its `%=`. Both have the result of macros and parameters.
+
 The `range` of a diagnostic gives offsets in the text. After `open` or `openSource`, `project.locate(range)` gives a `Result` with the line and the column, which both start at 0. If the parser needs one symbol, the diagnostic has it as `expected`. If a syntax error can be the reason for another error, that error has the range of the syntax error as `cause`.
 
 `RegisterMap.walk()`, `registers()`, and `fields()` iterate over declarations without expanding arrays. Use `find(path)` for an indexed element and `at(address)` for all address hits. Use `parentOf(instance)` and `effectiveProperty(instance, name)` to inspect an instance. `source(instance)`, `definition(instance)`, and `propertySource(instance, name)` give its places in the source. A map returns `undefined` for an instance of another map.

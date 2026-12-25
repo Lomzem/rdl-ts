@@ -284,6 +284,8 @@ function describe(node: Instance) {
   if ("address" in node) {
     record.address = String(node.address);
     record.size = String(node.size);
+    record.explicitAddress = String(node.explicitAddress);
+    if (node.alignment !== undefined) record.alignment = String(node.alignment);
     if (node.dimensions.length) {
       record.dimensions = node.dimensions.join(",");
       record.stride = String(node.stride);
