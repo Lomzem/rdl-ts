@@ -6,6 +6,7 @@ import {
   type SourceRange,
 } from "../source/index.js";
 import type { SymbolReference } from "../map/index.js";
+import type { Causes } from "./causes.js";
 import type { Places } from "./places.js";
 
 export interface Finding {
@@ -15,6 +16,9 @@ export interface Finding {
   readonly severity?: DiagnosticSeverity;
   readonly phase: Diagnostic["phase"];
   readonly range?: SourceRange;
+  readonly expected?: string;
+  /** A name that has no declaration. */
+  readonly unknown?: string;
   /** Whether the analysis is incomplete because of it. */
   readonly gap: boolean;
 }
@@ -67,7 +71,7 @@ class Ids {
   }
 }
 /** The diagnostics and gaps in the order of the source. A limit that ended the analysis is last. */
-export function reportOf(places: Places, parts: readonly Findings[]) {
+export function reportOf(places: Places, causes: Causes, parts: readonly Findings[]) {
   const found: [Finding, ...(number | string)[]][] = [];
   for (const part of parts)
     for (const finding of part.findings()) {
@@ -79,14 +83,18 @@ export function reportOf(places: Places, parts: readonly Findings[]) {
   const ids = new Ids();
   const diagnostics = new Map<string, Diagnostic>(),
     gaps = new Map<string, CoverageGap>();
-  for (const { gap, severity, ...finding } of byKeys(found)) {
+  for (const item of byKeys(found)) {
+    const { gap, severity, unknown: _, ...finding } = item;
     const provenance = finding.range && places.provenance(finding.range),
       range = provenance?.range;
     const place = range && `${ids.of(range.documentId)} ${range.start} ${range.end}`;
     const key = `${finding.code} ${place} ${finding.message}`;
     const { code, message } = finding;
-    if (severity && !diagnostics.has(key))
-      diagnostics.set(key, { ...finding, severity, range, provenance });
+    if (severity && !diagnostics.has(key)) {
+      const source = causes.of(item);
+      const cause = source && places.provenance(source).range;
+      diagnostics.set(key, { ...finding, severity, range, provenance, ...(cause && { cause }) });
+    }
     if (gap && !gaps.has(key)) gaps.set(key, { code, message, range });
   }
   return { diagnostics: [...diagnostics.values()], gaps: [...gaps.values()] };

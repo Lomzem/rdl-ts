@@ -28,11 +28,9 @@ function parameters(run: Session, d: Draft, caller: Scope) {
   const args = new Map<string, ExpressionSyntax>();
   const names = new Set(params.map((p) => p.name));
   for (const key of Object.keys(overrides ?? {}))
-    if (!names.has(key))
-      run.report("configuration.parameter", "Unknown top parameter '" + key + "'.");
+    if (!names.has(key)) run.unknown("configuration.parameter", "top parameter", key);
   for (const a of given) {
-    if (!names.has(a.name))
-      run.report("parameter.unknown", "Unknown parameter '" + a.name + "'.", a.range);
+    if (!names.has(a.name)) run.unknown("parameter.unknown", "parameter", a.name, a.range);
     if (args.has(a.name))
       run.report("parameter.duplicate", "Duplicate argument '" + a.name + "'.", a.range);
     args.set(a.name, a.value);
@@ -197,10 +195,11 @@ export function build(run: Session, nodes: readonly SyntaxNode[]) {
     top === undefined
       ? [...nodes].reverse().find((n) => n.kind === "component" && n.componentKind === "addrmap")
       : lookup(run.root, top)?.node;
-  if (!selected) {
+  if (!nodes.length && !run.failed) run.report("source.empty", "The source has no statements.");
+  else if (!selected) {
     if (top !== undefined && run.root.name(top)?.instance)
       run.report("configuration.top-kind", "The top must be an address map.");
-    else if (top !== undefined) run.report("top.unknown", "Unknown top '" + top + "'.");
+    else if (top !== undefined) run.unknown("top.unknown", "top", top);
     else if (!roots.length && !run.failed)
       run.report("top.missing", "No address map is available.");
   } else if (selected.kind !== "component" || selected.componentKind !== "addrmap")

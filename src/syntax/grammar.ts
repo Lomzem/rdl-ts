@@ -15,12 +15,20 @@ const LONGEST_SEARCH = 2_000;
 class Messages implements IParserErrorMessageProvider {
   left = 0;
   stop?: () => void;
+  /** For each message about one missing symbol, that symbol. */
+  readonly expected = new Map<string, string>();
   private next() {
     if (--this.left === 0) this.stop?.();
     return defaultParserErrorProvider;
   }
-  buildMismatchTokenMessage: IParserErrorMessageProvider["buildMismatchTokenMessage"] = (options) =>
-    this.next().buildMismatchTokenMessage(options);
+  buildMismatchTokenMessage: IParserErrorMessageProvider["buildMismatchTokenMessage"] = (
+    options,
+  ) => {
+    const message = this.next().buildMismatchTokenMessage(options),
+      symbol = tokens().imageOf(options.expected);
+    if (symbol) this.expected.set(message, symbol);
+    return message;
+  };
   buildNotAllInputParsedMessage: IParserErrorMessageProvider["buildNotAllInputParsedMessage"] = (
     options,
   ) => this.next().buildNotAllInputParsedMessage(options);

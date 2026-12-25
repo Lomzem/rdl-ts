@@ -89,7 +89,7 @@ function checkMembers(
   if (node.base) {
     const base = lookup(s, node.base, true);
     if (base?.node.kind !== "struct")
-      run.report("struct.base", "Unknown base struct '" + node.base + "'.", node.range);
+      run.unknown("struct.base", "base struct", node.base, node.range);
     else {
       run.use(node.base, identifier(base.node), node.baseRange);
       checkStruct(run, base.scope, base.node, done, chain);
@@ -184,7 +184,7 @@ export function literal(
   const fields = nullRecord<RdlValue>();
   const definitions = members(run, s, name);
   for (const key of Object.keys(provided))
-    if (!definitions.has(key)) run.report("struct.member", "Unknown member '" + key + "'.", range);
+    if (!definitions.has(key)) run.unknown("struct.member", "member", key, range);
   for (const m of definitions.values()) {
     const v = provided[m.name] ?? fallback(m);
     if (!v) {

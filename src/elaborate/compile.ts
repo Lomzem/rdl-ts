@@ -1,3 +1,4 @@
+import { Causes } from "./causes.js";
 import { deepFreeze, type CoverageGap, type Diagnostic } from "../source/index.js";
 import {
   diagnosticsOf,
@@ -217,7 +218,7 @@ export function compile(input: ElaborateInput, source: Source, earlier?: Earlier
     context &&
     (!earlier || (isEqual(context, earlier.reusable.context) && hasFirstField(plan, earlier)));
   const { expanded } = source,
-    found = reportOf(places, findingsOf(self, parts));
+    found = reportOf(places, new Causes(source.units), findingsOf(self, parts));
   return {
     roots: Object.freeze(instances),
     places,

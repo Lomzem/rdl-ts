@@ -36,12 +36,14 @@ export function parse(
   const last = errors[most - 1];
   for (const { name, message, token } of errors.slice(0, most)) {
     if (token === follower && name === "NotAllInputParsedException") continue;
+    const expected = parser.messages.expected.get(message);
     diagnostics.push({
       code: "syntax.parse",
       severity: "error",
       phase: "syntax",
       message,
       range: ranges.token(token),
+      ...(expected && { expected }),
     });
   }
   if (last)

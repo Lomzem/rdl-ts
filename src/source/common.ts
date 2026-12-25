@@ -9,6 +9,13 @@ export interface Diagnostic {
   readonly message: string;
   readonly range?: SourceRange;
   readonly related?: readonly SourceRange[];
+  /** The symbol that the parser expected at the start of `range`, such as `;`. */
+  readonly expected?: string;
+  /**
+   * The range of a syntax error that can be the reason for this error. They are in the same
+   * statement, or this error is about the content or the name of the malformed one.
+   */
+  readonly cause?: SourceRange;
   readonly origin?: string;
 }
 export type DiagnosticSeverity = "error" | "warning" | "info";

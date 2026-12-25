@@ -209,6 +209,12 @@ export class Session {
     if (this.spend(COST.message + message.length * COST.character))
       this.add({ code, message, range, gap, severity });
   }
+  /** Reports a name that has no declaration. */
+  unknown(code: string, kind: string, name: string, range?: SourceRange) {
+    const message = `Unknown ${kind} '${name}'.`;
+    if (this.spend(COST.message + message.length * COST.character))
+      this.add({ code, message, range, gap: false, severity: "error", unknown: name });
+  }
   /** Reports a part of the source that the analysis does not cover, without a diagnostic. */
   gap(code: string, message: string, range: SourceRange) {
     this.add({ code, message, range, gap: true });

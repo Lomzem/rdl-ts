@@ -72,7 +72,7 @@ export function validateUdps(run: Session) {
     const type = p.type.replace(/\[\]$/u, ""),
       decl = lookup(p.scope, type)?.node;
     if (!isBuiltinPropertyType(type) && decl?.kind !== "enum" && decl?.kind !== "struct")
-      run.report("udp.type", "Unknown property type '" + type + "'.", p.range);
+      run.unknown("udp.type", "property type", type, p.range);
     if (decl && p.typeRange) run.use(type, identifier(decl), p.typeRange);
     if (p.constraint && (p.constraint !== "componentwidth" || !["number", "bit"].includes(p.type)))
       run.report("udp.constraint", "componentwidth requires a scalar bit property.", p.range);
@@ -197,11 +197,7 @@ export function audit(
       const decl = lookup(s, node.typeName);
       if (decl) run.use(node.typeName, identifier(decl.node), node.typeRange);
       if (decl?.node.kind !== "component")
-        run.report(
-          "instance.type",
-          "Unknown component '" + node.typeName + "'.",
-          node.typeRange ?? node.range,
-        );
+        run.unknown("instance.type", "component", node.typeName, node.typeRange ?? node.range);
       const target = node.alias && s.name(node.alias)?.instance;
       if (target) run.use(target.name, identifier(target), node.aliasRange);
     }
@@ -218,8 +214,7 @@ export function audit(
     }
     const builtin = builtinProperties[node.property],
       udp = run.udps.get(node.property);
-    if (!builtin && !udp)
-      run.report("property.unknown", "Unknown property '" + node.property + "'.", node.range);
+    if (!builtin && !udp) run.unknown("property.unknown", "property", node.property, node.range);
     if (udp?.range) run.use(node.property, udp.range, node.nameRange);
     if (unused) auditUninstantiated(run, s, unused, node);
   });

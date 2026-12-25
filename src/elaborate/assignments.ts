@@ -208,9 +208,10 @@ export function dynamic(run: Session, s: Scope, node: AssignmentNode) {
     if (target) run.reference(part.name, identifier(target.syntax), part.nameRange);
   }
   if (!target)
-    return run.report(
+    return run.unknown(
       "reference.missing",
-      "Unknown dynamic target '" + node.target + "'.",
+      "dynamic target",
+      String(node.target),
       node.targetRange,
     );
   assign(run, target, s, node, "dynamic");

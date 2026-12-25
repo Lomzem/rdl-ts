@@ -144,7 +144,8 @@ function evaluateInScope(
   const typeOnly = expected === "enumtype" && ast.kind === "identifier";
   if (physical) indexExpression(run, s, ast, 0, typeOnly);
   let runtime = false,
-    unset: string | undefined;
+    unset: string | undefined,
+    unresolved: string | undefined;
   const result = evaluateExpression(ast, {
     limits: run.input.limits,
     spend: (steps, bits) => run.spend(steps * COST.step + bits * COST.character),
@@ -153,6 +154,7 @@ function evaluateInScope(
       const owner = qualifier || typeOnly ? undefined : parameterScope(run, s, name, ast.range);
       const v = owner ? owner.parameters.get(name) : resolve(run, s, name, qualifier || typeOnly);
       if (owner && !v) unset = name;
+      if (!v) unresolved = name;
       runtime ||= v?.kind === "reference";
       return v;
     },
@@ -164,6 +166,10 @@ function evaluateInScope(
   const { message, range } = result.error;
   if (unset !== undefined) {
     run.report("parameter.value", `Parameter '${unset}' has no value.`, range);
+    return;
+  }
+  if (unresolved !== undefined && result.error.code === "expression.name") {
+    run.unknown(result.error.code, "identifier", unresolved, physical ? range : undefined);
     return;
   }
   const code =

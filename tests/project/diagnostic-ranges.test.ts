@@ -98,3 +98,33 @@ test("corrupted sources finish with every range inside their files", async () =>
     { seed: 5202, numRuns: 500 },
   );
 });
+test("a missing symbol is data and not only a part of the message", () => {
+  const text = "addrmap top { reg { field {} f } ctl; ";
+  const { diagnostics } = parseDocument(text);
+  expect(diagnostics.map((d) => [d.expected, d.range?.start])).toEqual([
+    [";", text.indexOf("} ctl")],
+    ["}", text.length],
+  ]);
+  expect(parseDocument("addrmap top { name = ; };").diagnostics[0]?.expected).toBeUndefined();
+});
+test.each([
+  ["in the same statement", "reg { field { foo ^} f; } a;", "property.unknown"],
+  ["for a name that it declares", "reg = word ^{ field {} f; }; word a;", "instance.type"],
+  ["for the component around it", "regfile { reg #^; } a;", "component.empty"],
+])("a syntax error is the cause of an error %s", (_, marked, code) => {
+  const map = (body: string) => `addrmap top { ${body} reg { bar; field {} f; } last; };`;
+  const text = map(marked.replace("^", ""));
+  const { diagnostics } = compile(text);
+  const reason = diagnostics.find((d) => d.range?.start === map(marked).indexOf("^"));
+  assert(reason);
+  expect(reason.phase).toBe("syntax");
+  const caused = diagnostics.filter((d) => d.code === code && !d.message.includes("bar"));
+  expect(caused.map((d) => d.cause)).toContainEqual(reason.range);
+  expect(diagnostics.find((d) => d.message.includes("bar"))?.cause).toBeUndefined();
+});
+test("a source without a statement is empty, and one without an address map has no top", () => {
+  const codes = (text: string) => compile(text).diagnostics.map((d) => d.code);
+  for (const text of ["", " // comment\n", "`define A 1\n"])
+    expect(codes(text)).toEqual(["source.empty"]);
+  expect(codes("reg word { field {} f; };")).toEqual(["top.missing"]);
+});

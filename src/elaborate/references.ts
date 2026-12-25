@@ -99,8 +99,7 @@ export function checkReference(
       run.report("reference.index", "Array index is outside its dimensions.", d.syntax.range);
   }
   const path = () => v.path.map((part) => part.name).join(".");
-  if (!target)
-    return run.report("reference.missing", "Unknown target '" + path() + "'.", d.syntax.range);
+  if (!target) return run.unknown("reference.missing", "target", path(), d.syntax.range);
   if (v.property && !exists(run, target, v.property))
     run.report(
       "reference.property",
