@@ -61,8 +61,11 @@ class Design extends Random {
   private memoryWidth = 32;
   private memory() {
     this.memoryWidth = this.pick([8, 12, 16, 24, 32, 64]) ?? 32;
-    const size = `mementries=${4096 + this.below(100)}; memwidth=${this.memoryWidth};`;
-    return `external mem {${size} sw=r;${this.chance(2) ? "" : this.group("mem", 0)}}`;
+    const entries = `mementries=${4096 + this.below(100)};`,
+      width = `memwidth=${this.memoryWidth};`;
+    if (this.chance(2)) return `external mem {${entries} ${width} sw=r;}`;
+    const registers = this.group("mem", 0);
+    return `external mem {${entries} ${this.chance(2) ? "" : width} sw=r;${registers}}`;
   }
   private placement(kind: Group, depth: number, places: number[]) {
     const array = this.chance(3);

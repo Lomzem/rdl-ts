@@ -275,7 +275,7 @@ test("named argument expressions use the caller's scope", () => {
 test("11.3.1 a memory without memwidth is as wide as its widest register", () => {
   const next = (body: string) => {
     const { map } = valid(top(`external mem {mementries=4;${body}} ram;reg {field {} f;} next;`));
-    return map.find("top.next")?.address;
+    return [...map.registers()].at(-1)?.address;
   };
   const register = (width: number) => `reg {regwidth=${width};field {} f;} r${width};`;
   expect(next(register(16))).toBe(8n);
@@ -355,7 +355,7 @@ test.each([
 });
 test("an absent register still takes its address", () => {
   const { map } = valid(top("reg {ispresent=false;field {} f;} a[4];reg {field {} f;} b;"));
-  expect(map.find("top.b")?.address).toBe(16n);
+  expect(map.find("top.b")).toMatchObject({ address: 16n });
 });
 test.each([
   ["an address", "reg {field {} f;} c @E::B;"],
