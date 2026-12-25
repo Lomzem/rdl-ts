@@ -11,13 +11,13 @@ import {
   type Outline,
 } from "./outline.js";
 import { MOST_ERRORS } from "./definition.js";
+import { detached, shellOf } from "./nodes.js";
 import { CLOSE, SEMI } from "./reader.js";
 import {
   LONGEST_INDENTATION,
   StatementReader,
   indentation,
   linesUp,
-  nodesOf,
   type Body,
   type Statement,
   type Statements,
@@ -47,18 +47,6 @@ function damageOf(old: string, text: string): Damage {
   const kept = common(old, text, shorter - start, true);
   return { start, oldEnd: old.length - kept, newEnd: text.length - kept };
 }
-/** Makes a copy that does not keep the whole text in memory, as a slice does. */
-function detached(text: string, start: number, end: number) {
-  const parts: string[] = [];
-  for (let i = start; i < end; i += CHUNK) {
-    const codes = Array.from({ length: Math.min(CHUNK, end - i) }, (_, k) =>
-      text.charCodeAt(i + k),
-    );
-    parts.push(String.fromCharCode(...codes));
-  }
-  return parts.join("");
-}
-
 /** A list of statements around the damage. Offsets count from the start of the old text. */
 interface Level {
   readonly statements: Statements;
@@ -262,6 +250,7 @@ class Update {
   /** Whether a statement outside the window was read for another number of `{` and `}`. */
   private isStale(depth: number, window: Window, balance: number, read: readonly Statement[]) {
     const { old, text, levels } = this;
+    if (Math.min(balance, old.balance) < 0 && this.isIndented()) return true;
     const items = levels[depth]?.statements.items ?? [];
     if (
       balance > 0 === old.balance > 0 &&
@@ -283,6 +272,15 @@ class Update {
       if (i > 0 && !linesUp(text, level.end + shift, indentation(text, level.base))) return true;
     }
     return false;
+  }
+  /** Whether the edit changes the indentation of the text after it on the same line. */
+  private isIndented() {
+    const { old, text } = this,
+      { oldEnd, newEnd } = this.damage;
+    const after = /[ \t]*/y;
+    after.lastIndex = newEnd;
+    const length = after.exec(text)?.[0].length ?? 0;
+    return indentation(old.text, oldEnd + length) !== indentation(text, newEnd + length);
   }
   private replace(
     depth: number,
@@ -321,19 +319,18 @@ function withBody(owner: Statement, body: Body, shift: number): Statement {
   const { items } = body,
     before = owner.body?.items ?? [];
   const faulty = owner.diagnostics.length > 0 || items.some((item) => item.faulty);
-  const nodes = nodesOf(items);
-  const resize = (node: ComponentNode): ComponentNode => ({
-    ...node,
-    range: { ...node.range, end: node.range.end + shift },
-    bodyRange: node.bodyRange && { ...node.bodyRange, end: node.bodyRange.end + shift },
-    body: nodes,
-    children: node.instances.length ? nodes.concat(node.instances) : nodes,
-    recovered: faulty,
-  });
+  const shell = shellOf(owner),
+    bodyRange = shell?.bodyRange;
   return {
     ...owner,
     length: owner.length + shift,
-    nodes: owner.nodes.map((node) => (node.kind === "component" ? resize(node) : node)),
+    nodes: undefined,
+    shell: shell && {
+      ...shell,
+      range: { ...shell.range, end: shell.range.end + shift },
+      bodyRange: bodyRange && { ...bodyRange, end: bodyRange.end + shift },
+      recovered: faulty,
+    },
     body,
     faulty,
     balance: owner.balance + sum(items, "balance") - sum(before, "balance"),

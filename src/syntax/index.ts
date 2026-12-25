@@ -9,4 +9,5 @@ export {
 } from "./parse.js";
 export { readOutline, diagnosticsOf, type Outline } from "./outline.js";
 export { updateOutline } from "./update.js";
-export { nodesOf, type Statement, type Statements } from "./statements.js";
+export { dropNodes, nodesAt, nodesIn, withStatements, shellOf } from "./nodes.js";
+export type { Statement, Statements } from "./statements.js";

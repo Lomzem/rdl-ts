@@ -15,7 +15,8 @@ import { tokenize } from "./lexer.js";
 import { depthDiagnostic, marksOf, nestingDepth } from "./marks.js";
 import { balanceOf, depthLimit, diagnosticsOf } from "./outline.js";
 import { recoverExpression } from "./recovery.js";
-import { StatementReader, nodesOf } from "./statements.js";
+import { nodesOf } from "./nodes.js";
+import { StatementReader } from "./statements.js";
 
 /** True if a document contains this node, and not only an equal one. Accepts any object. */
 export function hasNode(document: ParsedDocument, node: SyntaxNode): boolean {

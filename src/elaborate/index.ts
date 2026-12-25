@@ -1,6 +1,6 @@
 import { deepFreeze, freezeNew, none, nullRecord, type CoverageGap } from "../source/index.js";
 import { preprocess, type PreprocessResult } from "../preprocess/index.js";
-import { diagnosticsOf, nodesOf, readOutline, type SyntaxNode } from "../syntax/index.js";
+import { diagnosticsOf, nodesIn, readOutline, type SyntaxNode } from "../syntax/index.js";
 import { adoptMap, type Analysis, type Instance, type SymbolReference } from "../map/index.js";
 import { referencesOf, reportOf } from "./findings.js";
 import { Places, type Unit } from "./places.js";
@@ -105,7 +105,7 @@ function parse(run: Session, { outline }: Unit) {
     run.findings.add({ ...finding, gap });
     if (gap) run.failed = true;
   }
-  const nodes = outline.blocked ? [] : nodesOf(outline.items);
+  const nodes = outline.blocked ? [] : nodesIn(outline.text, outline);
   register(run, run.root.withoutDefaults(), nodes);
   return nodes;
 }

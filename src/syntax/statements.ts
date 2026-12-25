@@ -1,5 +1,5 @@
 import { freezeNew, none, type ComponentKind, type Diagnostic } from "../source/index.js";
-import type { SyntaxNode } from "./types.js";
+import type { ComponentNode, SyntaxNode } from "./types.js";
 import type { Place } from "./expression-reader.js";
 import { depthDiagnostic, nestingDepth, type Mark } from "./marks.js";
 import { Issues } from "./issues.js";
@@ -39,7 +39,10 @@ export interface Statement {
   /** Like `id`, for the text after the body. Its ranges count from the `}`. */
   readonly tail: string;
   readonly length: number;
-  readonly nodes: readonly SyntaxNode[];
+  /** Absent after `dropNodes` and after an edit in the body. Use `nodesAt` to get them. */
+  nodes?: readonly SyntaxNode[];
+  /** The component without its statements, if the nodes of a group are absent. */
+  shell?: ComponentNode;
   readonly diagnostics: readonly Diagnostic[];
   readonly body?: Body;
   /** True if the statement has a diagnostic, or a statement in its body has one. */
@@ -408,7 +411,7 @@ export class StatementReader extends Reader {
     const end = this.kind() < 0 ? this.tokens.text.length : this.tokens.starts[this.next];
     frame.body = { ...statements, start, end: this.at(end) };
     frame.faulty = statements.items.some((item) => item.faulty);
-    const nodes = nodesOf(statements.items);
+    const nodes = statements.items.flatMap((item) => item.nodes ?? none);
     frame.nodes = nodes;
     return nodes;
   }
@@ -425,12 +428,6 @@ export class StatementReader extends Reader {
     this.exhausted = true;
     return this.limit - 1;
   }
-}
-/** The nodes of statements in one list. A statement can have several, such as `Word a, b;`. */
-export function nodesOf(items: readonly Statement[]) {
-  const nodes: SyntaxNode[] = [];
-  for (const item of items) for (const node of item.nodes) nodes.push(node);
-  return nodes;
 }
 /** False only if both indentations are known and differ. */
 export function linesUp(text: string, offset: number, indent?: number) {
