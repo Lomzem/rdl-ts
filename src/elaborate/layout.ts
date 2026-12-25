@@ -177,6 +177,12 @@ function container(run: Session, d: Draft, mode: string, alignment: bigint) {
     }
     const implicit = align > 0n ? ((next + align - 1n) / align) * align : next;
     child.address = numberOf(run, d.scope, syntax.address) ?? (bridge ? 0n : implicit);
+    if (alignment > 0n && child.address % alignment !== 0n)
+      run.report(
+        "address.alignment",
+        "Address must be a multiple of the alignment of its container.",
+        syntax.range,
+      );
     next = child.address + child.occupiedSize;
     if (next > size) size = next;
   }

@@ -355,6 +355,12 @@ describe("independent SystemRDL conformance fixtures", () => {
     expect(find(report, "low")).toMatchObject({ size: 0x24n });
     expect(find(report, "next")).toMatchObject({ address: 0x24n });
   });
+  test("5.1.2.2.1 rejects an address that is not a multiple of the alignment", () => {
+    const design = (address: number) =>
+      `addrmap top {alignment=8;regfile {reg {field {} f;} ctrl @${address};} block;};`;
+    rejects(design(4), "address.alignment");
+    expect(errors(analyze(design(8)))).toEqual([]);
+  });
   test("13.4 a nested address map has its own bit order", () => {
     const report = analyze("reg T {field {} f;};addrmap top {msb0;T a;addrmap {T b;} inner;};");
     assert(report.status === "valid");
