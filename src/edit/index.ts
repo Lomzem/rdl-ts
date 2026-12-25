@@ -7,6 +7,7 @@ import { execute } from "./commands.js";
 import { partOrder } from "./instance.js";
 import { capture, list, record } from "./validate.js";
 import { checkBindings } from "./rename.js";
+import { placeAssignments } from "./insertion.js";
 import { compare } from "./layout-diff.js";
 import type {
   AcceptancePolicy,
@@ -77,6 +78,8 @@ export function prepare(
   }
   const usable = checkUses(changes);
   if (!usable.ok) return usable;
+  const placed = placeAssignments(changes);
+  if (!placed.ok) return placed;
   const edits = changes.finish();
   if (!edits.ok) return edits;
   const files = project

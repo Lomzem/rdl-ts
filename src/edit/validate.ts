@@ -149,16 +149,16 @@ export function capture(c: EditCommand): EditCommand | undefined {
     case "insertComponent": {
       const component = spec(c.component);
       if (component && component.kind !== "instance") {
-        const { documentId, parent, before } = c;
-        return { kind, documentId, parent, before, component };
+        const { documentId, parent, before, after } = c;
+        return { kind, documentId, parent, before, after, component };
       }
       return;
     }
     case "insertInstance": {
       const instance = spec(c.instance);
       if (instance?.kind === "instance") {
-        const { documentId, parent, before } = c;
-        return { kind, documentId, parent, before, instance };
+        const { documentId, parent, before, after } = c;
+        return { kind, documentId, parent, before, after, instance };
       }
       return;
     }

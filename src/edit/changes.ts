@@ -18,6 +18,7 @@ import type { Place, Project, ReadingOrder, SourceDocument } from "../project/in
 import type { Analysis } from "../map/index.js";
 import type { ExternalProperty } from "../elaborate/index.js";
 import type { TextEdit, EditError } from "./types.js";
+import type { Assignment } from "./insertion.js";
 
 export type Outcome<T = void> = Result<T, EditError>;
 export const failure = (code: string, message: string) => err({ code, message });
@@ -35,11 +36,11 @@ export function translated(range: SourceRange, edits: readonly TextEdit[]) {
   }
   return { ...range, start: range.start + delta, end: range.end + delta };
 }
-function indentation(text: string, pos: number) {
+export function indentation(text: string, pos: number) {
   const line = text.slice(text.lastIndexOf("\n", pos - 1) + 1, pos);
   return /^[ \t]*/.exec(line)?.[0] ?? "";
 }
-function newline(text: string, pos: number) {
+export function newline(text: string, pos: number) {
   const after = text.indexOf("\n", pos);
   const near = after < 0 ? text.lastIndexOf("\n", pos - 1) : after;
   return text[near - 1] === "\r" ? "\r\n" : "\n";
@@ -65,7 +66,8 @@ function wholeLines(text: string, edits: readonly TextEdit[], removals: Readonly
       removals.has(first) &&
       feed >= 0 &&
       !/\S/.test(text.slice(start, first.start) + text.slice(last.end, end)) &&
-      (result.at(-1)?.end ?? 0) <= start;
+      (result.at(-1)?.end ?? 0) <= start &&
+      (edits[i]?.start ?? end) >= end;
     if (alone) result.push({ ...first, start, end });
     else result.push(...group);
   }
@@ -88,6 +90,10 @@ export class Changes {
   private readonly assigned = new Map<readonly SyntaxNode[], Map<string, AssignmentNode[]>>();
   private components?: ReadonlyMap<string, ReadonlySet<string>>;
   readonly edits: TextEdit[] = [];
+  /** The new assignments of each body, whose places depend on each other. */
+  readonly added = new Map<SyntaxNode, Assignment[]>();
+  /** One step of indentation in each document. */
+  private readonly steps = new Map<string, string>();
   private readonly removals = new Set<TextEdit>();
   readonly diagnostics: Diagnostic[] = [];
   readonly documents: Map<string, SourceDocument>;
@@ -159,6 +165,21 @@ export class Changes {
     this.edits.push({ ...range, text: saved + text });
     return ok(undefined);
   }
+  assign(parent: SyntaxNode, assignment: Assignment) {
+    const known = this.added.get(parent);
+    if (known) known.push(assignment);
+    else this.added.set(parent, [assignment]);
+  }
+  /** The indentation of the statements in a body. */
+  innerIndentation({ id, text }: SourceDocument, parent: SyntaxNode) {
+    const own = indentation(text, parent.range.start),
+      first = parent.children[0];
+    const inner = first ? indentation(text, first.range.start) : "";
+    if (inner.length > own.length) return inner;
+    const step = this.steps.get(id) ?? /^[ \t]+(?=[^\s*])/mu.exec(text)?.[0] ?? "    ";
+    this.steps.set(id, step);
+    return own + step;
+  }
   removeStatement(range: SourceRange): Outcome {
     const removed = this.add(range, "", true),
       edit = this.edits.at(-1);
@@ -174,10 +195,7 @@ export class Changes {
     const pos = before ?? parent?.bodyRange?.end ?? doc.text.length;
     const endline = newline(doc.text, pos);
     const pad = parent ? indentation(doc.text, parent.range.start) : "";
-    const sibling = parent?.children[0];
-    const adjacent = sibling ? indentation(doc.text, sibling.range.start) : "";
-    let indent = adjacent.length > pad.length ? adjacent : pad + "    ";
-    if (!parent) indent = "";
+    let indent = parent ? this.innerIndentation(doc, parent) : "";
     if (before !== undefined) indent = indentation(doc.text, pos);
     const lines = statement.join(endline + indent);
     const joins = before === undefined ? /[^\n]/ : /\w/;

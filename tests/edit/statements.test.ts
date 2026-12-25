@@ -7,6 +7,7 @@ import {
   prepare,
   walkSyntax,
   type EditCommand,
+  type InstanceSpec,
   type Project,
   type SyntaxNode,
 } from "../../src/index.js";
@@ -34,6 +35,8 @@ function edit(project: Project, commands: readonly EditCommand[]) {
   return next.value.documents[0]?.text;
 }
 const tokensOf = (text: string) => tokenizeExpression(text).map((token) => token.text);
+const instance = (name: string): InstanceSpec => ({ kind: "instance", type: "T", name });
+const documentId = "main.rdl";
 
 const slots = ["expression", "address", "stride", "alignment"] as const;
 const operators = { expression: "=", address: "@", stride: "+=", alignment: "%=" };
@@ -111,4 +114,119 @@ test("only a field or a signal gets a bit range", () => {
   const range = { kind: "setBitRange", target, msb: "5", lsb: "2" } as const;
   expect(edit(project, [range])).toBe("invalid-target");
   expect(edit(project, [{ kind: "removeExpression", target }])).toBe("missing-target");
+});
+
+/** Statements with the comments that describe them. An anchor is a name in the statement. */
+const blocks = [
+  "T a;",
+  "T b, c; // both of them",
+  "// a register\n  // on two lines\n  reg {field {} x;} d @8, e;",
+  "/* close */ external T #(.N(1)) g[2], h /* ; */ ;",
+  "T i; /* one */ // two",
+  "sw = rw; // access",
+  "/* above */\n  alias a T j;",
+];
+const anchors = [["a"], ["b", "c"], ["d", "e"], ["g", "h"], ["i"], [], ["j"]];
+test("a new statement does not part another one from its comments", () => {
+  void fc.assert(
+    fc.property(
+      fc.shuffledSubarray([...blocks.keys()], { minLength: 1 }),
+      fc.nat(),
+      fc.boolean(),
+      fc.constantFrom("", "\n  // apart\n"),
+      fc.constantFrom("\n", "\r\n"),
+      (order, pick, isBefore, apart, feed) => {
+        const place = pick % order.length,
+          names = anchors[order[place] ?? 0] ?? [];
+        fc.pre(names.length > 0);
+        const texts = order.map((i) => blocks[i] ?? "");
+        const source = (list: readonly string[]) =>
+          `addrmap top { // the top${apart}\n${list.map((t) => `  ${t}\n`).join("")}};\n`.replaceAll(
+            "\n",
+            feed,
+          );
+        const project = opened(source(texts));
+        const anchor = node(project, names[pick % names.length] ?? "");
+        const added = {
+          kind: "insertInstance",
+          documentId,
+          parent: node(project, "top"),
+          instance: instance("added"),
+          [isBefore ? "before" : "after"]: anchor,
+        } as const;
+        texts.splice(isBefore ? place : place + 1, 0, "T added;");
+        expect(edit(project, [added])).toBe(source(texts));
+      },
+    ),
+    { seed: 6102, numRuns: 300 },
+  );
+});
+test("a new statement needs one anchor that is a direct statement of the body", () => {
+  const project = opened("addrmap top {reg {field {} f;} a;T b;};");
+  const [parent, a, b, f] = ["top", "a", "b", "f"].map((name) => node(project, name));
+  const added = { kind: "insertInstance", documentId, parent, instance: instance("c") } as const;
+  expect(edit(project, [{ ...added, before: f }])).toBe("invalid-anchor");
+  expect(edit(project, [{ ...added, after: f }])).toBe("invalid-anchor");
+  expect(edit(project, [{ ...added, before: a, after: b }])).toBe("invalid-anchor");
+  expect(edit(project, [{ ...added, parent: undefined, after: a }])).toBe("invalid-anchor");
+});
+
+const long = `"${"long ".repeat(20)}"`;
+test.each([
+  ["{}", { sw: "rw" }, "{ sw = rw; }"],
+  ["{field {} f;}", { sw: "rw" }, "{sw = rw; field {} f;}"],
+  ["{ hw = r; field {} f; }", { sw: "rw" }, "{ hw = r; sw = rw; field {} f; }"],
+  ["{ hw = r; /* f */ field {} f; }", { sw: "rw" }, "{ hw = r; sw = rw; /* f */ field {} f; }"],
+  ["{ hw = r; /* why */ }", { sw: "rw" }, "{ hw = r; /* why */ sw = rw; }"],
+  [
+    "{ hw = r; }",
+    { desc: '"d"', sw: "rw", name: '"n"' },
+    '{ name = "n"; desc = "d"; hw = r; sw = rw; }',
+  ],
+  ['{ hw = r; name = "n"; }', { desc: '"d"' }, '{ hw = r; name = "n"; desc = "d"; }'],
+  ["{ default hw = r; field {} f; }", { sw: "rw" }, "{ default hw = r; sw = rw; field {} f; }"],
+  [
+    "{ enum E {x;}; hw = r; enum E2 {x;}; field {} f; }",
+    { encode: "E2" },
+    "{ enum E {x;}; hw = r; enum E2 {x;}; encode = E2; field {} f; }",
+  ],
+  ["{field {} f;}", { desc: long }, `{\n  desc = ${long};\n  field {} f;}`],
+  ["{hw = r;}", { sw: long }, `{hw = r;\n  sw = ${long};\n}`],
+  ["{\n}", { sw: "rw" }, "{\n  sw = rw;\n}"],
+  [
+    "{ // about X\n  // about f\n  field {} f;\n}",
+    { name: '"n"' },
+    '{ // about X\n  name = "n";\n  // about f\n  field {} f;\n}',
+  ],
+  [
+    "{\n  hw = r; // why\n  // about f\n  field {} f;\n}",
+    { sw: "rw" },
+    "{\n  hw = r; // why\n  sw = rw;\n  // about f\n  field {} f;\n}",
+  ],
+  ["{\n  hw = r; we; field {} f;\n}", { sw: "rw" }, "{\n  hw = r; we; field {} f;\n  sw = rw;\n}"],
+  ["{ hw = r;\n  we; }", { name: '"n"' }, '{\n  name = "n";\n  hw = r;\n  we; }'],
+  ["{ hw = r;\n  field {} f; }", { encode: "f" }, "{ hw = r;\n  field {} f;\n  encode = f;\n}"],
+])("new properties keep the form of the body %s", (before, values, after) => {
+  for (const feed of ["\n", "\r\n"]) {
+    const source = (body: string) =>
+      `reg X ${body};\nreg Y {\n  hw = r;\n};\n`.replaceAll("\n", feed);
+    const project = opened(source(before));
+    const target = node(project, "X");
+    const commands = Object.entries(values).map(([property, expression]): EditCommand => ({
+      kind: "setProperty",
+      target,
+      property,
+      expression,
+    }));
+    expect(edit(project, commands)).toBe(source(after));
+  }
+});
+test("a new property can replace the one after which it goes", () => {
+  const project = opened("reg X {\n  hw = r;\n  field {} f;\n};");
+  const target = node(project, "X");
+  const text = edit(project, [
+    { kind: "removeProperty", target, property: "hw" },
+    { kind: "setProperty", target, property: "sw", expression: "rw" },
+  ]);
+  expect(text?.replace(/\s+/g, " ")).toBe("reg X { sw = rw; field {} f; };");
 });

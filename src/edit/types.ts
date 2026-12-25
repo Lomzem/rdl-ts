@@ -92,12 +92,14 @@ export type EditCommand =
       readonly parent?: SyntaxNode;
       readonly component: ComponentSpec;
       readonly before?: SyntaxNode;
+      readonly after?: SyntaxNode;
     }
   | {
       readonly kind: "insertInstance";
       readonly documentId: string;
       readonly parent?: SyntaxNode;
       readonly before?: SyntaxNode;
+      readonly after?: SyntaxNode;
       readonly instance: InstanceSpec;
     }
   | {

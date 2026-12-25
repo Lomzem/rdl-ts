@@ -41,8 +41,8 @@ export function editDeclaration(
       return failure("ambiguous-target", "Ambiguous property attribute.");
     if (!attr && !value) continue;
     if (!attr) {
-      const added = changes.insert(doc, [name + " = " + value + ";"], node);
-      if (!added.ok) return added;
+      const text = name + " = " + value + ";";
+      changes.assign(node, { property: name, text, names: [], own: false });
       continue;
     }
     const range = valueRange(doc, attr);
@@ -77,8 +77,12 @@ export function assign(
   use(changes, doc.id, node.range.start, property);
   const value = command.expression;
   const suffix = value === undefined ? "" : " = " + value;
-  if (!a)
-    return changes.insert(doc, [(target ? target + "->" : "") + property + suffix + ";"], node);
+  if (!a) {
+    const text = (target ? target + "->" : "") + property + suffix + ";";
+    const names = tokenizeExpression(value ?? "").map((token) => token.text);
+    changes.assign(node, { property, text, names, own: target === undefined });
+    return ok(undefined);
+  }
   if (!a.expression && value === undefined) return ok(undefined);
   if (!a.nameRange) return failure("uncertain-target", "Missing property name.");
   if (!a.expression) return changes.add({ ...a.nameRange, start: a.nameRange.end }, suffix);

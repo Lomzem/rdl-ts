@@ -830,21 +830,6 @@ test("a nested instance with the selected top name can be renamed independently"
   const next = save(p, [{ kind: "rename", target: target(p, "top", "instance"), name: "data" }]);
   expect(text(next)).toBe(original.replace("field {} top", "field {} data"));
 });
-test("inserting another statement cannot split an instance list", () => {
-  const p = project(register + "addrmap top {Word a,b;};");
-  expect(
-    prepare(p, [
-      {
-        kind: "insertInstance",
-        documentId: "main",
-        parent: target(p, "top"),
-        before: target(p, "b"),
-        instance: { kind: "instance", type: "Word", name: "c" },
-      },
-    ]),
-  ).toMatchObject({ error: { code: "invalid-anchor" } });
-});
-
 test("renaming an enum keeps a field with the same name", () => {
   const p = project(
     "enum state {busy=1;};addrmap top {reg {field {encode=state;reset=2'(state::busy);} state[1:0];} ctrl;};",

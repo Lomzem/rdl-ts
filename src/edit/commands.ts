@@ -4,6 +4,7 @@ import type { SourceDocument } from "../project/index.js";
 import { failure, sameRange, type Changes, type Outcome } from "./changes.js";
 import { assign, override, editDeclaration } from "./properties.js";
 import { rename } from "./rename.js";
+import { insertBeside } from "./insertion.js";
 import { isPart, removePart, setBitRange, setPart } from "./instance.js";
 import { render } from "./render.js";
 import { declare, use } from "./declare.js";
@@ -30,8 +31,8 @@ function insert(
   const doc = changes.documents.get(c.documentId);
   if (!doc) return failure("missing-document", "Select an existing document.");
   if (c.kind === "declareProperty") return declare(changes, doc, c.property);
-  const { parent, before } = c;
-  for (const node of [parent, before]) {
+  const { parent, before, after } = c;
+  for (const node of [parent, before, after]) {
     if (node === undefined) continue;
     const checked = changes.lookup(node);
     if (!checked.ok) return checked;
@@ -40,22 +41,15 @@ function insert(
   }
   if (parent && (parent.kind !== "component" || !parent.bodyRange))
     return failure("invalid-target", "Select a component body.");
-  if (before) {
-    const siblings = parent?.kind === "component" ? parent.body : doc.nodes;
-    if (
-      !siblings.includes(before) ||
-      (before.kind === "instance" && doc.text[before.range.end - 1] !== ";")
-    )
-      return failure("invalid-anchor", "Select a direct statement in this body.");
-  }
   const spec = c.kind === "insertComponent" ? c.component : c.instance;
   const lines = render(spec);
   const parsed = parseDocument(lines.join("\n"));
   if (parsed.diagnostics.length || parsed.nodes.length !== 1)
     return failure("invalid-component", "Invalid component or instance.");
-  const offset = (parent ?? before)?.range.start ?? doc.text.length;
-  use(changes, doc.id, offset, spec);
-  return changes.insert(doc, lines, parent, before?.range.start);
+  const beside = before ?? after;
+  use(changes, doc.id, (parent ?? beside)?.range.start ?? doc.text.length, spec);
+  if (beside) return insertBeside(changes, doc, lines, { parent, before, after });
+  return changes.insert(doc, lines, parent);
 }
 function slot(node: SyntaxNode, key: Command<"replaceExpression">["slot"]) {
   if (!key || key === "expression") {
