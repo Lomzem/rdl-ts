@@ -37,7 +37,8 @@ function output(run: Session, d: Draft, base = 0n): Instance {
   const address = base + d.address;
   const present: Instance[] = [];
   for (const c of d.children) if (c.present) present.push(output(run, c, address));
-  if (d.kind !== "mem" && d.children.length && !present.length)
+  const isContent = ({ kind }: { readonly kind: string }) => kind !== "signal";
+  if (d.kind !== "mem" && d.children.some(isContent) && !present.some(isContent))
     run.report(
       "component.empty",
       "A present component cannot have only absent children.",
