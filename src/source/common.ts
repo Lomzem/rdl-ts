@@ -58,6 +58,20 @@ export function countLeading<T>(items: readonly T[], condition: (item: T) => boo
   }
   return low;
 }
+const positions = new WeakMap<readonly { readonly name: string }[], ReadonlyMap<string, number>>();
+/** Finds the first item with a name. Reads a long list once, however often a source names its items. */
+export function named<T extends { readonly name: string }>(items: readonly T[], name: string) {
+  if (items.length < 16) return items.find((item) => item.name === name);
+  let known = positions.get(items);
+  if (!known) {
+    const first = new Map<string, number>();
+    for (const [i, item] of items.entries()) if (!first.has(item.name)) first.set(item.name, i);
+    positions.set(items, first);
+    known = first;
+  }
+  const found = known.get(name);
+  return found === undefined ? undefined : items[found];
+}
 export function nullRecord<V>(): Record<string, V> {
   const empty: (prototype: null) => Record<string, V> = Object.create;
   return empty(null);

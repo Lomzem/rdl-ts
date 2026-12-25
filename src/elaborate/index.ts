@@ -2,7 +2,7 @@ import { deepFreeze, freezeNew, none, nullRecord } from "../source/index.js";
 import { preprocess, type ExpandedUnit } from "../preprocess/index.js";
 import { readSyntax, type SyntaxNode } from "../syntax/index.js";
 import { adoptMap, type Analysis, type Instance } from "../map/index.js";
-import { Session, identifier, flag, value, int } from "./session.js";
+import { Session, flag, identifier, value, int } from "./session.js";
 import { externalProperties, register, audit, validateUdps } from "./declarations.js";
 import { build } from "./instantiate.js";
 import { inherit } from "./inherit.js";
@@ -36,8 +36,9 @@ function enums(run: Session, d: Draft) {
 function output(run: Session, d: Draft, base = 0n): Instance {
   const address = base + d.address;
   const present: Instance[] = [];
-  for (const c of d.children) if (flag(c, "ispresent")) present.push(output(run, c, address));
-  if (d.children.length && !present.length)
+  for (const c of d.children) if (c.present) present.push(output(run, c, address));
+  const isContent = ({ kind }: { readonly kind: string }) => kind !== "signal";
+  if (d.kind !== "mem" && d.children.some(isContent) && !present.some(isContent))
     run.report(
       "component.empty",
       "A present component cannot have only absent children.",
@@ -70,7 +71,7 @@ function output(run: Session, d: Draft, base = 0n): Instance {
         msb: Number(d.msb),
         width: Number(int(d, "fieldwidth")),
         reset: reset?.kind === "integer" ? reset.value : undefined,
-        interruptType: d.interruptType,
+        interruptType: flag(d, "intr") ? (d.interruptType ?? "level") : undefined,
       });
     }
     case "mem":
@@ -122,7 +123,7 @@ export function elaborate(input: ElaborateInput): Analysis {
   inherit(run);
   for (const root of roots) layout(run, root);
   validate(run);
-  const result = roots.filter((d) => flag(d, "ispresent")).map((d) => output(run, d));
+  const result = roots.filter((d) => d.present).map((d) => output(run, d));
   if (!result.length && roots.length)
     run.report(
       "top.absent",

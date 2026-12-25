@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { heapStats } from "bun:jsc";
 import assert from "node:assert/strict";
 import { open, type ProjectInput, type PropertyValue } from "../../src/index.js";
 function analyze(text: string, extra: Partial<ProjectInput> = {}) {
@@ -114,7 +115,7 @@ test.each(["reset=9; we=true; wel=true;", "wel=true; we=true; reset=9;"])(
   "the order of the assignments %s does not change the order of the errors",
   (assignments) => {
     const report = analyze("addrmap top { reg { field { " + assignments + " } f; } a; };");
-    expect(report.diagnostics.map((d) => d.code)).toEqual(["field.reset", "property.exclusive"]);
+    expect(report.diagnostics.map((d) => d.code)).toEqual(["property.exclusive", "field.reset"]);
   },
 );
 test("dynamic assignments override lexical defaults and source assignments", () => {
@@ -296,6 +297,12 @@ const doubled = (body: string, declarations = "") =>
   "addrmap top { T16 whole; };";
 const list = (count: number, item: (i: number) => string) =>
   Array.from({ length: count }, (_, i) => item(i)).join("");
+/** A source with a syntax error could reach the limit, or not, for another reason. */
+function limited(text: string, repeatedInstances = 1_000) {
+  const result = analyze(text, { limits: { repeatedInstances } });
+  expect(result.diagnostics.filter((d) => d.phase === "syntax")).toEqual([]);
+  return result;
+}
 test.each([
   ["types that contain a type twice", doubled("")],
   ["an enumeration in a repeated type", doubled(`enum E { ${list(1_000, (i) => `e${i};`)} };`)],
@@ -323,14 +330,124 @@ test.each([
   [
     "a long chain of structs",
     list(1_000, (i) => `struct S${i} ${i ? `: S${i - 1}` : ""} { bit m${i}; };`) +
-      "addrmap top { reg { field {} f; } r; };",
+      "addrmap top { reg { field {} f; } ctrl; };",
   ],
 ])("elaboration stops at one limit: %s", (_name, text) => {
-  const result = analyze(text, { limits: { repeatedInstances: 1_000 } });
+  const result = limited(text);
   const resources = result.diagnostics.filter((d) => d.phase === "resource");
   expect(resources.map((d) => d.message)).toEqual([
     "Elaboration limit exceeded. Raise repeatedInstances to allow more.",
   ]);
   expect(result.diagnostics.at(-1)).toBe(resources[0]);
   expect(result.status).not.toBe("valid");
+});
+
+/** 128 instances of a regfile, or 2 ** `levels`. */
+const repeated = (body: string, declarations = "", parameters = "", levels = 7) =>
+  `${declarations}regfile T0 ${parameters && `#(${parameters})`} {${body} reg {field {} f;} last;};` +
+  list(levels, (i) => `regfile T${i + 1} {T${i} a;T${i} b;};`) +
+  `addrmap top {T${levels} whole;};`;
+const sum = "1" + "+1".repeat(1_000);
+const separated = (count: number, item: (i: number) => string) =>
+  Array.from({ length: count }, (_, i) => item(i)).join();
+const nested = (inner: string) => "regfile {".repeat(40) + inner + list(40, (i) => `} g${i};`);
+const deepest = Array.from({ length: 40 }, (_, i) => `g${39 - i}`).join(".");
+test.each([
+  [
+    "an operand that is not read",
+    repeated(`reg {regwidth=true || ${sum} ? 32 : 8;field {} f;} ctrl;`),
+  ],
+  [
+    "a default that an argument replaces",
+    repeated("Q #(.P(1)) q;", `reg Q #(bit P=${sum}) {field {} f;};`),
+  ],
+  ["a type without instances", repeated(`reg U {${list(1_000, (i) => `field {} f${i};`)}};`)],
+  [
+    "an expression that needs a value",
+    repeated(`reg U #(longint P) {regwidth=P${"+1".repeat(1_000)};};`),
+  ],
+  [
+    "the parameters of a type without instances",
+    repeated(`reg U #(${separated(300, (i) => `bit P${i}=1`)}) {};`),
+  ],
+  ["dimensions", repeated(`reg {field {} f;} many${"[1]".repeat(1_000)};`)],
+  [
+    "arguments that name no parameter",
+    repeated(`Q #(${separated(300, (i) => `.P${i}(1)`)}) q;`, "reg Q {field {} f;};"),
+  ],
+  [
+    "an array that parameters pass on",
+    `addrmap top #(bit A[]='{${separated(1_000, () => "1")}}) {reg Q #(bit B[]='{1}) {field {} f;};Q #(.B(A)) ${separated(200, (i) => `q${i}`)};};`,
+  ],
+  ["the properties of an enumerator", repeated(`enum E {a {${'name="a";'.repeat(500)}};};`)],
+  ["the members of a struct", repeated(`struct S {${list(500, (i) => `bit m${i};`)}};`)],
+  [
+    "a list of defaults",
+    repeated(
+      `regfile {${list(200, (i) => `default p${i}=1;`)}} ctrl;`,
+      list(200, (i) => `property p${i} {type=bit;component=reg;};`),
+    ),
+  ],
+  ["errors", repeated(list(60, (i) => `x${i}=1;`))],
+  [
+    "references",
+    repeated(
+      nested("reg {field {} f;} ctrl;") + list(100, (i) => `${deepest}.ctrl.f->desc="${i}";`),
+    ),
+  ],
+  [
+    "a name that needs a value in deep bodies",
+    repeated(
+      nested(`reg U #(longint P) {regwidth='{${"a,".repeat(2_000)}P};};reg {field {} f;} ctrl;`),
+      "",
+      "",
+      4,
+    ),
+  ],
+])("the limit also stops repeated work without instances: %s", (_name, text) => {
+  const { diagnostics } = limited(text);
+  expect(diagnostics.filter((d) => d.phase === "resource")).toHaveLength(1);
+});
+test("the limit counts each use of a part that a value contains many times", () => {
+  const count = 10;
+  const text =
+    "struct S0 {bit x;};" +
+    list(count, (i) => `struct S${i + 1} {S${i} a;S${i} b;};`) +
+    `addrmap top #(S0 P0=S0'{x:1}${list(count, (i) => `,S${i + 1} P${i + 1}=S${i + 1}'{a:P${i},b:P${i}}`)},S10 LIST[]='{${separated(10_000, () => "P10")}}) {reg {field {} f;} ctrl;};`;
+  expect(limited(text).diagnostics.map((d) => d.phase)).toEqual(["resource"]);
+});
+test("the limit also stops a long number in many instances", () => {
+  const number = "0".repeat(20_000) + "32";
+  const text = repeated(`alignment=${number};`, "", "", 13);
+  const short = text.replace(number, "32");
+  expect(limited(short, 45_000).status).toBe("valid");
+  expect(limited(text, 45_000).diagnostics.map((d) => d.phase)).toEqual(["resource"]);
+});
+test("the limit counts the length of the path in each reference", () => {
+  const text = (depth: number) =>
+    "signal {} near;regfile T0 {signal {} far;default next=far;" +
+    `reg {${list(30, (i) => `field {next=near;} f${i};`)}} r0;};` +
+    list(6, (i) => `regfile T${i + 1} {T${i} a;T${i} b;};`) +
+    list(depth, (i) => `regfile T${i + 7} {T${i + 6} a;};`) +
+    `addrmap top {T${depth + 6} whole;};`;
+  // The limit grows with the source, so this gives both designs the same work.
+  const within = (source: string) => limited(source, 6_600 - source.length);
+  expect(within(text(1)).status).toBe("valid");
+  expect(within(text(80)).diagnostics.map((d) => d.phase)).toEqual(["resource"]);
+});
+test("a long name takes memory once, and not for each instance below it", () => {
+  const text = (name: string) =>
+    "regfile T0 {reg {field {} a;field {} b;b->next=a;} q;};" +
+    list(10, (i) => `regfile T${i + 1} {T${i} a;T${i} b;};`) +
+    `addrmap top {T10 ${name};};`;
+  const used = () => {
+    Bun.gc(true);
+    const { heapSize, extraMemorySize } = heapStats();
+    return heapSize + extraMemorySize;
+  };
+  analyze(text("whole"));
+  const before = used();
+  const result = analyze(text("n".repeat(10_000)));
+  expect(used() - before).toBeLessThan(60_000_000);
+  expect(result.status).toBe("valid");
 });

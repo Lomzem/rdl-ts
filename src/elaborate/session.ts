@@ -29,11 +29,22 @@ export function identifier(node: SyntaxNode) {
     return node.instances[0]?.nameRange ?? node.range;
   return node.nameRange ?? node.range;
 }
-export function instancePath(s: Scope, name: string): string | undefined {
+/** Finds what a name stands for as an instance, which can come later in the source (5.1.4). */
+export function placeOf(s: Scope, name: string) {
   for (let current: Scope | undefined = s; current; current = current.parent) {
-    if (current.name(name)?.instance) return current.owner ? current.owner.path + "." + name : name;
-    if (current.owner?.name === name) return current.owner.path;
+    const isVisible = current === s ? current.name(name)?.instance : isSignal(current, name);
+    if (isVisible) return { outer: current.owner, name };
   }
+}
+function isSignal(s: Scope, name: string) {
+  const { instance, inline } = s.name(name) ?? {};
+  const type = inline ?? (instance && lookup(s, instance.typeName)?.node);
+  return type?.kind === "component" && type.componentKind === "signal";
+}
+export function pathTo(run: Session, outer: Draft | undefined, name: string) {
+  const names = [name];
+  for (let d = outer; d && run.spend(COST.scope); d = d.parent) names.push(d.name);
+  return names.reverse().map((key) => ({ name: key }));
 }
 /** The time that a part of an elaboration takes, in the time of one instance. */
 export const COST = {
@@ -42,6 +53,11 @@ export const COST = {
   value: 0.3,
   parameter: 0.5,
   step: 0.05,
+  /** One outer scope, or one part of a path, in the search for a name. */
+  scope: 0.01,
+  message: 0.5,
+  reference: 0.3,
+  character: 1 / 4000,
   bit: 1 / 4000,
 };
 const endOf = (range: SourceRange): SourceRange => ({ ...range, start: range.end });
@@ -57,16 +73,15 @@ export function parameterScope(
 ): Scope | undefined {
   for (let current: Scope | undefined = s; current; current = current.parent) {
     if (current.parameters.has(name)) return current;
-    const { instance, inline } = current.name(name) ?? {};
+    const instance = current.name(name)?.instance;
     if (!instance || !run.before(endOf(instance.range), use)) continue;
-    const type = inline ?? lookup(current, instance.typeName)?.node;
-    if (current === s || (type?.kind === "component" && type.componentKind === "signal")) return;
+    if (current === s || isSignal(current, name)) return;
   }
 }
 /** Whether this scope or an outer one has a parameter without a value. */
 export function hasUnknownParameter(s: Scope): boolean {
   for (let current: Scope | undefined = s; current; current = current.parent)
-    for (const v of current.parameters.values()) if (!v) return true;
+    if (current.unknownParameters) return true;
   return false;
 }
 export class Session {
@@ -128,7 +143,7 @@ export class Session {
     if (this.work >= 0 && this.instances >= 0) return true;
     const limit = this.work < 0 ? "repeatedInstances" : "instances";
     const message = `Elaboration limit exceeded. Raise ${limit} to allow more.`;
-    this.report("resource.instances", message, range, true);
+    this.add("resource.instances", message, range, true);
     this.exhausted = true;
     return false;
   }
@@ -142,7 +157,16 @@ export class Session {
     gap = false,
     severity: DiagnosticSeverity = "error",
   ) {
-    if (this.exhausted) return;
+    if (this.spend(COST.message + message.length * COST.character))
+      this.add(code, message, range, gap, severity);
+  }
+  private add(
+    code: string,
+    message: string,
+    range?: SourceRange,
+    gap = false,
+    severity: DiagnosticSeverity = "error",
+  ) {
     const provenance = range && this.provenance(range);
     this.diagnose({
       code,
@@ -161,7 +185,7 @@ export class Session {
     return id;
   }
   reference(name: string, definition: SourceRange, use?: SourceRange) {
-    if (!use) return;
+    if (!use || !this.spend(COST.reference)) return;
     const provenance = this.provenance(use);
     const ref = {
       name,
@@ -190,6 +214,11 @@ export class Session {
 export function value(d: Draft, name: string) {
   const p = d.properties[name];
   return p?.state === "known" ? p.value : undefined;
+}
+export function stringify(v?: RdlValue) {
+  return JSON.stringify(v, (_key, item: unknown) =>
+    typeof item === "bigint" ? String(item) : item,
+  );
 }
 export function builtin(d: Draft, name: string) {
   const p = d.properties[name];

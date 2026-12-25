@@ -90,7 +90,37 @@ describe("independent SystemRDL conformance fixtures", () => {
     expect(errors(report)).toEqual([]);
   });
   test("5.2.2.1 rejects a mask whose width differs from the field", () => {
-    rejects("addrmap top {reg {field {donttest=4'h1;} data[8];} ctrl;};", "field.maskwidth");
+    for (const mask of [
+      "4'h1",
+      "64'h1",
+      "64'h1+1",
+      "1+64'h1",
+      "true?1:64'h1",
+      "{2{32'h0}}",
+      "64'(1)",
+      "+64'h1",
+      "bit'(64'h1)",
+      "bit'(E::A)",
+    ])
+      rejects(
+        `enum E {A=64'h1;};addrmap top {reg {field {donttest=${mask};} data[8];} ctrl;};`,
+        "field.maskwidth",
+      );
+  });
+  test("5.2.2.1 accepts a mask without a size if the field can hold it", () => {
+    const report = (mask: string) =>
+      analyze(`addrmap top {reg {field {donttest=${mask};} data[8];} ctrl;};`);
+    expect(errors(report("255"))).toEqual([]);
+    expect(errors(report("1<<64'h0"))).toEqual([]);
+    expect(errors(report("256"))).toEqual(["field.maskwidth"]);
+  });
+  test("5.2.2.1 reads a number as a boolean outside a field", () => {
+    const report = analyze("addrmap top {default donttest=1;reg {field {} data;} ctrl;};");
+    expect(errors(report)).toEqual([]);
+    expect(known(find(report, "ctrl").properties.donttest)).toEqual({
+      kind: "boolean",
+      value: true,
+    });
   });
   test("5.1.2.4 rejects stride on scalar instances", () => {
     rejects("addrmap top {reg {field {} data;} ctrl += 8;};", "array.stride");
@@ -359,6 +389,10 @@ describe("independent SystemRDL conformance fixtures", () => {
     const design = (address: number) =>
       `addrmap top {alignment=8;regfile {reg {field {} f;} ctrl @${address};} block;};`;
     rejects(design(4), "address.alignment");
+    rejects(
+      "addrmap top {alignment=8;reg {field {} f;} a @0;reg {field {} f;} b @12;};",
+      "address.alignment",
+    );
     expect(errors(analyze(design(8)))).toEqual([]);
   });
   test("10.7.1 a register can differ from its map in bit order, but not in itself", () => {
@@ -387,6 +421,10 @@ describe("independent SystemRDL conformance fixtures", () => {
       place("address", "offset of 'b'", "0x14", "0x20", " 3 later components shift with it."),
       place("address", "offset of 'f'", "0x2c", "0x3c", " 1 later component shifts with it."),
     ]);
+    const absent = "reg {ispresent=false;field {} f;} x;";
+    expect(warnings(`T a[2] += 16;T b;${absent}T c;`)).toEqual([
+      place("address", "offset of 'b'", "0x14", "0x20", " 1 later component shifts with it."),
+    ]);
     expect(warnings("T a[2] += 16;T b %= 32;")).toEqual([]);
     expect(warnings("regfile {T a @0x20;T b @0;} block;T c;")).toEqual([]);
     expect(warnings("regfile {T a[2] += 16;} block[2];")).toEqual([
@@ -399,7 +437,14 @@ describe("independent SystemRDL conformance fixtures", () => {
     expect(warnings("reg {field {} a[0:3];} x;T y;regfile {T z[2];} block;")).toEqual([
       place("field", "position of 'f'", "[31:31]", "[0:0]", " 1 later field shifts with it."),
     ]);
-    expect(warnings("lsb0=false;reg {field {} a[0:3];} x;T y;")).toEqual([]);
+    expect(warnings("reg {field {} a[0:3];} x;reg {field {} b[3:3];field {} c;} y;")).toEqual([
+      place("field", "position of 'c'", "[2:2]", "[4:4]"),
+    ]);
+    const first = "reg {field {} a[0:3];} x;";
+    expect(warnings(`${first}reg {field {ispresent=false;} b;field {} c;} y;`)).toEqual([
+      place("field", "position of 'c'", "[30:30]", "[1:1]"),
+    ]);
+    expect(warnings(`lsb0=false;${first}T y;`)).toEqual([]);
   });
   test("13.4 a nested address map has its own bit order", () => {
     const report = analyze("reg T {field {} f;};addrmap top {msb0;T a;addrmap {T b;} inner;};");
@@ -548,7 +593,7 @@ test("reference index distinguishes enum types from identically named members", 
 
 test("reference index includes members selected through an instance array", () => {
   const text =
-    "property refs {type=ref;component=reg;}; addrmap top {reg {field {} data;} ctrl[2]; reg {refs=ctrl[0].data;field {} value;} output;};";
+    "property refs {type=ref;component=reg;}; addrmap top {reg {field {} data;} ctrl[2]; reg {field {} value;} output; output->refs=ctrl[0].data;};";
   const report = analyze(text);
   expect(errors(report)).toEqual([]);
   assert(report.status === "valid");
@@ -686,4 +731,37 @@ test("5.1.4 resolves an enum parameter override inside a same-named regfile", ()
     memberName: "busy",
     value: 1n,
   });
+});
+test.each([
+  ["an address", "Q a @(100000'd1 << 99999);Q b;", "layout.range"],
+  ["a stride", "Q a[2] += (100000'd1 << 99999);", "layout.range"],
+  ["a dimension", "Q a[100000'd1 << 99999];", "layout.range"],
+  ["an array", `Q a${"[2]".repeat(1_000)};`, "address.range"],
+  ["the end of a component", "Q a @0xffff_ffff_ffff_fff0;Q b[8];", "address.range"],
+  [
+    "the end of an absent component",
+    "reg {ispresent=false;field {} f;} a[2] @0xffff_ffff_ffff_fffc;Q b;",
+    "address.range",
+  ],
+  ["a memory", "external mem {memwidth=0x8000_0000_0000_0000;mementries=64;} a;", "address.range"],
+])("reports %s that needs more than 64 bits, with a short message", (_, body, code) => {
+  const { diagnostics } = analyze(`reg Q {field {} f;};addrmap top {${body}};`);
+  expect(diagnostics.map((d) => d.code)).toEqual([code]);
+  expect(diagnostics[0]?.message.length).toBeLessThan(100);
+});
+test.each(["Q a @0xffff_ffff_ffff_fffc;", "external mem {memwidth=64;mementries=1 << 61;} a;"])(
+  "accepts a component that ends at the last 64-bit address: %s",
+  (body) => {
+    const report = analyze(`reg Q {field {} f;};addrmap top {${body}};`);
+    expect(errors(report)).toEqual([]);
+    expect(find(report, "top")).toMatchObject({ size: 1n << 64n });
+  },
+);
+test("a tool difference above 64 bits has a short message", () => {
+  const report = analyze(
+    "reg Q {field {} f;};addrmap top {regfile {Q a[1] += (1 << 63);} x[1 << 50];Q b;};",
+  );
+  expect(report.diagnostics.map(({ message }) => message)).toContain(
+    "The offset of 'b' is 0x10000000000000, but systemrdl-compiler gives more than 64 bits.",
+  );
 });

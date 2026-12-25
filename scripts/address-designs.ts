@@ -4,6 +4,27 @@ export function* addressDesigns(count: number) {
   for (let seed = 1; seed <= count; seed++)
     yield { name: `addresses-${seed}`, text: new Design(seed).text() };
 }
+const LAST = 2n ** 64n;
+/**
+ * Random designs with present and absent registers around the last 64-bit address. `fits` is false
+ * if one of them needs a larger address, which the reference compiler accepts.
+ */
+export function* edgeDesigns(count: number) {
+  for (let seed = 1; seed <= count; seed++) {
+    const random = new Random(seed);
+    let end = LAST - 4n * BigInt(1 + random.below(8)),
+      place = ` @${end}`,
+      body = "reg {field {} f;} first;";
+    for (let i = 1 + random.below(3); i; i--) {
+      const elements = random.below(4),
+        absent = random.chance(2) ? "ispresent=false;" : "";
+      body += `reg {${absent}field {} f;} i${i}${elements ? `[${elements}]` : ""}${place};`;
+      end += 4n * BigInt(elements || 1);
+      place = "";
+    }
+    yield { name: `edge-${seed}`, text: `addrmap top {${body}};`, fits: end <= LAST };
+  }
+}
 type Group = "addrmap" | "regfile" | "mem";
 /** Larger than any body of this depth, so that explicit addresses never collide. */
 const room = (depth: number) => 2 ** (10 + 10 * depth);
@@ -61,8 +82,11 @@ class Design extends Random {
   private memoryWidth = 32;
   private memory() {
     this.memoryWidth = this.pick([8, 12, 16, 24, 32, 64]) ?? 32;
-    const size = `mementries=${4096 + this.below(100)}; memwidth=${this.memoryWidth};`;
-    return `external mem {${size} sw=r;${this.chance(2) ? "" : this.group("mem", 0)}}`;
+    const entries = `mementries=${4096 + this.below(100)};`,
+      width = `memwidth=${this.memoryWidth};`;
+    if (this.chance(2)) return `external mem {${entries} ${width} sw=r;}`;
+    const registers = this.group("mem", 0);
+    return `external mem {${entries} ${this.chance(2) ? "" : width} sw=r;${registers}}`;
   }
   private placement(kind: Group, depth: number, places: number[]) {
     const array = this.chance(3);

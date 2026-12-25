@@ -1,12 +1,15 @@
 import json
 import sys
+from concurrent.futures import ProcessPoolExecutor
 from importlib.metadata import version
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from systemrdl import RDLCompileError, RDLCompiler
 from systemrdl.messages import MessagePrinter, Severity
-from systemrdl.rdltypes import NoValue
-from systemrdl.node import AddressableNode, FieldNode, Node, RegNode, RootNode, SignalNode
+from systemrdl.rdltypes import NoValue, PropertyReference
+from systemrdl.node import (
+    AddressableNode, AddrmapNode, FieldNode, Node, RegNode, RootNode, SignalNode,
+)
 
 if version("systemrdl-compiler") != "1.32.2":
     sys.exit("Expected systemrdl-compiler==1.32.2")
@@ -40,6 +43,28 @@ def compile_design(source):
         return records_of(compiler.elaborate())
     except RDLCompileError as error:
         return {"errors": printer.errors or [str(error)]}
+    except Exception as error:
+        return {"crash": repr(error)}
+
+RIVALS = {
+    FieldNode: (
+        "onread onwrite counter intr sticky stickybit we wel swwe swwel incrsaturate incrthreshold "
+        "incrvalue incrwidth decrvalue decrwidth hwenable hwmask enable mask haltenable haltmask"
+    ).split(),
+    SignalNode: ["sync", "async", "activehigh", "activelow"],
+    AddrmapNode: ["bigendian", "littleendian", "msb0", "lsb0", "rsvdset", "rsvdsetX"],
+}
+# The reference derives a default for each of these.
+EXPLICIT = {"incrvalue", "incrwidth", "decrvalue", "decrwidth"}
+
+def text_of(value):
+    if isinstance(value, Node):
+        return path(value)
+    if isinstance(value, PropertyReference):
+        return f"{path(value.node)}->{value.name}"
+    if isinstance(value, bool):
+        return str(value).lower()
+    return getattr(value, "name", None) or str(value)
 
 def records_of(root):
     records = []
@@ -55,7 +80,15 @@ def records_of(root):
             record["virtual"] = str(node.is_virtual).lower()
             if node.is_alias:
                 record["aliasTarget"] = path(node.alias_primary)
+        for prop in RIVALS.get(type(node), ()):
+            if prop in EXPLICIT and prop not in node.list_properties():
+                continue
+            value = node.get_property(prop)
+            if value is not None and value is not False:
+                record[prop] = text_of(value)
         if isinstance(node, FieldNode):
+            if node.get_property("intr"):
+                record["intr"] = node.get_property("intr type").name
             encoding = node.get_property("encode")
             if encoding is not None:
                 record["encode"] = ",".join(f"{m.name}={m.value}" for m in encoding)
@@ -81,4 +114,7 @@ def records_of(root):
         records.append(record)
     return records
 
-print(json.dumps([compile_design(text) for text in json.load(sys.stdin)]))
+if __name__ == "__main__":
+    with ProcessPoolExecutor() as pool:
+        results = list(pool.map(compile_design, json.load(sys.stdin), chunksize=32))
+    print(json.dumps(results))

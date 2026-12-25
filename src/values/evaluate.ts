@@ -1,4 +1,4 @@
-import { nullRecord, ok, err } from "../source/index.js";
+import { named, nullRecord, ok, err } from "../source/index.js";
 import type { ExpressionNode } from "../syntax/index.js";
 import type { Evaluation, ExpressionContext, RdlValue } from "./types.js";
 import {
@@ -12,6 +12,7 @@ import {
   numeric,
   reservedEnumValue,
   isReservedEnumType,
+  isSized,
   resource,
   widthOf,
 } from "./scalars.js";
@@ -22,6 +23,7 @@ type Inference = Shape | Extract<Evaluation, { ok: false }>;
 interface Shape {
   kind: RdlValue["kind"];
   width: number;
+  sized?: boolean;
   type?: string;
 }
 const booleanShape: Shape = { kind: "boolean", width: 1 };
@@ -29,8 +31,30 @@ function shapeOf(v: RdlValue): Shape {
   let type: string | undefined;
   if (v.kind === "enum") type = v.enumName;
   if (v.kind === "struct") type = v.declaredType ?? v.structType;
-  return { kind: v.kind, width: widthOf(v), type };
+  return { kind: v.kind, width: widthOf(v), sized: isSized(v), type };
 }
+/** Marks a result of 64 bits if an operand gives it that width. */
+function withSize(result: Evaluation, sized = false): Evaluation {
+  if (!sized || !result.ok || result.value.kind !== "integer") return result;
+  return ok(integerValue(result.value.value, result.value.width, true));
+}
+const texts = new WeakMap<ExpressionNode, string>();
+/** Reads the escapes of a string once, however many instances use it. */
+function textOf(node: NodeOf<"string">) {
+  if (!node.raw.includes("\\")) return node.raw.slice(1, -1);
+  let text = texts.get(node);
+  if (text === undefined) {
+    text = node.raw
+      .slice(1, -1)
+      .replace(/\\([\\"ntr])/gu, (_, c: string) => ({ n: "\n", t: "\t", r: "\r" })[c] ?? c);
+    texts.set(node, text);
+  }
+  return text;
+}
+const widest = (a: Shape, b: Shape) => ({
+  width: Math.max(a.width, b.width),
+  sized: a.sized || b.sized,
+});
 const comparison = ["==", "!=", "<", ">", "<=", ">=", "&&", "||"];
 const leftSized = ["**", "<<", ">>"];
 const leaves = new Set<ExpressionNode["kind"]>(["number", "boolean", "string", "identifier"]);
@@ -40,6 +64,11 @@ class Evaluator {
   private shapes?: Map<ExpressionNode, Inference>;
   constructor(readonly ctx: ExpressionContext) {
     this.budget = new Budget(ctx.limits);
+  }
+  /** Reads a value as a number, which an enumerator is only after a cast. */
+  private number(v: RdlValue) {
+    if (v.kind === "enum") this.ctx.readsNumber?.(v);
+    return numeric(v);
   }
   evaluate(node: ExpressionNode, width = 0, depth = 0, typeOnly = false): Evaluation {
     if (depth > 256 || !this.budget.spend(1)) return resource();
@@ -92,7 +121,7 @@ class Evaluator {
       if (!["+", "-", "~"].includes(node.operator)) return booleanShape;
       const operand = this.shape(node.operand, depth);
       if ("error" in operand) return operand;
-      return { kind: "integer", width: operand.width };
+      return { ...operand, kind: "integer" };
     }
     if (node.kind === "binary") {
       if (comparison.includes(node.operator)) return booleanShape;
@@ -100,20 +129,17 @@ class Evaluator {
         right = this.shape(node.right, depth);
       if ("error" in left) return left;
       if ("error" in right) return right;
-      return {
-        kind: "integer",
-        width: leftSized.includes(node.operator) ? left.width : Math.max(left.width, right.width),
-      };
+      const { width, sized } = leftSized.includes(node.operator) ? left : widest(left, right);
+      return { kind: "integer", width, sized };
     }
     if (node.kind === "conditional") {
       const a = this.shape(node.consequent, depth),
         b = this.shape(node.alternate, depth);
       if ("error" in a) return a;
       if ("error" in b) return b;
-      if (a.kind === b.kind && a.type === b.type)
-        return { ...a, width: Math.max(a.width, b.width) };
+      if (a.kind === b.kind && a.type === b.type) return { ...a, ...widest(a, b) };
       if ([a.kind, b.kind].every((k) => k === "integer" || k === "boolean"))
-        return { kind: "integer", width: Math.max(a.width, b.width) };
+        return { kind: "integer", ...widest(a, b) };
       return invalidType();
     }
     const value = this.evaluate(node, 0, depth);
@@ -131,12 +157,7 @@ class Evaluator {
       case "boolean":
         return ok(bool(node.raw === "true"));
       case "string":
-        return ok({
-          kind: "string",
-          value: node.raw
-            .slice(1, -1)
-            .replace(/\\([\\"ntr])/gu, (_, c: string) => ({ n: "\n", t: "\t", r: "\r" })[c] ?? c),
-        });
+        return ok({ kind: "string", value: textOf(node) });
       case "identifier": {
         const reserved = node.escaped || typeOnly ? undefined : reservedEnumValue(node.name);
         const value = reserved ?? this.ctx.resolve?.(node.name, typeOnly);
@@ -172,42 +193,40 @@ class Evaluator {
           if (!value.ok) return value;
           elements.push(value.value);
         }
-        return node.kind === "array"
-          ? ok({ kind: "array", elements })
-          : concatenate(elements, 1n, this.budget);
+        return node.kind === "array" ? ok({ kind: "array", elements }) : this.join(elements, 1n);
       }
       case "replication": {
         const count = this.evaluate(node.count, 0, depth);
         if (!count.ok) return count;
-        const n = numeric(count.value);
+        const n = this.number(count.value);
         if (n === undefined) return invalidType();
         const value = this.evaluate(node.value, 0, depth);
-        return value.ok ? concatenate([value.value], n, this.budget) : value;
+        return value.ok ? this.join([value.value], n) : value;
       }
       case "cast":
         return this.cast(node, depth);
       case "conditional": {
         const condition = this.evaluate(node.condition, 0, depth);
         if (!condition.ok) return condition;
-        const n = numeric(condition.value);
+        const n = this.number(condition.value);
         if (n === undefined) return invalidType();
         const shape = this.shape(node, depth);
         if ("error" in shape) return shape;
         const size = Math.max(width, shape.width);
         const selected = this.evaluate(n === 0n ? node.alternate : node.consequent, size, depth);
         if (!selected.ok || shape.kind !== "integer") return selected;
-        const value = numeric(selected.value);
-        return value === undefined ? invalidType() : ok(integerValue(value, size));
+        const value = this.number(selected.value);
+        return value === undefined ? invalidType() : ok(integerValue(value, size, shape.sized));
       }
       case "unary": {
         const size = ["+", "-", "~"].includes(node.operator) ? width : 0;
         const operand = this.evaluate(node.operand, size, depth);
         if (!operand.ok) return operand;
-        return unary(
-          node.operator,
-          operand.value,
-          Math.max(size, widthOf(operand.value)),
-          this.budget,
+        this.number(operand.value);
+        const bits = Math.max(size, widthOf(operand.value));
+        return withSize(
+          unary(node.operator, operand.value, bits, this.budget),
+          isSized(operand.value),
         );
       }
       case "binary":
@@ -219,7 +238,7 @@ class Evaluator {
     if (op === "&&" || op === "||") {
       const lhs = this.evaluate(node.left, 0, depth);
       if (!lhs.ok) return lhs;
-      const n = numeric(lhs.value);
+      const n = this.number(lhs.value);
       if (n === undefined) return invalidType();
       if ((op === "&&") === (n === 0n)) return ok(bool(n !== 0n));
     }
@@ -236,7 +255,13 @@ class Evaluator {
     if (!left.ok) return left;
     const right = this.evaluate(node.right, leftSized.includes(op) ? 0 : size, depth);
     if (!right.ok) return right;
-    return binary(op, left.value, right.value, size, this.budget);
+    if (op !== "==" && op !== "!=") for (const v of [left.value, right.value]) this.number(v);
+    const sized = lhs.sized || (rhs.sized && !leftSized.includes(op));
+    return withSize(binary(op, left.value, right.value, size, this.budget), sized);
+  }
+  private join(parts: readonly RdlValue[], count: bigint) {
+    for (const part of parts) this.number(part);
+    return withSize(concatenate(parts, count, this.budget), true);
   }
   private cast(node: NodeOf<"cast">, depth: number): Evaluation {
     const value = this.evaluate(node.operand, 0, depth);
@@ -247,7 +272,11 @@ class Evaluator {
       if (["boolean", "bit", "longint", "longint unsigned"].includes(type)) {
         const n = numeric(value.value);
         if (n === undefined) return invalidType();
-        return coerceValue(type, integerValue(n, widthOf(value.value)), this.ctx);
+        return coerceValue(
+          type,
+          integerValue(n, widthOf(value.value), isSized(value.value)),
+          this.ctx,
+        );
       }
       if (type === "string" || isReservedEnumType(type))
         return coerceValue(type, value.value, this.ctx);
@@ -255,18 +284,18 @@ class Evaluator {
     const size = this.evaluate(target, 0, depth);
     if (!size.ok) return size;
     const n = numeric(value.value),
-      bits = numeric(size.value);
+      bits = this.number(size.value);
     if (n === undefined || bits === undefined) return invalidType();
     const width = Number(bits);
     if (!this.budget.fits(width) || !this.budget.spend(width)) return resource();
-    return ok(integerValue(n, width));
+    return ok(integerValue(n, width, true));
   }
   private index(node: NodeOf<"index">, depth: number): Evaluation {
     const base = this.evaluate(node.base, 0, depth);
     if (!base.ok) return base;
     const key = this.evaluate(node.index, 0, depth);
     if (!key.ok) return key;
-    const index = numeric(key.value),
+    const index = this.number(key.value),
       v = base.value;
     if (index === undefined || index < 0n || node.endIndex) return invalidType();
     if (v.kind === "array") {
@@ -301,7 +330,7 @@ class Evaluator {
       if (visible && Object.hasOwn(value.fields, name) && member) return ok(member);
     }
     if (value.kind === "enumType" && operator === "::") {
-      const member = value.members.find((m) => m.name === name);
+      const member = named(value.members, name);
       if (member)
         return ok({
           kind: "enum",
@@ -309,6 +338,7 @@ class Evaluator {
           memberName: name,
           value: member.value,
           width: member.width,
+          ...(member.sized && { sized: true }),
         });
     }
     if (value.kind === "reference" && operator !== "::") {

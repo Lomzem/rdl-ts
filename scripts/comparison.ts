@@ -5,7 +5,7 @@ import type { Analysis, Instance } from "../src/index.js";
 type Row = Readonly<Record<string, string>>;
 export type Reference =
   | { readonly accepted: true; readonly records: readonly Row[] }
-  | { readonly accepted: false; readonly errors: readonly string[] };
+  | { readonly accepted: false; readonly errors: readonly string[]; readonly crashed?: boolean };
 /** The text of a design, or a file with the directories of its includes. */
 type Source = string | { readonly path: string; readonly search: readonly string[] };
 function listFrom(value: unknown): unknown[] {
@@ -38,7 +38,10 @@ export function runReference(sources: readonly Source[]): Reference[] {
   assert.equal(results.length, sources.length);
   return results.map((result) => {
     if (Array.isArray(result)) return { accepted: true, records: recordsFrom(result) };
-    assert(result && typeof result === "object" && "errors" in result);
+    assert(result && typeof result === "object");
+    if ("crash" in result)
+      return { accepted: false, errors: [String(result.crash)], crashed: true };
+    assert("errors" in result);
     return { accepted: false, errors: listFrom(result.errors).map(String) };
   });
 }
@@ -54,7 +57,7 @@ export function mapDifference(
   // Only an array with gaps or a bridge can have another size, which is not a fault.
   const sizes = !/\+=|bridge/.test(text);
   const lines = (rows: readonly Row[]) =>
-    new Set(rows.map((row) => JSON.stringify(withoutPlace(row, sizes))));
+    new Set(rows.map((row) => JSON.stringify(sorted(withoutPlace(row, sizes)))));
   const own = lines([...report.map.walk()].map(describe)),
     other = lines(expected);
   const difference = firstDifference(own, other);
@@ -66,14 +69,40 @@ export function mapDifference(
   });
   return firstDifference(new Set(warned), new Set(causesOf(report.map.roots, expected)));
 }
+/**
+ * What is wrong with the result for rivals. Two of them in one body are an error. Without them each
+ * difference needs a diagnostic, and each diagnostic needs a difference.
+ */
+export function rivalFault(report: Analysis, reference: Reference, exclusive: boolean) {
+  const warning = report.diagnostics.find(({ code }) => code === "property.tool-dependent");
+  const error = report.diagnostics.find(({ severity }) => severity === "error");
+  if (exclusive)
+    return report.diagnostics.some((d) => d.code === "property.exclusive" && d.severity === "error")
+      ? undefined
+      : { kind: "rivals in one body without an error" };
+  if (!reference.accepted)
+    return error || warning
+      ? undefined
+      : { kind: "accepted without a diagnostic", detail: reference.errors[0] };
+  if (error) return { kind: "false error", detail: error.message };
+  if (report.status !== "valid") return { kind: "no result", detail: report.status };
+  const lines = (rows: readonly Row[]) => new Set(rows.map((row) => JSON.stringify(sorted(row))));
+  const detail = firstDifference(
+    lines([...report.map.walk()].map(describe)),
+    lines(reference.records),
+  );
+  if (detail && !warning) return { kind: "difference without a diagnostic", detail };
+  if (!detail && warning) return { kind: "false warning", detail: warning.message };
+}
 function firstDifference(own: ReadonlySet<string>, other: ReadonlySet<string>) {
   const [here] = [...own].filter((line) => !other.has(line)),
     [there] = [...other].filter((line) => !own.has(line));
   if (here ?? there) return `Here: ${here ?? "nothing"}\nReference: ${there ?? "nothing"}`;
 }
+const sorted = (row: Row) => Object.entries(row).sort(([a], [b]) => (a < b ? -1 : 1));
 function withoutPlace(record: Row, size: boolean) {
   const kept: Record<string, string> = { ...record };
-  for (const key of ["address", "stride", "lsb", "msb", ...(size ? [] : ["size"])])
+  for (const key of ["address", "stride", "lsb", "msb", "lsb0", "msb0", ...(size ? [] : ["size"])])
     delete kept[key];
   return kept;
 }
@@ -114,8 +143,51 @@ function causesOf(roots: readonly Instance[], expected: readonly Row[]) {
   visit(roots, 0n, {});
   return causes.flatMap(({ place, later }) => (place ? `${place}, then ${later}` : []));
 }
+const rivals: Partial<Record<Instance["kind"], readonly string[]>> = {
+  field: (
+    "onread onwrite counter intr sticky stickybit we wel swwe swwel incrsaturate incrthreshold " +
+    "incrvalue incrwidth decrvalue decrwidth hwenable hwmask enable mask haltenable haltmask"
+  ).split(" "),
+  signal: ["sync", "async", "activehigh", "activelow"],
+  addrmap: ["bigendian", "littleendian", "msb0", "lsb0", "rsvdset", "rsvdsetX"],
+};
+/** Other names that give a property its value. */
+const synonyms: Readonly<Record<string, readonly string[]>> = {
+  onread: ["rclr", "rset"],
+  onwrite: ["woclr", "woset"],
+  incrsaturate: ["saturate"],
+  incrthreshold: ["threshold"],
+};
+function assignedText(node: Instance, name: string) {
+  const property = node.properties[name];
+  if (property?.state !== "known") return;
+  const { value } = property;
+  if (value.kind === "reference") {
+    const path = value.path.map((part) => part.name).join(".");
+    return value.property ? `${path}->${value.property}` : path;
+  }
+  if (value.kind === "enum") return value.memberName;
+  // Each side has its own builtin width.
+  if (value.kind === "integer")
+    return property.origin === "builtin" ? undefined : String(value.value);
+  return value.kind === "boolean" && value.value ? "true" : undefined;
+}
+function describeRivals(node: Instance) {
+  const record: Record<string, string> = {};
+  for (const name of rivals[node.kind] ?? []) {
+    const texts = [name, ...(synonyms[name] ?? [])].flatMap((own) => {
+      const text = assignedText(node, own);
+      if (text === undefined) return [];
+      return text === "true" && own !== name && name.startsWith("on") ? own : text;
+    });
+    // More than one value means that a rival is still there.
+    if (texts.length) record[name] = texts.join(" and ");
+  }
+  if (node.kind === "field" && record.intr) record.intr = node.interruptType ?? "";
+  return record;
+}
 function describe(node: Instance) {
-  const record: Record<string, string> = { path: node.path };
+  const record: Record<string, string> = { path: node.path, ...describeRivals(node) };
   if ("address" in node) {
     record.address = String(node.address);
     record.size = String(node.size);

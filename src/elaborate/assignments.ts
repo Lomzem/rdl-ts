@@ -1,33 +1,15 @@
-import {
-  deepFreeze,
-  freezeNew,
-  none,
-  type ComponentKind,
-  type SourceRange,
-} from "../source/index.js";
+import { deepFreeze, freezeNew, none, type ComponentKind } from "../source/index.js";
 import type { PropertyOrigin, PropertyValue, RdlValue } from "../map/index.js";
-import type { AssignmentNode, ExpressionNode, ExpressionSyntax } from "../syntax/index.js";
-import {
-  integerValue,
-  isReservedEnumType,
-  reservedEnumValue,
-  smallDecimal,
-} from "../values/index.js";
+import type { AssignmentNode, ExpressionNode } from "../syntax/index.js";
+import { integerValue, reservedEnumValue, smallDecimal } from "../values/index.js";
 import { FieldProperties, unset } from "./field-properties.js";
 import { builtinProperties } from "./properties.js";
-import {
-  builtin,
-  COST,
-  enabled,
-  identifier,
-  instancePath,
-  value,
-  type Session,
-} from "./session.js";
-import { evaluate, numberOf } from "./expressions.js";
+import { builtin, COST, enabled, identifier, value, type Session } from "./session.js";
+import { evaluate, numberOf, toNumber } from "./expressions.js";
 import { convert } from "./structs.js";
-import type { Draft } from "./types.js";
+import type { Assignment, Draft } from "./types.js";
 import type { Scope } from "./scope.js";
+import { ADDRESS_LIMIT, countOf } from "./allocation.js";
 
 const initialEntries = new Map<ComponentKind, [string, PropertyValue][]>();
 for (const [key, rule] of Object.entries(builtinProperties)) {
@@ -69,24 +51,15 @@ export function setProperty(d: Draft, name: string, value: PropertyValue) {
   if (value.state === "known") freezeNew(value.value);
   d.properties[name] = Object.freeze(value);
 }
-/** The other properties of each exclusive group. */
-const rivals = new Map<string, readonly string[]>();
-for (const [name, { group }] of Object.entries(builtinProperties))
-  if (group && group !== "donttest dontcompare")
-    rivals.set(
-      name,
-      group.split(" ").filter((other) => other !== name),
-    );
-const stages: readonly PropertyOrigin[] = ["builtin", "default", "assignment", "dynamic"];
-/** Sets a property from the source. It replaces the rivals that an earlier stage set. */
-function setAssigned(d: Draft, name: string, value: PropertyValue & { state: "known" }) {
-  for (const rival of rivals.get(name) ?? none) {
-    const other = d.properties[rival];
-    if (other?.state !== "known" || other.origin === "builtin") continue;
-    if (stages.indexOf(other.origin) < stages.indexOf(value.origin))
-      d.properties[rival] = initialProperties.get(d.kind)?.[rival] ?? unset;
-  }
-  setProperty(d, name, value);
+/** Gives a property its builtin value back. */
+export function clearProperty(d: Draft, name: string) {
+  if (!d.assigned.includes(name)) return;
+  d.properties[name] = initialProperties.get(d.kind)?.[name] ?? unset;
+  d.assigned = d.assigned.filter((assigned) => assigned !== name);
+}
+function setAssigned(d: Draft, node: Assignment, value: PropertyValue & { state: "known" }) {
+  if (builtinProperties[node.property]?.group) (d.writes ??= []).push({ node, value });
+  setProperty(d, node.property, value);
 }
 export const derivedTrue: PropertyValue = deepFreeze({
   state: "known",
@@ -95,12 +68,6 @@ export const derivedTrue: PropertyValue = deepFreeze({
 });
 const allows = (components: readonly string[], kind: ComponentKind) =>
   components.includes("all") || components.includes(kind);
-interface Assignment {
-  property: string;
-  range: SourceRange;
-  expression?: ExpressionSyntax;
-  modifier?: AssignmentNode["modifier"];
-}
 const yes: RdlValue = Object.freeze({ kind: "boolean", value: true });
 const no: RdlValue = Object.freeze({ kind: "boolean", value: false });
 /** The value of an expression that is the same in every scope and has the right type. */
@@ -116,7 +83,13 @@ function constantValue(run: Session, type: string, ast: ExpressionNode): RdlValu
   if (ast.kind === "string" && type === "string") return evaluate(run, run.root, ast);
 }
 /** Returns false, without any effect, if the assignment needs its scope or has an error. */
-function assignConstant(run: Session, d: Draft, node: Assignment, origin: PropertyOrigin) {
+function assignConstant(
+  run: Session,
+  d: Draft,
+  s: Scope,
+  node: Assignment,
+  origin: PropertyOrigin,
+) {
   const { property, expression } = node,
     rule = builtinProperties[property],
     ast = expression?.ast;
@@ -129,7 +102,7 @@ function assignConstant(run: Session, d: Draft, node: Assignment, origin: Proper
     known = { state: "known", origin, value: v, provenance: run.provenance(node.range) };
     if (run.repeated.has(d.declaration)) run.constants.set(expression ?? node, known);
   }
-  setAssigned(d, property, known);
+  setAssigned(d, node, known);
   return true;
 }
 export function assign(
@@ -159,9 +132,11 @@ export function assign(
       "Property '" + name + "' cannot be assigned dynamically.",
       node.range,
     );
-  if (assignConstant(run, d, node, origin)) return;
+  if (assignConstant(run, d, s, node, origin)) return;
+  // Only a field can have a mask (table 6).
+  const type = d.kind !== "field" && rule.type === "boolean|bit" ? "boolean" : rule.type;
   let v: RdlValue | undefined;
-  if (node.expression) v = evaluate(run, s, node.expression.ast, true, rule.type);
+  if (node.expression) v = evaluate(run, s, node.expression.ast, true, type);
   else if (b) {
     if (b.type.includes("boolean")) v = { kind: "boolean", value: true };
     else run.report("property.value", "Property '" + name + "' requires a value.", node.range);
@@ -170,20 +145,15 @@ export function assign(
     s = udp.scope;
     v = evaluate(run, s, udp.default, !!udp.range);
   }
-  const numeric = /^(?:boolean|bit|longint)\b/u.test(rule.type);
-  if (v?.kind === "enum" && numeric && node.expression && !isReservedEnumType(v.enumName)) {
-    run.warn("property.enum", `'${v.memberName}' needs a cast to a number.`, node.expression);
-    v = integerValue(v.value, v.width);
-  }
-  if (v) v = convert(run, udp?.scope ?? s, rule.type, v, node.expression?.range ?? node.range, s);
+  if (v && node.expression) v = toNumber(run, type, v, node.expression.range);
+  if (v) v = convert(run, udp?.scope ?? s, type, v, node.expression?.range ?? node.range, s);
   if (node.modifier) {
     if (name !== "intr" || !enabled(v))
       run.report("interrupt.modifier", "Interrupt modifiers require intr=true.", node.range);
-    else if (node.modifier === "nonsticky") d.nonsticky = true;
-    else d.interruptType = node.modifier;
+    else if (node.modifier !== "nonsticky") d.interruptType = node.modifier;
   }
   if (v)
-    setAssigned(d, name, {
+    setAssigned(d, node, {
       state: "known",
       origin,
       value: v,
@@ -209,8 +179,7 @@ export function dynamic(run: Session, s: Scope, node: AssignmentNode) {
       true,
     );
   if (head.kind !== "identifier") return;
-  const first = instancePath(s, head.name) ?? head.name;
-  let target = run.paths.get(first);
+  let target = s.name(head.name)?.instance && run.paths.child(s.owner, head.name);
   if (target) {
     const definition = identifier(target.syntax);
     run.reference(head.name, definition, head.range);
@@ -223,7 +192,7 @@ export function dynamic(run: Session, s: Scope, node: AssignmentNode) {
   }
   for (const part of tail.reverse()) {
     if (!target) break;
-    target = run.paths.get(target.path + "." + part.name);
+    target = run.paths.child(target, part.name);
     if (target) run.reference(part.name, identifier(target.syntax), part.nameRange);
   }
   if (!target)
@@ -247,11 +216,13 @@ export function setWidth(run: Session, d: Draft, width: bigint) {
   });
 }
 /** Applies the outermost defaults first. */
-function inheritDefaults(run: Session, d: Draft, s?: Scope) {
-  if (!s) return;
-  inheritDefaults(run, d, s.parent);
-  if (s.defaults.size)
-    for (const entry of s.defaults.values()) assign(run, d, entry.scope, entry.node, "default");
+function inheritDefaults(run: Session, d: Draft) {
+  let outer: Scope[] | undefined;
+  for (let s = d.scope.parent; s; s = s.parent) if (s.defaults.size) (outer ??= []).push(s);
+  if (!outer) return;
+  outer.reverse();
+  for (const { defaults } of outer)
+    for (const entry of defaults.values()) assign(run, d, entry.scope, entry.node, "default");
 }
 /** Does the part of `bind` that needs no other instance. */
 export function bindConstants(run: Session, d: Draft) {
@@ -259,7 +230,7 @@ export function bindConstants(run: Session, d: Draft) {
   const { body } = d.declaration;
   for (const node of body) {
     if (node.kind === "assignment" && !node.default) {
-      if (node.dynamic || !assignConstant(run, d, node, "assignment")) return;
+      if (node.dynamic || !assignConstant(run, d, d.scope, node, "assignment")) return;
     }
     d.bound++;
   }
@@ -273,7 +244,7 @@ export function bindConstants(run: Session, d: Draft) {
     !(d.kind === "signal" && syntax.bitRange);
 }
 export function bind(run: Session, d: Draft, caller: Scope) {
-  inheritDefaults(run, d, d.scope.parent);
+  inheritDefaults(run, d);
   for (const node of d.declaration.body.slice(d.bound))
     if (node.kind === "assignment" && !node.default && !node.dynamic)
       assign(run, d, d.scope, node, "assignment");
@@ -287,10 +258,17 @@ export function bind(run: Session, d: Draft, caller: Scope) {
       { property: "reset", expression: syntax.reset, range: syntax.range },
       "assignment",
     );
+  const dimensions: bigint[] = [];
   for (const dim of syntax.dimensions) {
     const n = numberOf(run, caller, dim);
+    if (n === undefined) continue;
     if (!n) run.report("array.dimension", "Dimensions must be positive integers.", dim.range);
-    else d.dimensions = [...d.dimensions, n];
+    else dimensions.push(n);
+  }
+  if (dimensions.length) d.dimensions = dimensions;
+  if (countOf(d) > ADDRESS_LIMIT) {
+    run.report("address.range", "The array has more than 2**64 elements.", syntax.range);
+    d.dimensions = none;
   }
   if (syntax.stride && !d.dimensions.length)
     run.report("array.stride", "A stride requires an array.", syntax.range);

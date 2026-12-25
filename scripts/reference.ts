@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
-import { addressDesigns } from "./address-designs.js";
+import { addressDesigns, edgeDesigns } from "./address-designs.js";
 import { parameterDesigns } from "./parameter-designs.js";
-import { mapDifference, runReference } from "./comparison.js";
+import { rivalDesigns } from "./rival-designs.js";
+import { mapDifference, rivalFault, runReference } from "./comparison.js";
 import { apply, compile, literal, openSource, prepare } from "../src/index.js";
 function edited(text: string) {
   const opened = openSource(text);
@@ -31,6 +32,12 @@ function edited(text: string) {
   const saved = apply(opened.value, candidate.value);
   assert(saved.ok && saved.value.documents[0]);
   return saved.value.documents[0].text;
+}
+/** The reference gives larger addresses without an error. */
+function expectTooLarge(text: string) {
+  const { status, diagnostics } = compile(text, { top: "top" });
+  const codes = new Set(diagnostics.map(({ code }) => code));
+  assert(status === "partial" && codes.size === 1 && codes.has("address.range"), text);
 }
 function* designs() {
   for (const name of ["basic", "udp", "parameters", "arrays"])
@@ -114,8 +121,16 @@ function* designs() {
       reg {regwidth=64;field {sw=rw;hw=r;} flag; field {sw=rw;hw=r;} payload[37];} packed;`,
     );
 }
-const all = [...designs(), ...parameterDesigns(300), ...addressDesigns(300)];
-const results = runReference(all.map(({ text }) => text));
+const edges = [...edgeDesigns(100)];
+for (const { text } of edges.filter(({ fits }) => !fits)) expectTooLarge(text);
+const rivals = [...rivalDesigns()];
+const all = [
+  ...designs(),
+  ...parameterDesigns(300),
+  ...addressDesigns(300),
+  ...edges.filter(({ fits }) => fits),
+];
+const results = runReference([...all, ...rivals].map(({ text }) => text));
 for (const [i, { name, text }] of all.entries()) {
   const report = compile(text, { top: "top" }),
     expected = results[i];
@@ -124,3 +139,13 @@ for (const [i, { name, text }] of all.entries()) {
   assert.equal(mapDifference(report, expected.records, text), undefined, `${name}\n${text}`);
   console.log(`Compiler comparison passed: ${name}`);
 }
+let crashes = 0;
+for (const [i, { text, exclusive }] of rivals.entries()) {
+  const expected = results[all.length + i];
+  assert(expected);
+  if ("crashed" in expected) crashes++;
+  else
+    assert.equal(rivalFault(compile(text, { top: "top" }), expected, exclusive), undefined, text);
+}
+console.log(`Compiler comparison passed: ${rivals.length} designs with rivals`);
+console.log(`Left out, because the reference crashed: ${crashes}`);

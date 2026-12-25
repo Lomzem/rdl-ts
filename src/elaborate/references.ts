@@ -1,5 +1,6 @@
 import type { RdlValue, ReferenceValue } from "../values/index.js";
-import { componentKinds, enabled, flag, int, value, type Session } from "./session.js";
+import { componentKinds, COST, enabled, flag, int, value, type Session } from "./session.js";
+import { synonymsOf } from "./properties.js";
 import { members, memberType } from "./structs.js";
 import type { Draft } from "./types.js";
 const hardware = new Set(
@@ -15,7 +16,15 @@ const matching = new Set(
 const single = new Set("we wel hwset hwclr swwe swwel incr decr resetsignal".split(" "));
 /** Outputs that every field has. A property of the same name only makes them visible to hardware. */
 const outputs = new Set("anded ored xored swacc swmod".split(" "));
-const counterOutputs = new Set(["overflow", "underflow"]);
+/** For each output of a counter that wraps, the property that keeps the counter from it. */
+const limits = new Map([
+  ["overflow", "incrsaturate"],
+  ["underflow", "decrsaturate"],
+]);
+/** The name of the property that keeps a counter from ever setting an output. */
+export function limitOf(d: Draft, output: string) {
+  return synonymsOf(limits.get(output) ?? "").find((name) => enabled(value(d, name)));
+}
 const opposites = new Map([
   ["we", "wel"],
   ["wel", "we"],
@@ -27,13 +36,16 @@ const wide = new Set("reset next hwenable hwmask enable mask haltenable haltmask
 function exists(run: Session, t: Draft, key: string) {
   if (run.udps.has(key)) return Object.hasOwn(t.properties, key);
   if (!hardware.has(key)) return false;
-  if (t.kind === "reg" && (key === "intr" || key === "halt"))
+  if (t.kind === "reg" && (key === "intr" || key === "halt")) {
+    run.spend(t.children.length * COST.scope);
     return t.children.some(
       (f) => flag(f, "intr") && (key === "intr" || value(f, "haltenable") || value(f, "haltmask")),
     );
-  if (t.kind === "field" && (outputs.has(key) || (counterOutputs.has(key) && flag(t, "counter"))))
+  }
+  if (t.kind === "field" && (outputs.has(key) || (limits.has(key) && flag(t, "counter"))))
     return true;
-  return enabled(value(t, key)) || enabled(value(t, opposites.get(key) ?? key));
+  const names = [...synonymsOf(key), opposites.get(key) ?? key];
+  return names.some((name) => enabled(value(t, name)));
 }
 function hardwareReference(run: Session, d: Draft, t: Draft, name: string, v: ReferenceValue) {
   const range = d.syntax.range;
@@ -74,35 +86,41 @@ export function checkReference(
     return;
   }
   if (v.kind !== "reference") return;
-  let path = "";
-  for (const segment of v.path) {
-    path += (path ? "." : "") + segment.name;
-    const a = run.paths.get(path),
-      indices = segment.indices;
+  let target: Draft | undefined;
+  for (const [i, { name: part, indices }] of v.path.entries()) {
+    if (!run.spend(COST.scope)) return;
+    target = i && !target ? undefined : run.paths.child(target, part);
+    if (!target || !indices || !run.spend(indices.length * COST.step)) continue;
+    const { dimensions } = target;
     if (
-      a &&
-      indices &&
-      (indices.length !== a.dimensions.length ||
-        indices.some((x, i) => x >= (a.dimensions[i] ?? 0n)))
+      indices.length !== dimensions.length ||
+      indices.some((index, k) => index >= (dimensions[k] ?? 0n))
     )
       run.report("reference.index", "Array index is outside its dimensions.", d.syntax.range);
   }
-  const target = run.paths.get(path);
+  const path = () => v.path.map((part) => part.name).join(".");
   if (!target)
-    return run.report("reference.missing", "Unknown target '" + path + "'.", d.syntax.range);
+    return run.report("reference.missing", "Unknown target '" + path() + "'.", d.syntax.range);
   if (v.property && !exists(run, target, v.property))
     run.report(
       "reference.property",
-      "No referenceable property '" + v.property + "' on '" + path + "'.",
+      "No referenceable property '" + v.property + "' on '" + path() + "'.",
       d.syntax.range,
+    );
+  const limit = v.property && limitOf(target, v.property);
+  if (limit)
+    run.warn(
+      "property.tool-dependent",
+      `systemrdl-compiler rejects a reference to '${v.property}' of a field with '${limit}'.`,
+      d.syntax,
     );
   if (!run.udps.has(name)) hardwareReference(run, d, target, name, v);
   if (componentKinds.has(expected) && target.kind !== expected)
     run.report("reference.type", "Expected a " + expected + " reference.", d.syntax.range);
-  if (flag(d, "ispresent") && !flag(target, "ispresent"))
+  if (!target.present)
     run.report(
       "reference.absent",
-      "Reference targets absent instance '" + path + "'.",
+      "Reference targets absent instance '" + path() + "'.",
       d.syntax.range,
     );
 }

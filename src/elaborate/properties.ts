@@ -50,7 +50,7 @@ add("addressing", "addressingtype", ["addrmap"], false, reservedEnum("regalign")
 add("bigendian littleendian", "boolean", ["addrmap"], true, false);
 add("rsvdset rsvdsetX msb0 lsb0 bridge", "boolean", ["addrmap"], false, false);
 add("mementries", "longint unsigned", ["mem"], false, integer(1n));
-add("memwidth", "longint unsigned", ["mem"], false, integer(32n));
+add("memwidth", "longint unsigned", ["mem"], false);
 add("sw", "accesstype", ["field", "mem"], true, reservedEnum("rw"));
 add("hw", "accesstype", ["field"], false, reservedEnum("rw"));
 add("fieldwidth", "longint unsigned", ["field"], false, integer(1n));
@@ -78,6 +78,15 @@ add("onread", "onreadtype", ["field"]);
 add("onwrite", "onwritetype", ["field"]);
 add("precedence", "precedencetype", ["field"], true, reservedEnum("sw"));
 add("encode", "enumtype", ["field"]);
+/** Names of one property (Table 19), the one that the other is an alias of first. */
+const synonyms = new Map(
+  ["incrsaturate saturate", "incrthreshold threshold"].flatMap((names) => {
+    const known = names.split(" ");
+    return known.map((name) => [name, known]);
+  }),
+);
+/** All names of the property that has this name. */
+export const synonymsOf = (name: string): readonly string[] => synonyms.get(name) ?? [name];
 for (const group of [
   "activehigh activelow",
   "sync async",
@@ -89,9 +98,11 @@ for (const group of [
   "enable mask",
   "haltenable haltmask",
   "counter intr",
-  "sticky stickybit",
+  // An assignment of `nonsticky intr` is in two groups. It is no property.
+  "nonsticky sticky stickybit",
   "incrvalue incrwidth",
   "decrvalue decrwidth",
+  ...new Set([...synonyms.values()].map((names) => names.join(" "))),
   "swwe swwel",
   "onread rclr rset",
   "onwrite woclr woset",

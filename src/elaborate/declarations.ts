@@ -10,6 +10,7 @@ import type {
 import { collectExpressionReferences } from "../values/index.js";
 import {
   componentKinds,
+  COST,
   hasUnknownParameter,
   identifier,
   lookup,
@@ -17,8 +18,9 @@ import {
   typeName,
   type Session,
 } from "./session.js";
+import { reportRivals } from "./rivals.js";
 import type { Udp } from "./types.js";
-import type { Scope } from "./scope.js";
+import { slotOf, type Scope } from "./scope.js";
 import { builtinProperties, isBuiltinPropertyType } from "./properties.js";
 import { evaluate, parseOption, enumeration } from "./expressions.js";
 import { checkStruct, checkType, convert } from "./structs.js";
@@ -45,11 +47,12 @@ function registerUdp(run: Session, s: Scope, node: PropertyDeclarationNode) {
   for (const c of node.components)
     if (!componentKinds.has(c) && c !== "all" && c !== "constraint")
       run.report("udp.component", "Invalid component '" + c + "'.", node.range);
+  const components = [...componentKinds, "all"].filter((kind) => node.components.includes(kind));
   addUdp(run, {
     typeRange: node.typeRange,
     name: node.name,
     type: node.propertyType,
-    components: node.components,
+    components,
     default: node.defaultExpression?.ast,
     constraint: node.constraint,
     range: identifier(node),
@@ -94,13 +97,13 @@ export function register(run: Session, s: Scope, nodes: readonly SyntaxNode[]) {
       for (const inst of node.instances) addInstance(run, s, inst, node);
     if (node.kind === "instance") addInstance(run, s, node);
     if (node.kind === "assignment" && node.default) {
-      if (s.defaults.has(node.property))
+      run.spend(s.defaults.size * COST.scope);
+      if (!s.setDefault(node))
         run.report(
           "property.duplicate-default",
           "Duplicate default for '" + node.property + "'.",
           node.range,
         );
-      s.setDefault(node);
     }
     if (node.kind === "constraint")
       run.report(
@@ -141,7 +144,10 @@ export function instancesOf(node: SyntaxNode): readonly InstanceNode[] {
 }
 /** Whether an expression needs a parameter that has no value without an instance. */
 function isUnknown(run: Session, s: Scope, ast: ExpressionNode) {
+  const length = ast.range.end - ast.range.start;
+  if (!run.spend((length * COST.step) / 4)) return true;
   return collectExpressionReferences(ast).some(({ kind, name }) => {
+    if (!run.spend(s.depth * COST.scope)) return true;
     if (kind === "identifier") {
       const scope = parameterScope(run, s, name, ast.range);
       if (scope) return scope.parameters.get(name) === undefined;
@@ -186,6 +192,7 @@ export function audit(
 ) {
   let done: Set<StructNode> | undefined;
   const assigned = new Set<string>();
+  reportRivals(run, nodes);
   for (const node of nodes) {
     if (node.kind === "component") checkParameters(run, s, node);
     if (node.kind === "struct") checkStruct(run, s, node, (done ??= new Set()));
@@ -204,10 +211,7 @@ export function audit(
     }
     if (node.kind !== "assignment") continue;
     if (!node.default) {
-      const { modifier, property } = node;
-      // An interrupt can have an edge and `nonsticky`, but one assignment takes only one of them.
-      const part = modifier && (modifier === "nonsticky" ? " nonsticky" : " edge");
-      const key = (node.target ? node.target + "->" : "") + property + (part ?? "");
+      const key = (node.target ? node.target + "->" : "") + slotOf(node);
       if (assigned.has(key))
         run.report(
           "property.duplicate",

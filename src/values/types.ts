@@ -11,11 +11,14 @@ export interface IntegerValue {
   readonly kind: "integer";
   readonly value: bigint;
   readonly width?: number;
+  /** Present if the source asks for 64 bits, which a number without a size also has. */
+  readonly sized?: true;
 }
 export interface EnumMemberValue {
   readonly name: string;
   readonly value: bigint;
   readonly width?: number;
+  readonly sized?: true;
 }
 export interface EnumValue {
   readonly kind: "enum";
@@ -23,6 +26,7 @@ export interface EnumValue {
   readonly memberName: string;
   readonly value: bigint;
   readonly width?: number;
+  readonly sized?: true;
 }
 export interface EnumTypeValue {
   readonly kind: "enumType";
@@ -72,6 +76,8 @@ export interface ExpressionContext {
   ) => StructValue | undefined;
   readonly hasMember?: (type: string, member: string) => boolean;
   readonly isSubtype?: (derived: string, base: string) => boolean;
+  /** Receives each enumerator that an operator reads as a number without a cast. */
+  readonly readsNumber?: (value: EnumValue) => void;
   readonly limits?: Partial<Limits>;
   /** Receives the number of steps of an evaluation and of the bits that they read. */
   readonly spend?: (steps: number, bits: number) => void;

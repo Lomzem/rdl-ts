@@ -1,5 +1,5 @@
 import { int, type Session } from "./session.js";
-import { align, countOf, type Allocation } from "./allocation.js";
+import { ADDRESS_LIMIT, align, countOf, type Allocation } from "./allocation.js";
 import type { Draft } from "./types.js";
 
 /** The first component that a cause moves, and the number of later ones that it also moves. */
@@ -10,7 +10,7 @@ interface Shift {
   readonly other: string;
   later: number;
 }
-const hex = (n: bigint) => (n < 0n ? "-0x" : "0x") + (n < 0n ? -n : n).toString(16);
+const hex = (n: bigint) => (n < ADDRESS_LIMIT ? "0x" + n.toString(16) : "more than 64 bits");
 function warn(run: Session, { child, what, own, other, later }: Shift) {
   const field = child.kind === "field";
   const more = `${later} later ${field ? "field" : "component"}${later > 1 ? "s" : ""}`;
@@ -39,15 +39,15 @@ export function compareAddresses(run: Session, items: readonly Allocation[], mod
       step = stride ?? size,
       span = child.dimensions.length ? countOf(child) * step : size;
     const start = address ?? align(next, child, size, span, mode, least);
-    if (start - child.address === distance) {
-      if (current) current.later++;
+    if (!child.present || start - child.address === distance) {
+      if (current && child.present) current.later++;
     } else {
       distance = start - child.address;
       const places = { own: hex(child.address), other: hex(start) };
       current = distance ? { child, what: "offset", ...places, later: 0 } : undefined;
       if (current) shifts.push(current);
     }
-    if (child.stride !== undefined && step !== child.stride)
+    if (child.present && child.stride !== undefined && step !== child.stride)
       shifts.push({ child, what: "stride", own: hex(child.stride), other: hex(step), later: 0 });
     next = start + span;
     if (start < last) continue;
@@ -55,11 +55,12 @@ export function compareAddresses(run: Session, items: readonly Allocation[], mod
     end = next;
   }
   for (const shift of shifts) warn(run, shift);
-  return end;
+  return end < ADDRESS_LIMIT ? end : ADDRESS_LIMIT;
 }
 function* registersOf(d: Draft): Generator<Draft> {
   for (const child of d.children)
-    if (child.kind === "reg") yield child;
+    if (!child.present) continue;
+    else if (child.kind === "reg") yield child;
     else if (child.kind !== "addrmap") yield* registersOf(child);
 }
 /**
@@ -77,7 +78,7 @@ export function comparePositions(run: Session, map: Draft) {
       const lsb = child.plainRange?.right ?? next,
         msb = child.plainRange?.left ?? next + int(child, "fieldwidth", 1n) - 1n;
       next = msb + 1n;
-      if (lsb === child.lsb && msb === child.msb) continue;
+      if (!child.present || (lsb === child.lsb && msb === child.msb)) continue;
       if (first) first.later++;
       const [own, other] = [`[${child.msb}:${child.lsb}]`, `[${msb}:${lsb}]`];
       first ??= { child, what: "position", own, other, later: 0 };

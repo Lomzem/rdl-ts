@@ -1,17 +1,26 @@
-import { builtinProperties } from "./properties.js";
-import { enabled, flag, int, member, value, writable, type Session } from "./session.js";
-import { checkReference } from "./references.js";
+import { builtinProperties, synonymsOf } from "./properties.js";
+import {
+  builtin,
+  enabled,
+  flag,
+  int,
+  member,
+  stringify,
+  value,
+  writable,
+  type Session,
+} from "./session.js";
+import { checkReference, limitOf } from "./references.js";
 import type { Draft } from "./types.js";
 import { none } from "../source/index.js";
-import { bitLength, type RdlValue } from "../values/index.js";
+import { bitLength, isSized, type RdlValue } from "../values/index.js";
 function exclusions(run: Session, d: Draft) {
   const a = value(d, "donttest"),
     b = value(d, "dontcompare");
+  const width = int(d, "fieldwidth");
   for (const mask of [a, b]) {
-    if (mask?.kind !== "integer") continue;
-    if (d.kind !== "field")
-      run.report("property.type", "Non-field exclusions require booleans.", d.syntax.range);
-    else if (BigInt(mask.width ?? 0) !== int(d, "fieldwidth"))
+    if (mask?.kind !== "integer" || BigInt(mask.width ?? 0) === width) continue;
+    if (mask.width !== 64 || isSized(mask) || exceeds(mask.value, width))
       run.report("field.maskwidth", "Mask must match field width.", d.syntax.range);
   }
   if (!enabled(a) || !enabled(b)) return;
@@ -38,8 +47,7 @@ function assignedInOrder(run: Session, d: Draft) {
     const p = d.properties[name];
     if (p?.state !== "known") continue;
     const plain = p.value.kind === "integer" || p.value.kind === "enum";
-    if (!plain || name === "reset" || builtinProperties[name]?.group || run.udps.has(name))
-      (checked ??= []).push(name);
+    if (!plain || name === "reset" || run.udps.has(name)) (checked ??= []).push(name);
   }
   return checked && checked.length > 1 ? checked.sort(byOrder) : checked;
 }
@@ -50,23 +58,12 @@ function touches(d: Draft, names: ReadonlySet<string>) {
 const masks = new Set(["donttest", "dontcompare"]);
 function properties(run: Session, d: Draft) {
   if (touches(d, masks)) exclusions(run, d);
-  let groups: Set<string> | undefined;
   for (const name of assignedInOrder(run, d) ?? none) {
     const p = d.properties[name];
     if (p?.state !== "known") continue;
     const rule = builtinProperties[name],
       udp = run.udps.get(name),
-      v = p.value,
-      group = rule?.group;
-    if (group && group !== "donttest dontcompare" && p.origin !== "builtin" && enabled(v)) {
-      if (groups?.has(group))
-        run.report(
-          "property.exclusive",
-          "Mutually exclusive properties " + group + ".",
-          d.declaration.range,
-        );
-      (groups ??= new Set()).add(group);
-    }
+      v = p.value;
     if (udp?.constraint === "componentwidth" && v.kind === "integer") {
       const width = int(d, d.kind + "width");
       if (width > 0n && exceeds(v.value, width))
@@ -88,7 +85,28 @@ const counterLimits = new Set(
     " ",
   ),
 );
+const enables = new Set(["we", "wel", "swwe", "swwel"]);
 const counterWidths = new Set(["incrwidth", "decrwidth"]);
+const edges = new Set(["posedge", "negedge", "bothedge"]);
+/** Warns about a combination that the specification allows. */
+function warnRejected(run: Session, d: Draft, own: string, other: string) {
+  run.warn(
+    "property.tool-dependent",
+    `systemrdl-compiler rejects a field with both '${own}' and '${other}'.`,
+    d.syntax,
+  );
+}
+function warnStickiness(run: Session, d: Draft, own: string) {
+  for (const name of ["we", "wel"]) if (enabled(value(d, name))) warnRejected(run, d, own, name);
+  if (own === "sticky" && edges.has(d.interruptType ?? ""))
+    warnRejected(run, d, own, `${d.interruptType} intr`);
+}
+function warnSaturation(run: Session, d: Draft) {
+  for (const output of ["overflow", "underflow"]) {
+    const limit = builtin(d, output) ? undefined : limitOf(d, output);
+    if (limit) warnRejected(run, d, limit, output);
+  }
+}
 const hasWideMember = (v: RdlValue, width: bigint) =>
   v.kind === "enumType" && v.members.some((m) => exceeds(m.value, width));
 const writeEnables = ["intr", "counter", "sticky", "stickybit", "we", "wel"];
@@ -106,6 +124,14 @@ function field(run: Session, d: Draft) {
     run.report("field.write-access", "Write side effects require software write access.", range);
   if (hw === "w1" || hw === "rw1")
     run.report("field.hw-access", "Hardware cannot use write-once access.", range);
+  if (touches(d, enables)) {
+    if ((enabled(value(d, "we")) || enabled(value(d, "wel"))) && hw !== "w" && hw !== "rw")
+      run.report("field.hw-access", "A write enable requires hardware write access.", range);
+    if ((enabled(value(d, "swwe")) || enabled(value(d, "swwel"))) && !canWrite)
+      run.report("field.write-access", "swwe and swwel require software write access.", range);
+  }
+  if (d.otherStickiness) warnStickiness(run, d, d.otherStickiness);
+  warnSaturation(run, d);
   if (touches(d, counterLimits))
     for (const name of counterLimits)
       if (exceeds(int(d, name), width))
@@ -129,16 +155,16 @@ function field(run: Session, d: Draft) {
     );
 }
 const differences = new Set("desc name onread onwrite rclr rset sw woclr woset".split(" "));
-function stringify(v?: RdlValue) {
-  return JSON.stringify(v, (_key, item: unknown) =>
-    typeof item === "bigint" ? String(item) : item,
-  );
-}
+const compared = Object.keys(builtinProperties).filter(
+  (name) => !differences.has(name) && synonymsOf(name)[0] === name,
+);
+/** The value of a property under the name that the source gives it. */
+const valueOf = (d: Draft, name: string) =>
+  value(d, synonymsOf(name).find((known) => enabled(value(d, known))) ?? name);
 function compare(run: Session, d: Draft, primary: Draft) {
-  for (const name of Object.keys(builtinProperties)) {
-    if (differences.has(name)) continue;
-    const a = value(d, name),
-      b = value(primary, name);
+  for (const name of compared) {
+    const a = valueOf(d, name),
+      b = valueOf(primary, name);
     if (a === b || (a?.kind === "integer" && b?.kind === "integer" && a.value === b.value))
       continue;
     if (stringify(a) !== stringify(b))
@@ -160,7 +186,7 @@ function alias(run: Session, d: Draft) {
   compare(run, d, p);
   for (const f of d.children) {
     if (f.kind !== "field") continue;
-    const target = run.paths.get(p.path + "." + f.name);
+    const target = run.paths.child(p, f.name);
     if (target) compare(run, f, target);
     if (!target || target.kind !== "field" || f.lsb !== target.lsb || f.msb !== target.msb)
       run.report(
@@ -174,7 +200,7 @@ function bridges(run: Session) {
   const shared = new Map<Draft["declaration"], Set<Draft>>();
   for (const d of run.paths.values()) {
     if (d.kind === "addrmap" && flag(d, "bridge")) {
-      const views = d.children.filter((c) => c.kind !== "signal" && flag(c, "ispresent"));
+      const views = d.children.filter((c) => c.kind !== "signal" && c.present);
       if (d.parent || views.length < 2 || views.some((c) => c.kind !== "addrmap"))
         run.report(
           "bridge.invalid",
@@ -182,7 +208,7 @@ function bridges(run: Session) {
           d.syntax.range,
         );
     }
-    if (d.kind !== "reg" || !flag(d, "shared") || !flag(d, "ispresent")) continue;
+    if (d.kind !== "reg" || !flag(d, "shared") || !d.present) continue;
     let view = d.parent;
     while (view?.parent && !flag(view.parent, "bridge")) view = view.parent;
     if (!view?.parent || view.kind !== "addrmap") {
@@ -200,6 +226,7 @@ function bridges(run: Session) {
 export function validate(run: Session) {
   bridges(run);
   for (const d of run.paths.values()) {
+    if (!d.present) continue;
     properties(run, d);
     if (d.kind === "field") field(run, d);
     if (d.alias) alias(run, d);
