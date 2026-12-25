@@ -1,5 +1,5 @@
 import { countLeading, none } from "../source/index.js";
-import { nodesAt, type Statement } from "../syntax/index.js";
+import { isInstanceName, nodesAt, type Statement } from "../syntax/index.js";
 import { partOf, type Part } from "./parts.js";
 import type { Unit } from "./places.js";
 
@@ -210,9 +210,13 @@ class Finder {
       if (++count > this.room) this.giveUp();
     };
     for (const [k, segment] of this.segments.entries()) {
+      for (const [i, part] of this.kept[k]?.entries() ?? [])
+        if (part && this.isNamed(segment, i, part, names)) note(k, i);
       if (!segment.isRoot) continue;
-      for (const [name, offset] of placesOf(segment.unit.outline.text, names)) {
+      const { text } = segment.unit.outline;
+      for (const [name, offset] of placesOf(text, names)) {
         if (this.room <= 0) return;
+        if (isInstanceName(text, offset)) continue;
         const i = indexAt(segment, offset);
         if (segment.items[i]?.id !== top.id) note(k, i);
         else if (body && this.isInBody(offset)) note(last, indexAt(body, offset));
@@ -220,6 +224,15 @@ class Finder {
       }
     }
     for (const [k, indices] of found.entries()) for (const i of indices) this.replace(k, i);
+  }
+  /** Whether a statement declares one of the names, or is malformed and has one of them. */
+  private isNamed(segment: Segment, i: number, part: Part, names: ReadonlySet<string>) {
+    const { length = 0, faulty, id } = segment.items[i] ?? {};
+    if (id === this.old.top.id) return false;
+    if (part.names.some((name) => names.has(name))) return true;
+    if (!faulty) return false;
+    const start = startOf(segment, i);
+    return !placesOf(segment.unit.outline.text.slice(start, start + length), names).next().done;
   }
   private isInBody(offset: number) {
     const body = this.segments.at(-1);

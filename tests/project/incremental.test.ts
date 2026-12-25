@@ -89,6 +89,27 @@ test("a map after an edit shares the instances that did not change, and knows th
   expect(edited.source(same)?.range.start).toBe(after.indexOf("same"));
   expect(old.source(changed)?.range.start).toBe(before.indexOf("changed"));
 });
+test.each([
+  ["a declaration", "reg {field {} f;} cha", "reg {field {} f;} chan"],
+  ["a field", "reg {field {} f;} changed;", "reg {field {} f} changed;"],
+  ["the start of a body", "re field {} f;} changed;", "reg field {} f;} changed;"],
+  [
+    "a string",
+    'reg {desc="\n    field {} f;\n  } changed;',
+    'reg {desc="a\n    field {} f;\n  } changed;',
+  ],
+])("an edit keeps other registers while %s is incomplete", (_, ...edited) => {
+  const others = Array.from({ length: 300 }, (__, i) => `  reg {field {} f;} r${i};\n`).join("");
+  let project: Project | undefined;
+  const kept = edited.map((text) => {
+    project = opened(`addrmap top {\n${others}  ${text}\n  reg {field {} f;} last;\n};`, project);
+    const analysis = project.analyze("default");
+    assert(analysis.ok && analysis.value.status !== "failed");
+    return analysis.value.map.find("top.r7");
+  });
+  assert(kept[0]);
+  expect(kept[1]).toBe(kept[0]);
+});
 test("two edits of one project do not affect each other", () => {
   const project = opened(design(""));
   const old = mapOf(project).find("top.same");
