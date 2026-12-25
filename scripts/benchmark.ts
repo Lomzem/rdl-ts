@@ -58,18 +58,40 @@ function edits(count: number) {
     }
   return report(`${count} registers of different types, one key`, times.slice(1));
 }
+/** Asks for the places of each instance, as an editor does after each key. */
+function places(count: number) {
+  const opened = openSource(distinctMap(count));
+  assert(opened.ok);
+  const analysis = opened.value.analyze("default");
+  assert(analysis.ok && analysis.value.status === "valid");
+  const { map } = analysis.value;
+  const times = Array.from({ length: 9 }, () => {
+    const start = performance.now();
+    let known = 0;
+    for (const instance of map.walk())
+      if (map.source(instance) && map.definition(instance) && map.propertySource(instance, "reset"))
+        known++;
+    const time = performance.now() - start;
+    assert.equal(known, count * fields.length);
+    return time;
+  });
+  return report(`${count} registers of different types, the places of each instance`, times);
+}
 shared(20);
 const few = shared(250),
   growth = shared(1000) / few / 4;
 const [thousand, full] = [distinct(1000, 9), distinct(65_535, 1)];
 const wideGrowth = full / thousand / 65.535;
-const part = edits(1000) / thousand;
+const part = edits(1000) / thousand,
+  asked = places(1000) / thousand;
 console.log(`Time per register, 1000 registers to 250: ${growth.toFixed(2)}`);
 console.log(`Time per register, 65535 registers to 1000: ${wideGrowth.toFixed(2)}`);
 console.log(`One key to a new analysis: ${part.toFixed(2)}`);
+console.log(`The places of each instance to a new analysis: ${asked.toFixed(2)}`);
 if (process.argv.includes("--check")) {
   assert(growth <= 2, "The time for each register grows more than 2 times");
   assert(wideGrowth <= 4, "The time for each register of its own type grows more than 4 times");
   assert(full <= 30_000, "65535 registers of different types take more than 30 s");
+  assert(asked <= 0.5, "The places of each instance take more than half of a new analysis");
   assert(part <= 0.5, "One key takes more than half of a new analysis");
 }

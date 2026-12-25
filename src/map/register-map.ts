@@ -1,6 +1,7 @@
 import { deepFreeze, named, type SourceProvenance, type SourceRange } from "../source/index.js";
 import type { RegisterMap, Instance, MapInput, AddressHit } from "./types.js";
-import { elementOf, hitsAt, indicesOf } from "./elements.js";
+import { elementOf, hitsAt } from "./elements.js";
+import { locator, stepOf } from "./locate.js";
 import { Assigned, Properties } from "./places.js";
 
 function* walk(nodes: readonly Instance[]): Generator<Instance> {
@@ -8,18 +9,6 @@ function* walk(nodes: readonly Instance[]): Generator<Instance> {
     yield node;
     yield* walk(node.children);
   }
-}
-/** One name of a path, with the indices after it. */
-function stepOf(part: string) {
-  const match = /^([A-Za-z_][A-Za-z_0-9$]*)((?:\[\d+\])*)$/u.exec(part);
-  const indices = indicesOf(match?.[2] ?? "");
-  return match?.[1] && indices ? { name: match[1], indices } : undefined;
-}
-interface Found {
-  readonly own: Instance;
-  /** The instance that the source declares. It differs from `own` in an element of an array. */
-  readonly declared: Instance;
-  readonly parent?: Instance;
 }
 export function createMap({ complete, roots }: MapInput): RegisterMap {
   return adoptMap({ complete, roots: deepFreeze([...roots]) });
@@ -54,30 +43,7 @@ export function adoptMap(
     }
     return result;
   }
-  /** Finds an instance itself, because an incomplete map can have two with one path. */
-  function locate(instance: Instance): Found | undefined {
-    const { path } = instance;
-    const own = find(path),
-      declared = own === instance ? find(path.replaceAll(/\[\d+\]/gu, "")) : undefined;
-    if (declared) {
-      const outer = path.slice(0, Math.max(0, path.lastIndexOf(".")));
-      return { own: instance, declared, parent: find(outer) };
-    }
-    const steps = path.split(".").map(stepOf);
-    const visit = (depth: number, level: readonly Instance[], outer?: Found): Found | undefined => {
-      const step = steps[depth];
-      for (const [i, node] of step ? level.entries() : []) {
-        const copy = node.name === step?.name ? element(node, step.indices) : undefined;
-        const source = outer ? outer.declared.children[i] : node;
-        if (!copy || !source) continue;
-        const found = { own: copy, declared: source, parent: outer?.own };
-        if (copy === instance) return found;
-        const inner = visit(depth + 1, copy.children, found);
-        if (inner) return inner;
-      }
-    };
-    return visit(0, roots);
-  }
+  const locate = locator(roots, { find, element });
   /** Asks the array for the place of an element, because an element is a copy. */
   function place(instance: Instance, rangeOf: (declared: Instance) => SourceRange | undefined) {
     const found = locate(instance),
