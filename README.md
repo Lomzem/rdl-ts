@@ -3,7 +3,7 @@
 Parse, analyze, edit, and export SystemRDL 2.0 in browsers or Node.js 22 and later. The API is synchronous. Your application supplies source strings and saves the resulting files.
 
 ```sh
-npm install https://github.com/Lomzem/rdl-ts/releases/download/v0.1.0/lomzem-rdl-0.1.0.tgz
+npm install https://github.com/Lomzem/rdl-ts/releases/download/v0.2.0/lomzem-rdl-0.2.0.tgz
 ```
 
 `bun add` accepts the same URL. The package is not in the npm registry.
