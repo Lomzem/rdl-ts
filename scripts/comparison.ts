@@ -76,7 +76,9 @@ export function mapDifference(
   const warned = report.diagnostics.flatMap(({ code, message }) => {
     const [, what, child, later = "0"] =
       /^The (\w+) of '(\w+)' .*?gives \S+\.(?: (\d+) later .*)?$/.exec(message) ?? [];
-    return code.endsWith(".tool-dependent") ? `${what} of ${child}, then ${later}` : [];
+    return /^(?:address|field)\.tool-dependent$/.test(code)
+      ? `${what} of ${child}, then ${later}`
+      : [];
   });
   return firstDifference(new Set(warned), new Set(moved));
 }
@@ -89,6 +91,15 @@ export function gapFault(report: Analysis, reference: Reference, text: string) {
   if (reference.accepted) return mapDifference(report, reference.records, text);
   if (!report.diagnostics.some(({ message }) => message.startsWith("systemrdl-compiler refuses")))
     return `Accepted without a warning. Reference: ${reference.errors[0]}`;
+}
+/**
+ * What is wrong with the result for a design that repeats a few names. The reference also refuses
+ * faults in a component without an instance, so only a design that it accepts tells something.
+ */
+export function nameFault(report: Analysis, reference: Reference, text: string) {
+  if (!reference.accepted) return;
+  if (report.status === "valid") return mapDifference(report, reference.records, text);
+  return report.diagnostics.find(({ severity }) => severity === "error")?.message ?? report.status;
 }
 /**
  * What is wrong with the result for rivals. Two of them in one body are an error. Without them each

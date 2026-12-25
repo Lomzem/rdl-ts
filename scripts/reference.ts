@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { addressDesigns, edgeDesigns, gapDesigns } from "./address-designs.js";
+import { NameDesign } from "./name-designs.js";
 import { parameterDesigns } from "./parameter-designs.js";
 import { rivalDesigns } from "./rival-designs.js";
-import { gapFault, mapDifference, rivalFault, runReference } from "./comparison.js";
+import { gapFault, mapDifference, nameFault, rivalFault, runReference } from "./comparison.js";
 import { apply, compile, literal, openSource, prepare } from "../src/index.js";
 function edited(text: string) {
   const opened = openSource(text);
@@ -145,6 +146,15 @@ for (const [i, reference] of runReference(gaps).entries()) {
   assert.equal(gapFault(compile(text, { top: "top" }), reference, text), undefined, text);
 }
 console.log(`Compiler comparison passed: ${gaps.length} designs with an address in a gap`);
+const repeated = Array.from({ length: 1500 }, (_, seed) => new NameDesign(seed).text);
+const named = runReference(repeated);
+for (const [i, reference] of named.entries()) {
+  const text = repeated[i] ?? "";
+  assert.equal(nameFault(compile(text, { top: "top" }), reference, text), undefined, text);
+}
+const accepted = named.filter((reference) => reference.accepted).length;
+assert(accepted > 300, `The reference accepts only ${accepted} designs with repeated names.`);
+console.log(`Compiler comparison passed: ${accepted} designs with repeated names`);
 let crashes = 0;
 for (const [i, { text, exclusive }] of rivals.entries()) {
   const expected = results[all.length + i];
