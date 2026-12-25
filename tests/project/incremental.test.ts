@@ -41,6 +41,12 @@ test.each<[string, (string | undefined)?, ...string[]]>([
   ],
   ["a new address map becomes the top", undefined, map("", "first"), map("", "first") + map(plain)],
   [
+    "an instance has the name of the top",
+    "top",
+    `reg B {${field}};\n${map(`B top;${plain}top.f->sw=r;`)}`,
+    `reg B {${field}};\n${map(`B top;${plain}top.f->sw=w;`)}`,
+  ],
+  [
     "the top is absent",
     "top",
     map(`ispresent=false;${far}`),

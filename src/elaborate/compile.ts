@@ -223,7 +223,11 @@ export function compile(input: ElaborateInput, source: Source, earlier?: Earlier
       selected && identifier(selected),
     );
   const isSplit = selected && selected.range.documentId === top?.id;
-  const isIndependent = isSplit && !run.crosses && !run.exhausted && !hasManyOverlaps(run, parts);
+  const tops = new Set(self.names);
+  // Then the first name of a dynamic assignment does not show which statement it changes.
+  const isRepeated = plan.parts.at(-1)?.some(({ names }) => names.some((name) => tops.has(name)));
+  const isIndependent =
+    isSplit && !isRepeated && !run.crosses && !run.exhausted && !hasManyOverlaps(run, parts);
   const isUnchanged =
     context &&
     run.top?.present &&
@@ -242,7 +246,7 @@ export function compile(input: ElaborateInput, source: Source, earlier?: Earlier
             segments,
             parts: plan.parts.map((all) => withItems(all, movedItems)),
             top,
-            tops: new Set(self.names),
+            tops,
             context,
             spent: run.spent,
           }

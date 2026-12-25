@@ -114,6 +114,7 @@ const themes: readonly (readonly Kind[])[] = [
   ["property", "map", "memory", "conditional", "comment"],
   ["far", "instance", "file", "register"],
   ["again", "instance", "dynamic", "alias"],
+  ["same", "dynamic", "dynamic"],
   ["absent", "instance", "far"],
   ["inside", "deep", "instance"],
   ["nest", "inside", "register"],
@@ -312,6 +313,7 @@ export class EditedDesign extends Random {
           `${type} ${name}${this.one([" @0xfffffffffffffffc", "[2] @0xfffffffffffffff0", " @0xffffffff00000000"])};`,
         ),
       again: () => make(type, `${type} ${this.known("RA", "RB", "RC", "reg", "FileA").name};`),
+      same: () => make(type, `${type} top;`),
       absent: () => `ispresent=${this.one(["false", "false", "true", "P==2"])};`,
       inside: () => make("reg", `reg {field {} f;regfile {RB rb;} rf;field {} g;} ${name};`),
       nest: () => {
@@ -352,7 +354,7 @@ export class EditedDesign extends Random {
           "intr",
           "we",
         ]);
-        return `${field()}->${value};`;
+        return `${this.one(["", "", "", "top."])}${field()}->${value};`;
       },
       reference: () => {
         const property = this.one(["next", "enable", "mask", "swwe"]);
