@@ -21,7 +21,7 @@ function known(p: PropertyValue | undefined) {
 import { builtinProperties, isDynamicallyAssignable } from "../../src/elaborate/index.js";
 function valid(text: string, extra?: Partial<ProjectInput>) {
   const r = analyze(text, extra);
-  assert(r.status === "valid", JSON.stringify(r.diagnostics));
+  assert(r.status === "valid", Bun.inspect(r.diagnostics));
   return r;
 }
 function errors(text: string) {
@@ -199,7 +199,7 @@ test("property type and element namespaces remain independent", () => {
 });
 test("signal references resolve through lexical scopes", () => {
   const report = valid(
-    "addrmap top {signal {} rst;reg {field {resetsignal=rst;reset=0;} f;} ctrl;};",
+    "addrmap top {signal {activehigh;} rst;reg {field {resetsignal=rst;reset=0;} f;} ctrl;};",
   );
   expect(report.diagnostics).toEqual([]);
 });

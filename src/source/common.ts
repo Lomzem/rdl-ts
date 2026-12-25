@@ -19,6 +19,31 @@ export interface Diagnostic {
    * statement, or this error is about the content or the name of the malformed one.
    */
   readonly cause?: SourceRange;
+  /** With a warning about the place of an instance. */
+  readonly toolDifference?: ToolDifference;
+}
+/**
+ * The first instance that a cause puts at another place in `systemrdl-compiler`. `own` is the value
+ * here. `other` is absent if `systemrdl-compiler` refuses the design.
+ */
+export type ToolDifference =
+  | {
+      readonly path: string;
+      /** An offset counts from the start of the container. */
+      readonly what: "offset" | "stride";
+      readonly own: bigint;
+      readonly other?: bigint;
+    }
+  | {
+      readonly path: string;
+      /** The bits of a field. */
+      readonly what: "position";
+      readonly own: BitPosition;
+      readonly other: BitPosition;
+    };
+export interface BitPosition {
+  readonly lsb: number;
+  readonly msb: number;
 }
 export type DiagnosticSeverity = "error" | "warning";
 export interface CoverageGap {

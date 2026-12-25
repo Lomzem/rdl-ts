@@ -39,8 +39,17 @@ const cases: [string, string][] = [
       word +
       "};",
   ],
-  ["field.placement", top("reg {field {} f @ 4;} ctrl;")],
+  ...["@ 4", "+= 4", "%= 4", "[2] += 4"].flatMap((part): [string, string][] => [
+    ["field.placement", top(`reg {field {} f ${part};} ctrl;`)],
+    ["field.placement", top(word) + `reg Unused {field {} f ${part};};`],
+    ["signal.placement", top(`signal {} s ${part};${word}`)],
+  ]),
   ["signal.range", top("signal {} data[3:0];" + word)],
+  ["component.storage", "external reg Unused {field {} f;};" + top()],
+  ["component.storage", top("reg Unused {field {} f;} internal;" + word)],
+  ["component.storage", "external " + top()],
+  ["array.range", top("reg {field {} f;} ctrl[3:0];")],
+  ["array.range", top("external mem {mementries=4;} ram[3:0];")],
   ["root.instance", word + top()],
   ["bridge.invalid", top("bridge;" + word)],
   ["bridge.invalid", top("addrmap {bridge;" + word + "} inner;")],
@@ -159,14 +168,16 @@ test("virtual fields must have no software side effects", () => {
 });
 test("reset selection uses declaration scope first, then the nearest signal", () => {
   const { map } = valid(
-    "signal {field_reset;} global_rst; field F {};" +
-      top("signal {field_reset;} local_rst;reg {F f;} ctrl;"),
+    "signal {field_reset;activehigh;} global_rst; field F {};" +
+      top("signal {field_reset;activehigh;} local_rst;reg {F f;} ctrl;"),
   );
   expect(map.find("top.ctrl.f")?.properties.resetsignal).toMatchObject({
     value: { path: [{ name: "global_rst" }] },
   });
   const nested = valid(
-    top("signal {field_reset;} rst;reg {signal {field_reset;} other;field {} f;} ctrl;"),
+    top(
+      "signal {field_reset;activehigh;} rst;reg {signal {field_reset;activehigh;} other;field {} f;} ctrl;",
+    ),
   ).map;
   expect(nested.find("top.ctrl.f")?.properties.resetsignal).toMatchObject({
     value: { path: [{ name: "top" }, { name: "ctrl" }, { name: "other" }] },
@@ -179,6 +190,15 @@ test("reset selection uses declaration scope first, then the nearest signal", ()
 test.each([
   ["field.accesswidth", top("reg {accesswidth=8;field {} f[9:6];} ctrl;")],
   ["field.access", top("reg {field {sw=rw;hw=w;} f;} ctrl;")],
+  ["field.access", top("reg {field {sw=w;hw=na;} f;} ctrl;")],
+  ["property.tool-dependent", top(`signal {cpuif_reset;} s;${word}`)],
+  ["property.tool-dependent", top(`signal {signalwidth=0;} s;${word}`)],
+  [
+    "property.tool-dependent",
+    top("signal {} s;reg {default resetsignal=s;field {} f;field {} g;} ctrl;"),
+  ],
+  ["property.tool-dependent", top(`regfile {errextbus;${word}} block;`)],
+  ["property.tool-dependent", top(`internal addrmap {${word}} block;`)],
   ["memory.access", memory("reg {field {sw=r;} f;} ctrl;")],
   ["bridge.shared", top("reg {shared;field {} f;} ctrl;")],
   [
@@ -224,7 +244,7 @@ test.each([
 });
 test("a later assignment replaces the exclusive properties of an earlier one", () => {
   const { map } = valid(
-    top("default rclr;reg {field {rset;} a;field {} b;b->onread=ruser;} ctrl;"),
+    top("default rclr;external reg {field {rset;} a;field {} b;b->onread=ruser;} ctrl;"),
   );
   const effects = ["a", "b"].map((name) => {
     const { rclr, rset, onread } = map.find("top.ctrl." + name)?.properties ?? {};
@@ -301,6 +321,17 @@ test("unused components still respect parameter scope and dynamic target order",
     "regfile Unused #(longint N) {enum E {a=N;};reg {regwidth=N;field {encode=E;reset=E::a;} f;} x;};";
   expect(codes(nested + top())).toEqual([]);
 });
+test("a component without an instance has no dynamic assignment to an instance that it lacks", () => {
+  const messages = (body: string) =>
+    compile(`regfile Unused {reg {field {} f;} a, b[2];${body}};${top(word)}`, {
+      top: "top",
+    }).diagnostics.map(({ code, message }) => `${code} ${message}`);
+  expect(messages('a.f->desc="x";b[1].f->desc="x";')).toEqual([]);
+  expect(messages('c.f->desc="x";c->desc="x";')).toEqual([
+    "reference.missing Unknown dynamic target 'c.f'.",
+    "reference.missing Unknown dynamic target 'c'.",
+  ]);
+});
 test("a parameter cannot include an instance inside an array", () => {
   expect(codes("signal {} pin;addrmap top #(ref pins[]='{pin}){" + word + "};")).toContain(
     "parameter.reference",
@@ -359,7 +390,7 @@ test.each([
   "reg {default rset;default rclr;field {} f;} r0;",
   "reg {field {} f;f->rclr;f->rset;} r0;",
   "reg {field {rclr;rset;} f;} r0;",
-  "reg {field {rclr;rset;} f;f->onread=ruser;} r0;",
+  "external reg {field {rclr;rset;} f;f->onread=ruser;} r0;",
   "reg {field {rclr;rset=false;} f;} r0;",
   "reg {field {rclr;rset;ispresent=false;} f;field {} g;} r0;",
   "reg {field {nonsticky intr;sticky;} f;} r0;",
@@ -411,7 +442,8 @@ test.each([
   ["saturate=1'd1", "incrsaturate=1", "saturate=1'd1", 0],
 ])("defaults of %s, then %s, then %s give %d warnings", (outer, middle, inner, expected) => {
   const found = compile(nestedDefaults(outer, middle, inner, "hw=w;")).diagnostics;
-  expect(found.filter(({ code }) => code === "property.tool-dependent")).toHaveLength(expected);
+  const rivals = found.filter(({ message }) => message.startsWith("The nearest default "));
+  expect(rivals).toHaveLength(expected);
 });
 test("only an instance that is present differs between alternating defaults", () => {
   const { diagnostics } = compile(nestedDefaults("rclr", "rset", "rclr", "ispresent=false;"));
@@ -432,8 +464,21 @@ test.each([
   ["counter;decrsaturate;underflow;", 1],
   ["counter;saturate=false;overflow;", 0],
   ["counter;decrsaturate;overflow;", 0],
+  ["overflow;underflow=false;", 1],
+  ["f->enable=other;", 1],
+  ["hw=r;f->next=other;", 1],
+  ["hw=r;sticky;", 1],
+  ["hw=r;intr;", 0],
+  ["sw=r;singlepulse;reset=0;", 1],
+  ["singlepulse;reset=0;woclr;", 1],
+  ["singlepulse;reset=0;onwrite=wclr;", 1],
+  ["singlepulse;reset=0;onwrite=woset;", 0],
+  ["sw=na;hw=r;", 1],
 ])("a field with %s gives %d warnings, because the specification allows it", (own, expected) => {
-  const { status, diagnostics } = compile(top(`reg {field {${own}} f;} r0;`));
+  const [, body, after] = /^(.*?)(f->.*)?$/u.exec(own) ?? [];
+  const { status, diagnostics } = compile(
+    top(`reg {field {} other;field {${body}} f;${after ?? ""}} r0;`),
+  );
   expect(status).toBe("valid");
   const codes = Array.from({ length: expected }, () => "property.tool-dependent");
   expect(diagnostics.map(({ code }) => code)).toEqual(codes);
@@ -625,4 +670,17 @@ test.each([
   expect(exact.status).toBe("valid");
   expect(tooWide.status).toBe("partial");
   expect(tooWide.diagnostics.map(({ code }) => code)).toContain("component.bits");
+});
+test.each([
+  ["reg T {reg {field {} f;} a;field {} g;};", "component.nesting"],
+  ["reg R {field {} f;};reg T {R a;field {} g;};", "component.nesting"],
+  ["reg T {reg R {field {} f;};field {} g;};", "component.nesting"],
+  ["mem T {mementries=1;memwidth=32;signal {} s;};", "component.nesting"],
+  ["reg T {T a;};", "instance.cycle"],
+  ["regfile T {regfile {T a;} b;};", "instance.cycle"],
+  ["regfile T {field F {};reg {F f;} a;signal {} s;};", undefined],
+  ["mem T {field F {};reg R {F f;};mementries=1;memwidth=32;R a;};", undefined],
+])("what a component can contain does not depend on an instance of it: %s", (type, code) => {
+  const { diagnostics } = compile(type + top("reg {field {} f;} ctrl;"));
+  expect(diagnostics.map((d) => d.code)).toEqual(code ? [code] : []);
 });

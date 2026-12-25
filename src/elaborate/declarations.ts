@@ -19,6 +19,7 @@ import {
   type Session,
 } from "./session.js";
 import { typeName } from "./parts.js";
+import { checkContent } from "./nesting.js";
 import { reportRivals } from "./rivals.js";
 import type { Udp } from "./types.js";
 import { slotOf, type Scope } from "./scope.js";
@@ -163,8 +164,11 @@ function auditUninstantiated(
   if (node.targetAst) {
     let base = node.targetAst;
     while (base.kind === "select" || base.kind === "index") base = base.base;
-    const first = base.kind === "identifier" && s.name(base.name)?.instance;
-    if (first && !run.before(identifier(first), node.range))
+    if (base.kind !== "identifier") return;
+    const first = s.name(base.name)?.instance;
+    if (!first)
+      run.unknown("reference.missing", "dynamic target", String(node.target), node.targetRange);
+    else if (!run.before(identifier(first), node.range))
       run.report(
         "dynamic.order",
         "Dynamic assignment precedes '" + first.name + "'.",
@@ -194,6 +198,7 @@ export function audit(
   reportRivals(run, nodes);
   run.each(nodes, (node) => {
     if (node.kind === "component") checkParameters(run, s, node);
+    if (node.kind === "component" || node.kind === "instance") checkContent(run, s, node, unused);
     if (node.kind === "struct") checkStruct(run, s, node, (done ??= new Set()));
     if (node.kind === "enum" && (!unused || !hasUnknownParameter(s))) enumeration(run, s, node);
     if (node.kind === "instance") {

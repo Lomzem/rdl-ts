@@ -4,6 +4,7 @@ import {
   type Diagnostic,
   type DiagnosticSeverity,
   type SourceRange,
+  type ToolDifference,
 } from "../source/index.js";
 import type { SymbolReference } from "../map/index.js";
 import type { Causes } from "./causes.js";
@@ -17,6 +18,7 @@ export interface Finding {
   readonly phase: Diagnostic["phase"];
   readonly range?: SourceRange;
   readonly expected?: string;
+  readonly toolDifference?: ToolDifference;
   /** A name that has no declaration. */
   readonly unknown?: string;
   /** Whether the analysis is incomplete because of it. */

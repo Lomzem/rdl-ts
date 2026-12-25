@@ -8,7 +8,7 @@ import {
   type Statement,
   type SyntaxNode,
 } from "../syntax/index.js";
-import type { Instance, SymbolReference } from "../map/index.js";
+import type { Instance, RegisterMap, SymbolReference } from "../map/index.js";
 import { referencesOf, reportOf } from "./findings.js";
 import { Places } from "./places.js";
 import { Part, partOf, typeName, type ItemCopy, type Level } from "./parts.js";
@@ -20,6 +20,7 @@ import { inherit } from "./inherit.js";
 import { firstField, layout } from "./layout.js";
 import { hasManyOverlaps } from "./overlap.js";
 import { outputRoot, outputTop, type MovedItems } from "./output.js";
+import { placesOf } from "./tool-differences.js";
 import { validate } from "./validate.js";
 import type { Source } from "./source.js";
 import type { Draft, ElaborateInput } from "./types.js";
@@ -253,11 +254,20 @@ export function compile(input: ElaborateInput, source: Source, earlier?: Earlier
         : undefined,
   };
 }
-/** Elaborates a source again, because its references take more memory than its map. */
-export function referencesIn(input: ElaborateInput, source: Source): readonly SymbolReference[] {
+/** Elaborates a source again, for results that few callers need. */
+function repeat(input: ElaborateInput, source: Source, indexed: boolean) {
   const { segments, top } = segmentsOf(source, input.configuration.top);
   const plan = planOf(segments, top);
-  const { run, roots } = start(input, source, plan, { indexed: true });
+  const { run, roots } = start(input, source, plan, { indexed });
+  if (!indexed) run.otherPlaces = new Map();
   finish(run, roots);
+  return { run, plan, roots };
+}
+export function referencesIn(input: ElaborateInput, source: Source): readonly SymbolReference[] {
+  const { run, plan } = repeat(input, source, true);
   return referencesOf(run.places, findingsOf(run.self, plan.parts.flat()));
+}
+export function toolPlacesIn(input: ElaborateInput, source: Source, map: RegisterMap) {
+  const { run, roots } = repeat(input, source, false);
+  return placesOf(map, roots, run.otherPlaces ?? new Map());
 }

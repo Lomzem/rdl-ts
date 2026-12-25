@@ -27,6 +27,10 @@ export interface Item {
   occupiedSize: bigint;
   stride?: bigint;
 }
+/** The offset and the stride of an instance in `systemrdl-compiler`, or the bits of a field. */
+export type OtherPlace =
+  | { readonly offset: bigint; readonly stride?: bigint }
+  | { readonly lsb: bigint; readonly msb: bigint };
 interface Member {
   readonly kind: ComponentKind;
   /** Absent if only present instances are in the list. */

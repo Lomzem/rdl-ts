@@ -1,11 +1,14 @@
 import { deepFreeze, nullRecord, ok, type Result } from "../source/index.js";
 import { inputOf, open, ReadingOrder, type Project } from "../project/index.js";
 import type { Analysis } from "../map/index.js";
-import { Changes, failure, type Outcome } from "./changes.js";
+import { Changes, Shifts, failure, type Outcome } from "./changes.js";
 import { checkUses } from "./declare.js";
 import { execute } from "./commands.js";
+import { partOrder } from "./instance.js";
 import { capture, list, record } from "./validate.js";
-import { checkBindings } from "./rename.js";
+import { checkBindings, checkNames } from "./rename.js";
+import { placeAppended, placeAssignments } from "./insertion.js";
+import { removeInstances } from "./removal.js";
 import { compare } from "./layout-diff.js";
 import type {
   AcceptancePolicy,
@@ -18,6 +21,14 @@ import type {
 export type * from "./types.js";
 export { literal } from "./render.js";
 
+/**
+ * The order of the commands has no meaning. A use needs to know the new declarations, and new parts
+ * of an instance come in the order of the grammar.
+ */
+function stepOf(c: EditCommand) {
+  if (c.kind === "declareProperty" || c.kind === "editPropertyDeclaration") return 0;
+  return c.kind === "replaceExpression" ? 2 + partOrder(c.slot) : 1;
+}
 const projects = new WeakMap<EditCandidate, Project>();
 function selected(project: Project, options?: PrepareOptions): Outcome<Map<string, Analysis>> {
   const results = new Map<string, Analysis>();
@@ -56,24 +67,20 @@ export function prepare(
     if (!c) return failure("invalid-command", "Malformed edit command or expression.");
     captured.push(c);
   }
-  const declares = ({ kind }: EditCommand) =>
-    kind === "declareProperty" || kind === "editPropertyDeclaration";
-  let rename = false,
-    complete = false;
-  // The order of the commands has no meaning, and a use needs to know the new declarations.
-  for (const c of [
-    ...captured.filter(declares),
-    ...captured.filter((command) => !declares(command)),
-  ]) {
+  let complete = false;
+  for (const c of captured.sort((a, b) => stepOf(a) - stepOf(b))) {
     const result = execute(changes, c);
     if (!result.ok) return result;
-    if (c.kind === "rename") {
-      rename = true;
-      complete ||= !c.partial;
-    }
+    if (c.kind === "rename") complete ||= !c.partial;
   }
   const usable = checkUses(changes);
   if (!usable.ok) return usable;
+  const placed = placeAssignments(changes);
+  if (!placed.ok) return placed;
+  const appended = placeAppended(changes);
+  if (!appended.ok) return appended;
+  const removed = removeInstances(changes);
+  if (!removed.ok) return removed;
   const edits = changes.finish();
   if (!edits.ok) return edits;
   const files = project
@@ -86,6 +93,10 @@ export function prepare(
     { previous: project },
   );
   if (!next.ok) return next;
+  const shifts = new Shifts(edits.value);
+  const documents = new Map(next.value.documents.map((doc) => [doc.id, doc]));
+  const named = checkNames(changes, documents, shifts);
+  if (!named.ok) return named;
   const analyses = nullRecord<Analysis>();
   const layoutChanges: LayoutChange[] = [];
   const diagnostics = changes.diagnostics;
@@ -94,11 +105,13 @@ export function prepare(
     if (!result.ok) return result;
     const after = result.value;
     analyses[id] = after;
-    if (rename) {
-      const bindings = checkBindings(old, after, edits.value, complete);
+    if (changes.renames.length) {
+      const bindings = checkBindings(old, after, shifts, complete);
       if (!bindings.ok) return bindings;
     }
-    for (const change of compare(id, old, after, edits.value)) layoutChanges.push(change);
+    const from = { analysis: old, documents: changes.documents },
+      to = { analysis: after, documents };
+    for (const change of compare(id, from, to, shifts)) layoutChanges.push(change);
     for (const d of after.diagnostics) diagnostics.push(d);
   }
   if (!before.value.size)

@@ -1,8 +1,8 @@
-import type { ComponentKind } from "../source/index.js";
 import { integerValue } from "../values/index.js";
 import { builtin, flag, int, member, writable, type Session } from "./session.js";
 import { numberOf } from "./expressions.js";
 import { derivedTrue, setProperty, setWidth } from "./assignments.js";
+import { checkNesting } from "./nesting.js";
 import { checkFields, checkAddresses } from "./overlap.js";
 import { compareAddresses, comparePositions } from "./tool-differences.js";
 import {
@@ -17,14 +17,6 @@ import {
   type Placement,
 } from "./allocation.js";
 import type { Draft } from "./types.js";
-const allowed: Record<ComponentKind, ComponentKind[]> = {
-  addrmap: ["addrmap", "regfile", "reg", "mem", "signal"],
-  regfile: ["regfile", "reg", "signal"],
-  reg: ["field", "signal"],
-  field: ["signal"],
-  mem: ["reg", "signal"],
-  signal: [],
-};
 const isField = (d: Draft) => d.kind === "field";
 const isAddressable = (d: Pick<Item, "kind">) => d.kind !== "field" && d.kind !== "signal";
 export function firstField(d: Draft): Draft | undefined {
@@ -240,7 +232,7 @@ function container(
     if (next > size) size = next;
   }
   const canConflict = !bridge && checkAddresses(run, d, items);
-  const otherSize = compareAddresses(run, allocations, mode, canConflict);
+  const otherSize = compareAddresses(run, d, allocations, { mode, canConflict });
   if (d.kind === "mem") return memory(run, d, d.children.filter(isAddressable), otherSize);
   d.size = size;
   if (otherSize !== size) d.otherSize = otherSize;
@@ -266,12 +258,7 @@ export function layout(run: Session, d: Draft, msb0 = false, mode = "regalign", 
     );
   for (const child of d.children) {
     run.part = child.part;
-    if (!allowed[d.kind].includes(child.kind))
-      run.report(
-        "component.nesting",
-        child.kind + " cannot be instantiated inside " + d.kind + ".",
-        child.syntax.range,
-      );
+    checkNesting(run, d.kind, { kind: child.kind, range: child.syntax.range, isInstance: true });
     layout(run, child, msb0, mode, alignment);
     child.placement = placementOf(run, d, child);
   }

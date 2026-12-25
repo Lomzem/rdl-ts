@@ -25,9 +25,17 @@ function output(run: Session, d: Draft, base = 0n): Instance {
   return instance(run, d, address, present, enumsOf(d));
 }
 function moved(old: Instance, distance: bigint): Instance {
-  if (!distance || !("address" in old)) return old;
-  const children = Object.freeze(old.children.map((c) => moved(c, distance)));
-  return Object.freeze({ ...old, address: old.address + distance, children });
+  if (!distance) return old;
+  const children = old.children.map((c) => moved(c, distance));
+  if ("address" in old)
+    return Object.freeze({
+      ...old,
+      address: old.address + distance,
+      children: Object.freeze(children),
+    });
+  // Only a faulty design has a register in a field.
+  const isSame = children.every((child, i) => child === old.children[i]);
+  return isSame ? old : Object.freeze({ ...old, children: Object.freeze(children) });
 }
 /** An instance of the top that did not change, at the place that the layout now gives to it. */
 function placed(old: Instance, { address, occupiedSize }: Item) {

@@ -9,7 +9,7 @@ import {
 } from "../source/index.js";
 import {
   hasNode,
-  walkSyntax,
+  pathAt,
   type AssignmentNode,
   type ComponentNode,
   type SyntaxNode,
@@ -18,56 +18,98 @@ import type { Place, Project, ReadingOrder, SourceDocument } from "../project/in
 import type { Analysis } from "../map/index.js";
 import type { ExternalProperty } from "../elaborate/index.js";
 import type { TextEdit, EditError } from "./types.js";
+import type { Appended, Assignment } from "./insertion.js";
+import type { InstanceList } from "./removal.js";
+import type { Rename } from "./rename.js";
 
 export type Outcome<T = void> = Result<T, EditError>;
-export const failure = (code: string, message: string) => err({ code, message });
+export const failure = (code: string, message: string, ranges?: readonly SourceRange[]) =>
+  err(ranges?.length ? { code, message, ranges } : { code, message });
 export const sameRange = (a: SourceRange, b: SourceRange) =>
   a.documentId === b.documentId && a.start === b.start && a.end === b.end;
-export function translated(range: SourceRange, edits: readonly TextEdit[]) {
-  let delta = 0;
-  for (const edit of edits) {
-    if (edit.documentId !== range.documentId) continue;
-    if (edit.end <= range.start) delta += edit.text.length - (edit.end - edit.start);
-    else if (edit.start >= range.end) break;
-    else if (sameRange(edit, range))
-      return { ...range, start: range.start + delta, end: range.start + delta + edit.text.length };
-    else return;
+/** Tells where a place is after the edits, which are sorted and do not overlap. */
+export class Shifts {
+  private readonly moves = new Map<string, { edit: TextEdit; shift: number }[]>();
+  constructor(edits: readonly TextEdit[]) {
+    for (const edit of edits) {
+      const known = this.moves.get(edit.documentId) ?? [];
+      const shift = (known.at(-1)?.shift ?? 0) + edit.text.length - (edit.end - edit.start);
+      known.push({ edit, shift });
+      this.moves.set(edit.documentId, known);
+    }
   }
-  return { ...range, start: range.start + delta, end: range.end + delta };
+  /** The distance that an offset moves, and the first edit that does not end before it. */
+  at({ documentId, start }: SourceRange) {
+    const known = this.moves.get(documentId) ?? [],
+      next = countLeading(known, ({ edit }) => edit.end <= start);
+    return { shift: known[next - 1]?.shift ?? 0, edit: known[next]?.edit };
+  }
+  /** Undefined for a text that an edit changed in part. */
+  translated(range: SourceRange): SourceRange | undefined {
+    const { shift, edit } = this.at(range),
+      start = range.start + shift;
+    if (!edit || edit.start >= range.end) return { ...range, start, end: range.end + shift };
+    return sameRange(edit, range) ? { ...range, start, end: start + edit.text.length } : undefined;
+  }
 }
-function indentation(text: string, pos: number) {
+export function indentation(text: string, pos: number) {
   const line = text.slice(text.lastIndexOf("\n", pos - 1) + 1, pos);
   return /^[ \t]*/.exec(line)?.[0] ?? "";
 }
-function newline(text: string, pos: number) {
+export function newline(text: string, pos: number) {
   const after = text.indexOf("\n", pos);
   const near = after < 0 ? text.lastIndexOf("\n", pos - 1) : after;
   return text[near - 1] === "\r" ? "\r\n" : "\n";
 }
-/** Extends the removals that would leave an empty line, so that they remove the line. */
-function wholeLines(text: string, edits: readonly TextEdit[], removals: ReadonlySet<TextEdit>) {
+/** Joins removals on one line or on lines that follow. The text of a removal is its comments. */
+function joined(text: string, edits: readonly TextEdit[], removals: ReadonlySet<TextEdit>) {
+  const result: { edit: TextEdit; isRemoval: boolean }[] = [];
+  for (const edit of edits) {
+    const last = result.at(-1),
+      isRemoval = removals.has(edit);
+    const between = last && text.slice(last.edit.end, edit.start);
+    const isNear = last && last.edit.end <= edit.start && !/\S|\n\s*\n/.test(between ?? "");
+    if (isNear && last.isRemoval && isRemoval && !last.edit.text && !edit.text)
+      last.edit = { ...last.edit, end: edit.end };
+    else result.push({ edit, isRemoval });
+  }
+  return result;
+}
+/** Extends removals, so that they leave no empty line and no spaces at an end of a line. */
+function trimmed(text: string, edits: readonly TextEdit[], removals: ReadonlySet<TextEdit>) {
   const result: TextEdit[] = [];
-  for (let i = 0; i < edits.length;) {
-    const group = edits.slice(i, ++i);
-    for (let next = edits[i]; next; next = edits[++i]) {
-      const last = group.at(-1);
-      if (!last || !removals.has(last) || !removals.has(next) || next.start < last.end) break;
-      if (/\S|\n/.test(text.slice(last.end, next.start))) break;
-      group.push(next);
+  const all = joined(text, edits, removals);
+  for (const [i, { edit, isRemoval }] of all.entries()) {
+    const previous = result.at(-1),
+      next = all[i + 1]?.edit;
+    if (!isRemoval) {
+      result.push(edit);
+      continue;
     }
-    const [first] = group,
-      last = group.at(-1);
-    if (!first || !last) break;
-    const start = text.lastIndexOf("\n", first.start - 1) + 1,
-      feed = text.indexOf("\n", last.end),
-      end = feed + 1;
-    const alone =
-      removals.has(first) &&
-      feed >= 0 &&
-      !/\S/.test(text.slice(start, first.start) + text.slice(last.end, end)) &&
-      (result.at(-1)?.end ?? 0) <= start;
-    if (alone) result.push({ ...first, start, end });
-    else result.push(...group);
+    const first = Math.max(text.lastIndexOf("\n", edit.start - 1) + 1, previous?.end ?? 0),
+      feed = text.indexOf("\n", edit.end) + 1 || text.length,
+      stop = Math.min(feed, next?.start ?? feed);
+    const start = edit.start - (/[ \t]*$/.exec(text.slice(first, edit.start))?.[0].length ?? 0),
+      end = edit.end + (/^[ \t]*/.exec(text.slice(edit.end, stop))?.[0].length ?? 0);
+    const endsLine = !text.slice(edit.end, feed).trim(),
+      isBeforeLine = next?.start === edit.end && /^\r?\n/.test(next.text);
+    const isAfterLine = previous?.end === edit.start && /\n[ \t]*$/.test(previous.text),
+      startsLine = isAfterLine || start === 0 || text[start - 1] === "\n";
+    if (edit.text) {
+      // Another edit at the end of a line comment needs the line end.
+      const isLast = endsLine && (isBeforeLine || next?.start !== edit.end);
+      result.push(isLast ? { ...edit, end, text: edit.text.trimEnd() } : edit);
+    } else if (startsLine && endsLine) {
+      // The line goes with the line end before or after it, whichever no other edit has.
+      if (isAfterLine) result[result.length - 1] = { ...previous, text: previous.text.trimEnd() };
+      const before =
+        start - (/\r?\n$/.exec(text.slice(Math.max(0, start - 2), start))?.[0].length ?? 0);
+      if (isAfterLine) result.push({ ...edit, end });
+      else if (isBeforeLine && before >= (previous?.end ?? 0))
+        result.push({ ...edit, start: before });
+      else result.push({ ...edit, start, end: stop === feed ? feed : end });
+    } else if (startsLine) result.push({ ...edit, end });
+    else result.push(endsLine ? { ...edit, start } : edit);
   }
   return result;
 }
@@ -75,8 +117,9 @@ const assignmentKey = (property: string, target = "") => target + "->" + propert
 function declaredComponents(documents: Iterable<SourceDocument>) {
   const declared = new Map<string, Set<string>>();
   for (const document of documents)
-    for (const node of walkSyntax(document)) {
-      if (node.kind !== "property") continue;
+    for (const { index } of document.text.matchAll(/\bproperty\b/gu)) {
+      const node = pathAt(document, index).at(-1);
+      if (node?.kind !== "property" || node.range.start !== index) continue;
       const known = declared.get(node.name) ?? new Set();
       for (const component of node.components) known.add(component);
       declared.set(node.name, known);
@@ -87,6 +130,15 @@ export class Changes {
   private readonly assigned = new Map<readonly SyntaxNode[], Map<string, AssignmentNode[]>>();
   private components?: ReadonlyMap<string, ReadonlySet<string>>;
   readonly edits: TextEdit[] = [];
+  /** The new assignments of each body, whose places depend on each other. */
+  readonly added = new Map<SyntaxNode, Assignment[]>();
+  readonly renames: Rename[] = [];
+  /** The new statements at the end of each body, or of a document. */
+  readonly appended = new Map<SyntaxNode | SourceDocument, Appended>();
+  /** The statement of each instance that a command deletes. */
+  readonly lists = new Map<SyntaxNode, InstanceList>();
+  /** One step of indentation in each document. */
+  private readonly steps = new Map<string, string>();
   private readonly removals = new Set<TextEdit>();
   readonly diagnostics: Diagnostic[] = [];
   readonly documents: Map<string, SourceDocument>;
@@ -158,32 +210,26 @@ export class Changes {
     this.edits.push({ ...range, text: saved + text });
     return ok(undefined);
   }
+  assign(parent: SyntaxNode, assignment: Assignment) {
+    const known = this.added.get(parent);
+    if (known) known.push(assignment);
+    else this.added.set(parent, [assignment]);
+  }
+  /** The indentation of the statements in a body. */
+  innerIndentation({ id, text }: SourceDocument, parent: SyntaxNode) {
+    const own = indentation(text, parent.range.start),
+      first = parent.children[0];
+    const inner = first ? indentation(text, first.range.start) : "";
+    if (inner.length > own.length) return inner;
+    const step = this.steps.get(id) ?? /^[ \t]+(?=[^\s*])/mu.exec(text)?.[0] ?? "    ";
+    this.steps.set(id, step);
+    return own + step;
+  }
   removeStatement(range: SourceRange): Outcome {
     const removed = this.add(range, "", true),
       edit = this.edits.at(-1);
-    if (removed.ok && edit?.text === "") this.removals.add(edit);
+    if (removed.ok && edit) this.removals.add(edit);
     return removed;
-  }
-  insert(
-    doc: SourceDocument,
-    statement: readonly string[],
-    parent?: SyntaxNode,
-    before?: number,
-  ): Outcome {
-    const pos = before ?? parent?.bodyRange?.end ?? doc.text.length;
-    const endline = newline(doc.text, pos);
-    const pad = parent ? indentation(doc.text, parent.range.start) : "";
-    const sibling = parent?.children[0];
-    const adjacent = sibling ? indentation(doc.text, sibling.range.start) : "";
-    let indent = adjacent.length > pad.length ? adjacent : pad + "    ";
-    if (!parent) indent = "";
-    if (before !== undefined) indent = indentation(doc.text, pos);
-    const lines = statement.join(endline + indent);
-    const joins = before === undefined ? /[^\n]/ : /\w/;
-    const prefix = joins.test(doc.text[pos - 1] ?? "") ? endline : "";
-    const formatted =
-      prefix + (before === undefined ? indent + lines + endline + pad : lines + endline + indent);
-    return this.add({ documentId: doc.id, start: pos, end: pos }, formatted);
   }
   finish(): Outcome<TextEdit[]> {
     const result: TextEdit[] = [];
@@ -191,7 +237,7 @@ export class Changes {
       const sorted = this.edits
         .filter((e) => e.documentId === doc.id)
         .sort((a, b) => a.start - b.start || a.end - b.end);
-      const local = wholeLines(doc.text, sorted, this.removals);
+      const local = trimmed(doc.text, sorted, this.removals);
       let offset = 0,
         text = "";
       for (const e of local) {
@@ -200,7 +246,10 @@ export class Changes {
         if (adjoins && prev.end === e.start) {
           result[result.length - 1] = { ...e, text: prev.text + e.text };
         } else if (e.start < offset || adjoins) {
-          return failure("conflicting-edits", "Commands edit overlapping source ranges.");
+          const places = [prev, e].flatMap((edit) =>
+            edit ? [{ documentId: doc.id, start: edit.start, end: edit.end }] : [],
+          );
+          return failure("conflicting-edits", "Commands edit overlapping source ranges.", places);
         } else result.push(e);
         text += doc.text.slice(offset, e.start) + e.text;
         offset = e.end;

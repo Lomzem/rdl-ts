@@ -6,6 +6,8 @@ import type { Project } from "../project/index.js";
 export interface EditError {
   readonly code: string;
   readonly message: string;
+  /** The places in the source that are the reason, for example the names that a rename misses. */
+  readonly ranges?: readonly SourceRange[];
 }
 export interface TextEdit extends SourceRange {
   readonly text: string;
@@ -32,21 +34,43 @@ export interface InstanceSpec {
   readonly external?: boolean;
   readonly range?: { readonly msb: string; readonly lsb: string };
 }
+/**
+ * A part after the name of an instance. Only a field has a `reset`, and only a component with an
+ * address has the others.
+ */
+export type InstancePart = "reset" | "address" | "stride" | "alignment";
+/** The place of a new statement: beside another one, or else after the last one of the parent. */
+export type InsertPlace =
+  | { readonly before?: SyntaxNode; readonly after?: undefined }
+  | { readonly before?: undefined; readonly after: SyntaxNode };
 export type EditCommand =
   | {
       readonly kind: "replaceExpression";
       readonly target: SyntaxNode;
       readonly expression: string;
+      /**
+       * Absent for the value of an assignment or an enumeration member. If an instance does not have
+       * an `InstancePart`, the command adds it.
+       */
       readonly slot?:
-        | "expression"
-        | "address"
-        | "stride"
-        | "alignment"
+        | InstancePart
         | { readonly dimension: number }
         | "msb"
         | "lsb"
         | { readonly parameter: string }
         | { readonly argument: string };
+    }
+  | {
+      readonly kind: "removeExpression";
+      readonly target: SyntaxNode;
+      readonly slot: InstancePart;
+    }
+  | {
+      /** For an instance of a field, with or without a range or a width. */
+      readonly kind: "setBitRange";
+      readonly target: SyntaxNode;
+      readonly msb: string;
+      readonly lsb: string;
     }
   | {
       readonly kind: "setProperty";
@@ -74,20 +98,18 @@ export type EditCommand =
       readonly name: string;
       readonly partial?: boolean;
     }
-  | {
+  | (InsertPlace & {
       readonly kind: "insertComponent";
       readonly documentId: string;
       readonly parent?: SyntaxNode;
       readonly component: ComponentSpec;
-      readonly before?: SyntaxNode;
-    }
-  | {
+    })
+  | (InsertPlace & {
       readonly kind: "insertInstance";
       readonly documentId: string;
       readonly parent?: SyntaxNode;
-      readonly before?: SyntaxNode;
       readonly instance: InstanceSpec;
-    }
+    })
   | {
       readonly kind: "createDocument";
       readonly documentId: string;

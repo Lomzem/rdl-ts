@@ -1,6 +1,6 @@
 {
   "name": "@lomzem/rdl",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Source-preserving SystemRDL analysis and editing",
   "bin": {
     "rdl-diff": "./dist/rdl-diff.js"

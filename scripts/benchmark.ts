@@ -4,7 +4,7 @@ import { compile, openSource, type Analysis, type Project } from "../src/index.j
 const median = (values: readonly number[]) =>
   [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? NaN;
 function check(analysis: Analysis, count: number) {
-  assert(analysis.status === "valid", JSON.stringify(analysis.diagnostics));
+  assert(analysis.status === "valid", Bun.inspect(analysis.diagnostics));
   assert.equal([...analysis.map.registers()].length, count);
 }
 function report(what: string, times: readonly number[]) {

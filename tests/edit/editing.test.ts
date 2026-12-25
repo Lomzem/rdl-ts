@@ -41,7 +41,7 @@ function target(p: Project, name: string, kind?: SyntaxNode["kind"]) {
 }
 function instance(p: Project, path: string) {
   const a = unwrap(p.analyze("default"));
-  assert(a.status === "valid", JSON.stringify(a.diagnostics));
+  assert(a.status === "valid", Bun.inspect(a.diagnostics));
   const i = a.map.find(path);
   assert(i, path);
   return i;
@@ -207,6 +207,37 @@ test("rename follows hierarchical references through comments and preserves layo
     after: { address: 0n },
   });
 });
+test.each([
+  ["R r1, r2;", "r1", ["r1", "r2 4 0"]],
+  ["R r1, r2;", "r2", ["r2"]],
+  ["R r1 @0, r2 @4;", "r1", ["r1"]],
+  ["R r1, r2, r3;", "r1", ["r1", "r2 4 0", "r3 8 4"]],
+  ["R r1, r2, r3;", "r1 r3", ["r1", "r2 4 0", "r3"]],
+  ["external R r1, r2, r3;", "r1 r2", ["r1", "r2", "r3 8 0"]],
+  ["reg {field {} f;} r1, r2;", "r1", ["r1", "r2 4 0"]],
+  ["R r1; R r2; R r3;", "r2", ["r2", "r3 8 4"]],
+])("a delete from %j of %s keeps the others", (body, names, expected) => {
+  const p = project(`reg R {field {} f;};addrmap top {${body}R last @0x100;};`);
+  const deleted = names.split(" ");
+  const c = unwrap(
+    prepare(
+      p,
+      deleted.map((name) => ({ kind: "delete", target: target(p, name) })),
+    ),
+  );
+  const changes = c.layoutChanges
+    .filter(({ path }) => /^top\.r\d$/.test(path))
+    .map(({ path, before, after }) => [path.slice(4), after && before?.address, after?.address]);
+  expect(changes.map((x) => x.filter((v) => v !== undefined).join(" ")).sort()).toEqual(expected);
+});
+test("a renamed instance of a list stays the same instance", () => {
+  const p = project("reg R {field {} f;};addrmap top {R a, b;};");
+  const c = unwrap(prepare(p, [{ kind: "rename", target: target(p, "b"), name: "c" }]));
+  expect(c.layoutChanges.map(({ path, previousPath }) => [previousPath, path])).toEqual([
+    ["top.b", "top.c"],
+    ["top.b.f", "top.c.f"],
+  ]);
+});
 test("delete and recreate the same path reports removal and addition separately", () => {
   const p = project("addrmap top { reg { field {} f; } a; };");
   const c = unwrap(
@@ -242,13 +273,12 @@ test("inactive uses require an explicit partial rename", () => {
   expect(c.diagnostics.map((d) => d.code)).toContain("partial-rename");
   expect(text(unwrap(apply(p, c)))).toBe(source.replaceAll("Word", "Data") + inactive);
 });
-test("inactive UDP assignments prevent a complete rename", () => {
-  const p = project(
-    'property note { type=string; component=field; };\naddrmap top { reg { field {\n`ifdef OFF\nnote = "inactive";\n`endif\n} f; } a; };',
-  );
-  expect(
-    prepare(p, [{ kind: "rename", target: target(p, "note"), name: "annotation" }]),
-  ).toMatchObject({ error: { code: "incomplete-rename" } });
+test("a rename of a property includes inactive text", () => {
+  const original =
+    'property note { type=string; component=field; };\naddrmap top { reg { field {\n`ifdef OFF\nnote = "inactive note";\n`endif\n} f; } a; };';
+  const p = project(original);
+  const c = unwrap(prepare(p, [{ kind: "rename", target: target(p, "note"), name: "annotation" }]));
+  expect(text(unwrap(apply(p, c)))).toBe(original.replaceAll("note ", "annotation "));
 });
 test("read-only references block a complete rename atomically", () => {
   const files = [
@@ -269,13 +299,14 @@ test("configuration values and top selections require partial rename", () => {
       configurations: [{ id: "c", roots: ["main"], top: "top", parameters: { MODE: "E::A" } }],
     }),
   );
-  for (const name of ["E", "top"]) {
+  for (const [name, use] of [
+    ["E", "the parameter 'MODE' of configuration 'c'"],
+    ["top", "the top of configuration 'c'"],
+  ] as const) {
     const c = { kind: "rename", target: target(p, name), name: "Renamed" } as const;
     expect(prepare(p, [c])).toMatchObject({ error: { code: "incomplete-rename" } });
     const candidate = unwrap(prepare(p, [{ ...c, partial: true }]));
-    expect(candidate.diagnostics.find((d) => d.code === "partial-rename")?.message).toContain(
-      "configuration.top",
-    );
+    expect(candidate.diagnostics.find((d) => d.code === "partial-rename")?.message).toContain(use);
     expect(apply(p, candidate).ok).toBe(false);
     expect(text(unwrap(apply(p, candidate, "draft")))).toBe(
       original.replaceAll(new RegExp("\\b" + name + "\\b", "g"), "Renamed"),
@@ -427,6 +458,14 @@ test("read-only and overlapping edits fail atomically", () => {
   expect(prepare(q, [command, { ...command, expression: "5" }])).toMatchObject({
     error: { code: "conflicting-edits" },
   });
+  const word = target(q, "Word");
+  const both = prepare(q, [{ kind: "delete", target: word }, command]);
+  assert(!both.ok);
+  const { start } = target(q, "data").range;
+  expect(both.error.ranges).toMatchObject([
+    { documentId: "main", start: 0, end: register.length - 1 },
+    { documentId: "main", start: start + 5, end: start + 6 },
+  ]);
   expect(text(q)).toBe(source);
 });
 test("malformed nested input, recursive specs, positional arguments, and UDP injection return errors", () => {
@@ -442,6 +481,8 @@ test("malformed nested input, recursive specs, positional arguments, and UDP inj
   const bad: unknown[] = [
     null,
     { kind: "setInstanceProperty" },
+    { kind: "removeExpression", target: target(p, "ctrl"), slot: "msb" },
+    { kind: "setBitRange", target: target(p, "data"), msb: "7" },
     { kind: "declareProperty", documentId: "main" },
     { kind: "createDocument", documentId: "new", components: {} },
     { kind: "createDocument", documentId: "new", components: [recursive] },
@@ -608,7 +649,7 @@ test.each(["a", "b"])("deleting %s preserves its comma-list sibling", (name) => 
 test("deleting a sole inline instance removes only anonymous declarations and retains comments", () => {
   for (const [body, expected] of [
     ["reg { /* inside */ field {} f; } a;", "/* inside */\n"],
-    ["reg R { field {} f; } a;", "reg R { field {} f; } ;"],
+    ["reg R { field {} f; } a;", "reg R { field {} f; };"],
   ] as const) {
     const original = "// before\naddrmap top { " + body + " }; // after\n";
     const p = project(original);
@@ -633,6 +674,20 @@ test("duplicating a definition retains the original and omits its comments and i
   expect(text(next)).toBe(original.replace("a,b;", "a,b;\nreg S {   field {} f; };"));
 });
 
+test.each([
+  ["external reg R {field {} f;} a;", "reg R2 {field {} f;};"],
+  ["internal /* here */ reg R {field {} f;} a;", "reg R2 {field {} f;};"],
+  ["reg R {field {} f;} external a;", "reg R2 {field {} f;};"],
+  ["external R a;", "external R a2;"],
+])("the copy of %j has its place and no rest of the instances", (statement, copy) => {
+  const source = (body: string) => `reg R {field {} f;};\r\naddrmap top {\r\n  ${body}\r\n};`;
+  const p = project(source(statement));
+  const parent = target(p, "top", "component");
+  const node = [...walkSyntax(parent.children)].find((n) => "name" in n && n.name);
+  assert(node && "name" in node);
+  const next = save(p, [{ kind: "duplicate", target: node, name: `${node.name}2` }]);
+  expect(text(next)).toBe(source(`${statement}\r\n  ${copy}`));
+});
 test("declaring a property preserves the existing file and emits a parsed declaration", () => {
   const original = "// keep\r\n";
   const p = project(original);
@@ -730,9 +785,9 @@ test.each(
       ['    name = "x";', []],
       ['\t  name = "x"; \t', []],
       ['    name = "x"; desc = "y";', []],
-      ['    name = "x"; // keep', ["     // keep"]],
-      ['    /* keep */ name = "x";', ["    /* keep */ "]],
-      ['    name = "x"; reg { field {} f; } b;', ["     reg { field {} f; } b;"]],
+      ['    name = "x"; // keep', ["    // keep"]],
+      ['    /* keep */ name = "x";', ["    /* keep */"]],
+      ['    name = "x"; reg { field {} f; } b;', ["    reg { field {} f; } b;"]],
       ["    name =", '        "x";', []],
     ].map((lines) => ({ eol, before: lines.slice(0, -1), after: lines.at(-1) ?? [] })),
   ),
@@ -828,21 +883,6 @@ test("a nested instance with the selected top name can be renamed independently"
   const next = save(p, [{ kind: "rename", target: target(p, "top", "instance"), name: "data" }]);
   expect(text(next)).toBe(original.replace("field {} top", "field {} data"));
 });
-test("inserting another statement cannot split an instance list", () => {
-  const p = project(register + "addrmap top {Word a,b;};");
-  expect(
-    prepare(p, [
-      {
-        kind: "insertInstance",
-        documentId: "main",
-        parent: target(p, "top"),
-        before: target(p, "b"),
-        instance: { kind: "instance", type: "Word", name: "c" },
-      },
-    ]),
-  ).toMatchObject({ error: { code: "invalid-anchor" } });
-});
-
 test("renaming an enum keeps a field with the same name", () => {
   const p = project(
     "enum state {busy=1;};addrmap top {reg {field {encode=state;reset=2'(state::busy);} state[1:0];} ctrl;};",

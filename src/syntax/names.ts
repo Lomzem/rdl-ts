@@ -2,6 +2,11 @@ import { KEYWORDS, Kind, kindOf, tokenize } from "./lexer.js";
 import { CLOSE, LPAREN, OPEN, RPAREN, components, definitions } from "./reader.js";
 
 const keywords: ReadonlySet<string> = new Set(KEYWORDS);
+/** The keywords that are also properties (B.8). */
+const properties = new Set(["sw", "hw", "rclr", "rset", "woclr", "woset", "encode"]);
+/** Whether a text can be the name of a new declaration without an escape. */
+export const isName = (text: string) => /^[A-Za-z_]\w*$/.test(text) && !keywords.has(text);
+export const isPropertyName = (text: string) => isName(text) || properties.has(text);
 /** The offset after the last character before an offset that does not match. */
 function skip(text: string, offset: number, pattern: RegExp) {
   let end = offset;

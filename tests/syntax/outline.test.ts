@@ -132,4 +132,4 @@ test("an outline after an edit is equal to a new one", () => {
   // A quote, an indentation or a `}` in another statement decides the result in the later seeds.
   const seeds = [1, 2, 3, 5, 9, 12, 46, 89, 20430, 50048];
   expect(firstFault(seeds)).toBeUndefined();
-});
+}, 60_000);

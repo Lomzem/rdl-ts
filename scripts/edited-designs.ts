@@ -93,7 +93,9 @@ const declarations: Readonly<Record<string, readonly string[]>> = {
     "addrmap top #(longint P=`W) {",
   ],
 };
-const faulty = /Unknown|x=1;y=1|N\) \{|N=0|before|\} [ab];|addrmap top \{RC/;
+const faulty = /Unknown|x=1;y=1|N\) \{|N=0|before|addrmap top \{RC/;
+/** A register outside the top makes each analysis a new one. */
+const outside = /\} [ab];/;
 type Kind = keyof ReturnType<EditedDesign["statements"]>;
 /** Kinds of statement that can change the results of each other. */
 const themes: readonly (readonly Kind[])[] = [
@@ -164,9 +166,12 @@ export class EditedDesign extends Random {
   private readonly broken: { readonly line: Line; readonly text: string }[] = [];
   /** Whether malformed statements hold several declarations, which few edits repair. */
   private readonly isJoined: boolean;
+  /** An edit far from the start of a text reads only a part of the text before it. */
+  private readonly padding: string;
   constructor(seed: number) {
     super(seed);
     this.isJoined = seed % 11 === 5;
+    this.padding = seed % 2 ? "" : `/*${" padding".repeat(150)} */\n`;
     const all = [...new Set(themes.flat())];
     const extra = Array.from({ length: this.below(3) }, () => this.one(all));
     this.kinds = [...(themes[seed % themes.length] ?? []), ...extra];
@@ -185,7 +190,7 @@ export class EditedDesign extends Random {
   get input(): ProjectInput {
     const { limits, parameters, selected } = this;
     const join = (lines: readonly Line[]) => lines.map(({ text }) => `${text}\n`).join("");
-    const text = `${join([...this.root, this.head, ...this.top])}};\n${this.tail.text}\n`;
+    const text = `${this.padding}${join([...this.root, this.head, ...this.top])}};\n${this.tail.text}\n`;
     const includes = [{ from: "main", to: "types", request: "types" }];
     return {
       files: [
@@ -263,8 +268,7 @@ export class EditedDesign extends Random {
   private join() {
     const { root, top } = this,
       lines = this.chance(4) ? top : root;
-    // A register outside the top would make each analysis a new one.
-    for (const line of root) line.text = line.text.replace(/\} [ab];/, "};");
+    for (const line of root) line.text = line.text.replace(outside, "};");
     for (let i = 0; i < 4; i++) top.push({ text: `reg {field {} f;} k${i};` });
     const text = this.one(UNENDED) + this.one(FAULTS);
     lines.splice(this.below(lines.length), 0, { text });
@@ -284,7 +288,9 @@ export class EditedDesign extends Random {
   }
   private declaration(name: string): Line {
     const text = this.one(declarations[name] ?? []);
-    return faulty.test(text) && !this.chance(3) ? this.declaration(name) : { name, text };
+    const isRare =
+      (faulty.test(text) && !this.chance(3)) || (outside.test(text) && !this.chance(12));
+    return isRare ? this.declaration(name) : { name, text };
   }
   /** An instance of the top. If there is none, the name of nothing. */
   private known(...types: string[]) {

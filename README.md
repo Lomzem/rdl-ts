@@ -3,7 +3,7 @@
 Parse, analyze, edit, and export SystemRDL 2.0 in browsers or Node.js 22 and later. The API is synchronous. Your application supplies source strings and saves the resulting files.
 
 ```sh
-npm install https://github.com/Lomzem/rdl-ts/releases/download/v0.1.0/lomzem-rdl-0.1.0.tgz
+npm install https://github.com/Lomzem/rdl-ts/releases/download/v0.2.0/lomzem-rdl-0.2.0.tgz
 ```
 
 `bun add` accepts the same URL. The package is not in the npm registry.
@@ -43,8 +43,10 @@ A warning with a code that ends in `.tool-dependent` shows where another tool ca
 - `address.tool-dependent`: an address or a size, or a design that `systemrdl-compiler` refuses because of one. There is one exception without a warning: the size of a component that ends with an array whose stride is larger than its element, if no address changes with it.
 - `alias.tool-dependent`: an alias that `systemrdl-compiler` refuses.
 - `field.tool-dependent`: the bits of a field.
-- `property.tool-dependent`: the value of a property, or a property that `systemrdl-compiler` refuses beside another one.
+- `property.tool-dependent`: the value of a property, or a property that `systemrdl-compiler` refuses where it stands.
 - `type.tool-dependent`: a type name that an anonymous component also has.
+
+If such a warning is about the place of an instance, its `toolDifference` gives the path of the first instance that `systemrdl-compiler` puts at another place, and both values. `toolPlaces` of the analysis lists every instance with another place. Addresses in both are of type `bigint`, which `JSON.stringify` refuses, but `postMessage` accepts.
 
 ## Analyze a text again after each change
 
@@ -109,6 +111,20 @@ if (opened.ok) {
 ```
 
 For a single source string, use `openSource(text)` and `project.analyze("default")`. For multiple files, give each configuration its ordered roots and include bindings. Use syntax nodes from `project.documents` for source edits. For dynamic overrides, pass an instance from the project's analysis map to `setInstanceProperty`.
+
+The commands are:
+
+- `insertComponent` and `insertInstance` add a statement `before` or `after` another one, or at the end of the `parent` or the file.
+- `delete`, `duplicate`, and `rename` change a declaration or an instance.
+- `replaceExpression` changes a value, a dimension, a parameter, an argument, or a `slot` of an instance: `reset`, `address`, `stride`, or `alignment`. If the instance does not have the slot, the command adds it. `removeExpression` removes it.
+- `setBitRange` sets the bits of a field.
+- `setProperty` and `removeProperty` change an assignment in the body of a component. `setInstanceProperty` and `removeInstanceProperty` change the dynamic assignment to one instance.
+- `declareProperty` and `editPropertyDeclaration` change the declaration of a user-defined property.
+- `createDocument` adds a file.
+
+There is no command for a move. To move a statement, use `delete` and an insertion in the same group. `layoutChanges` then gives a removal and an addition.
+
+`candidate.layoutChanges` lists each instance that gets another address or size, also one that only moves because the statement before it is new or gone. If a refusal has a place in the source, `ranges` of the error gives it, for example the names that a `rename` cannot decide. With `partial: true`, `rename` leaves these names as they are and gives a warning for each one.
 
 By default, `prepare` analyzes every configuration. To select a subset, pass `{ mode: "configured", configurations: ["device"] }`. Run any application checks on `candidate.analyses` before calling `apply`. Checked application requires every selected analysis to be valid. Use `apply(project, candidate, "draft")` to accept incomplete or invalid results or a preview prepared with `{ mode: "sourceOnly" }`.
 

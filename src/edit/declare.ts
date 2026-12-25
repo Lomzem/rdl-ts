@@ -1,6 +1,7 @@
 import { ok } from "../source/index.js";
 import { userTypesOf, type ExternalProperty } from "../elaborate/index.js";
 import type { SourceDocument } from "../project/index.js";
+import { append, insertBefore } from "./insertion.js";
 import { failure, type Changes, type Outcome } from "./changes.js";
 import { declaration } from "./render.js";
 import type { ComponentSpec, InstanceSpec } from "./types.js";
@@ -13,8 +14,9 @@ export function declare(changes: Changes, doc: SourceDocument, p: ExternalProper
       "No place in this document has all types of the property in every configuration.",
     );
   changes.declared.set(p.name, { property: p, place: { documentId: doc.id, offset } });
-  const before = offset === doc.text.length ? undefined : offset;
-  return changes.insert(doc, [declaration(p)], undefined, before);
+  const lines = [declaration(p)];
+  if (offset === doc.text.length) return append(changes, doc, lines);
+  return insertBefore(changes, doc, lines, offset);
 }
 function propertiesOf(spec: ComponentSpec | InstanceSpec): string[] {
   if (spec.kind === "instance") return [];

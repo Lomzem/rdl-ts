@@ -73,14 +73,50 @@ export function mapDifference(
     return name && new RegExp(`\\b${name}\\s*\\[[^;]*\\+=`, "u").test(text);
   });
   if (given) return `The source gives another ${given}.`;
-  const warned = report.diagnostics.flatMap(({ code, message }) => {
-    const [, what, child, later = "0"] =
-      /^The (\w+) of '(\w+)' .*?gives \S+\.(?: (\d+) later .*)?$/.exec(message) ?? [];
-    return /^(?:address|field)\.tool-dependent$/.test(code)
-      ? `${what} of ${child}, then ${later}`
-      : [];
+  const warned = report.diagnostics.flatMap(({ message, toolDifference }) => {
+    if (toolDifference?.other === undefined) return [];
+    const { path, what, own, other } = toolDifference;
+    const [here, there] = [own, other].map((value) =>
+      typeof value === "bigint" ? `0x${value.toString(16)}` : `[${value.msb}:${value.lsb}]`,
+    );
+    const name = path.slice(path.lastIndexOf(".") + 1),
+      [, later = "0"] = / (\d+) later /.exec(message) ?? [];
+    if (
+      !message.startsWith(
+        `The ${what} of '${name}' is ${here}, but systemrdl-compiler gives ${there}.`,
+      )
+    )
+      return `another message for ${path}`;
+    return `${what} of ${name}, then ${later}`;
   });
-  return firstDifference(new Set(warned), new Set(moved));
+  return (
+    firstDifference(new Set(warned), new Set(moved)) ??
+    firstDifference(placesIn(report), placesOf(report.map.roots, expected))
+  );
+}
+const placesIn = ({ toolPlaces }: Extract<Analysis, { status: "valid" }>) =>
+  new Set(
+    toolPlaces.map((place) => {
+      const values = "address" in place ? [place.address, place.stride] : [place.lsb, place.msb];
+      return `${place.instance.path} ${values.join(" ")}`;
+    }),
+  );
+/** The places in the reference that differ. In an array with another stride, all elements count. */
+function placesOf(roots: readonly Instance[], expected: readonly Row[]) {
+  const other = new Map(expected.map((record) => [record.path, record]));
+  const places = new Set<string>();
+  function visit(node: Instance, isSpread: boolean) {
+    const { address, stride, lsb, msb } = other.get(node.path) ?? {};
+    if (node.kind === "field" && (String(node.lsb) !== lsb || String(node.msb) !== msb))
+      places.add(`${node.path} ${lsb} ${msb}`);
+    if (!("address" in node)) return;
+    const isOther = node.dimensions.length > 0 && String(node.stride) !== stride;
+    if (isSpread || isOther || String(node.address) !== address)
+      places.add(`${node.path} ${address} ${stride ?? ""}`);
+    for (const child of node.children) visit(child, isSpread || isOther);
+  }
+  for (const root of roots) visit(root, false);
+  return places;
 }
 /** What is wrong with the result for a design in which a component can be in the space of an array. */
 export function gapFault(report: Analysis, reference: Reference, text: string) {
@@ -93,6 +129,15 @@ export function gapFault(report: Analysis, reference: Reference, text: string) {
   );
   if (reference.accepted) return refused?.message ?? mapDifference(report, reference.records, text);
   if (!refused) return `Accepted without a warning. Reference: ${reference.errors[0]}`;
+}
+/** What is wrong with the result for a design with unusual properties, apart from the map. */
+export function refusalFault({ diagnostics }: Analysis, reference: Reference) {
+  const error = diagnostics.find(({ severity }) => severity === "error"),
+    refused = diagnostics.find(({ message }) =>
+      /^systemrdl-compiler (?:refuse|reject)s/.test(message),
+    );
+  if (reference.accepted) return (error ?? refused)?.message;
+  if (!error && !refused) return `Accepted without a warning. Reference: ${reference.errors[0]}`;
 }
 /**
  * What is wrong with the result for a design that repeats a few names. The reference also refuses

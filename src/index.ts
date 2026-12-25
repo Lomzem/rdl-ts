@@ -7,6 +7,8 @@ export type {
   SourceProvenance,
   Diagnostic,
   DiagnosticSeverity,
+  BitPosition,
+  ToolDifference,
   CoverageGap,
   ComponentKind,
   Limits,
@@ -66,6 +68,7 @@ export type {
   StringValue,
   StructValue,
   SymbolReference,
+  ToolPlace,
   TopSelection,
 } from "./map/index.js";
 export type { Configuration, ExternalProperty } from "./elaborate/index.js";
