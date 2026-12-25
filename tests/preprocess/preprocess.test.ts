@@ -133,7 +133,7 @@ describe("captured source preprocessing", () => {
       ];
       for (const result of bombs) {
         expect(result.gaps.map((gap) => gap.code)).toEqual(["expansion-limit"]);
-        expect(unit(result).text.length).toBeLessThanOrEqual(2_000_000 + line.length);
+        expect(unit(result).text.length).toBeLessThanOrEqual(1_000_000 + line.length);
       }
     }
   });
@@ -152,7 +152,7 @@ describe("captured source preprocessing", () => {
     const call = `\`M3(${field.repeat(10)})\n`;
     const nested =
       "`define M0(x) x\n`define M1(x) `M0(x)\n`define M2(x) `M1(x)\n`define M3(x) `M2(x)\n";
-    expect(run(nested + call.repeat(5_000)).complete).toBe(true);
+    expect(run(nested + call.repeat(3_000)).complete).toBe(true);
   });
   test("a guarded header can be large and included by many files", () => {
     const line = 'reg c_t { name = "Common"; field { sw = rw; } value[31:0]; }; // text\n';
@@ -177,14 +177,24 @@ describe("captured source preprocessing", () => {
       expect(result.gaps).toEqual([]);
     }
   });
-  // In the next two tests, quadratic work exceeds the time limit of a test.
+  // In the next three tests, quadratic work exceeds the time limit of a test.
   test("reads a long macro definition once", () => {
     const count = 150_000;
     const result = run("`define F(a) " + "a##b \\\n".repeat(count) + "\n`F(x)");
     expect(result.gaps).toEqual([]);
     expect(unit(result).text.match(/xb/g)?.length).toBe(count);
   });
+  test("reads a long macro parameter list once", () => {
+    const names = Array.from({ length: 100_000 }, (_, i) => "p" + i);
+    const result = run(`\`define F(${names.join()}) p0 p99999\n\`F(a${",b".repeat(99_999)})`);
+    expect(result.gaps).toEqual([]);
+    expect(unit(result).text.trim()).toBe("a b");
+  });
   test.each([
+    [
+      "spaces that pastes remove",
+      `\`define P(x) ${"x##".repeat(4_000)}a\n\`P(<%%>${" ".repeat(100_000)}<%%>)`,
+    ],
     [
       "errors in a macro body that macros build",
       "`define MK(x) `define F(a,b) x\n" +

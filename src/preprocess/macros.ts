@@ -16,14 +16,14 @@ export type Report = (
 ) => void;
 export interface Macro {
   body: string;
-  parameters?: string[];
-  defaults?: (string | undefined)[];
+  /** The default of each parameter. */
+  parameters?: Map<string, string | undefined>;
   source?: SourceRange;
 }
 export function substitute(
   body: string,
-  values: ReadonlyMap<string, string>,
-  limit: number,
+  valueOf: (parameter: string) => string | undefined,
+  fits: (length: number) => boolean,
 ): string | undefined {
   let out = "";
   // A paste removes the space before it. Text that ends with it must not be read again to do that.
@@ -38,7 +38,7 @@ export function substitute(
   };
   let stringify = false;
   for (let i = 0; i < body.length;) {
-    if (out.length + space.length > limit) return undefined;
+    if (!fits(out.length + space.length)) return undefined;
     if (body.startsWith('`\\`"', i)) {
       add('\\"');
       i += 4;
@@ -85,14 +85,15 @@ export function substitute(
     if (body[i] === "#") {
       const start = afterSpace(body, i + 1);
       const parameter = identifierAt(body, start);
-      if (values.has(parameter)) {
-        add(JSON.stringify(values.get(parameter)));
+      const value = valueOf(parameter);
+      if (value !== undefined) {
+        add(JSON.stringify(value));
         i = start + parameter.length;
         continue;
       }
     }
     const token = identifierAt(body, i) || body.charAt(i);
-    add(values.get(token) ?? token);
+    add(valueOf(token) ?? token);
     i += token.length;
   }
   return out + space;
@@ -107,8 +108,7 @@ export function defineMacro(
   if (!definition?.[1]) return report("macro-definition", "Expected a macro name.", location);
   const macroName = definition[1];
   let offset = definition[0].length;
-  let parameters: string[] | undefined;
-  let defaults: (string | undefined)[] | undefined;
+  let parameters: Map<string, string | undefined> | undefined;
   if (raw[offset] === "(") {
     const args = scanMacroArguments(raw, offset);
     if (!args.values) {
@@ -116,16 +116,14 @@ export function defineMacro(
       return;
     }
     const entries = args.values.length === 1 && args.values[0] === "" ? [] : args.values;
-    parameters = [];
-    defaults = [];
+    parameters = new Map();
     for (const entry of entries) {
       const parameter = /^([a-zA-Z_][a-zA-Z_0-9$]*)(?:\s*=\s*([\s\S]*))?$/.exec(entry);
-      if (!parameter?.[1] || parameters.includes(parameter[1])) {
+      if (!parameter?.[1] || parameters.has(parameter[1])) {
         report("macro-definition", "Invalid or duplicate macro parameter.", location);
         continue;
       }
-      parameters.push(parameter[1]);
-      defaults.push(parameter[2]);
+      parameters.set(parameter[1], parameter[2]);
     }
     offset = args.end;
   }
@@ -134,8 +132,7 @@ export function defineMacro(
   if (
     previous &&
     (previous.body !== body ||
-      JSON.stringify(previous.parameters) !== JSON.stringify(parameters) ||
-      JSON.stringify(previous.defaults) !== JSON.stringify(defaults))
+      JSON.stringify([...(previous.parameters ?? [])]) !== JSON.stringify([...(parameters ?? [])]))
   ) {
     report(
       "macro-redefinition",
@@ -145,5 +142,5 @@ export function defineMacro(
       "warning",
     );
   }
-  macros.set(macroName, { body, parameters, defaults, source: location });
+  macros.set(macroName, { body, parameters, source: location });
 }

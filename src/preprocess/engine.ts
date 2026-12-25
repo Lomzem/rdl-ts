@@ -3,12 +3,14 @@ import {
   createProvenanceIndex,
   DEFAULT_LIMITS,
   deepFreeze,
+  none,
   type ExpansionOrigin,
   type Limits,
   type SourceRange,
   type Diagnostic,
 } from "../source/index.js";
 import type { ExpandedUnit, PreprocessInput, PreprocessResult } from "./types.js";
+import { Chains, type Chain } from "./chains.js";
 import { defineMacro, substitute, type Macro, type Report } from "./macros.js";
 import {
   scanMacroArguments,
@@ -62,7 +64,7 @@ export function preprocess(input: PreprocessInput): PreprocessResult {
     const run = new Expansion(input, files, includes, diagnostics, budget);
     const source = files.get(root);
     if (source === undefined) run.report("missing-root", `Root document ${root} was not supplied.`);
-    else new Frame(run, source, root, [], 0).process();
+    else new Frame(run, source, root, none, 0).process();
     const text = run.chunks.join("");
     const lines = run.origins.some((o) => o.logical) ? createLineIndex(text) : undefined;
     const provenance = createProvenanceIndex(run.origins, lines);
@@ -87,6 +89,7 @@ class Expansion {
     );
   }
   readonly macros: Map<string, Macro>;
+  readonly chains = new Chains();
   readonly chunks: string[] = [];
   readonly origins: ExpansionOrigin[] = [];
   length = 0;
@@ -97,7 +100,7 @@ class Expansion {
     const phase =
       code === "expansion-limit" || code === "include-depth" ? "resource" : "preprocess";
     this.diagnostics.push({ code, message, range, related, severity, phase });
-    this.spend(COST.error, range);
+    this.spend(Math.max(COST.error, message.length), range);
   };
   /** Reports one limit. After that, nothing is read, written or reported. */
   stop = (what: string, limit: keyof Limits, range?: SourceRange) => {
@@ -167,7 +170,7 @@ class Frame {
     readonly run: Expansion,
     readonly text: string,
     readonly documentId: string,
-    readonly chain: readonly SourceRange[],
+    readonly chain: Chain,
     readonly depth: number,
     readonly expansion: readonly string[] = [],
     readonly generatedSource?: SourceRange,
@@ -374,6 +377,10 @@ class Frame {
     this.appendDirectiveSeparator(location);
     return i;
   }
+  private longerChain(links: readonly SourceRange[]) {
+    this.run.spend(this.chain.length + links.length, links[0]);
+    return this.run.chains.extend(this.chain, links);
+  }
   private capture(value: string, location: SourceRange, start: number, links: Set<SourceRange>) {
     const { chunks, origins } = this.run;
     const oldLength = this.run.length;
@@ -391,8 +398,10 @@ class Frame {
       this.logicalAt(start),
     ).process();
     const result = chunks.splice(chunkCount).join("");
-    for (const origin of origins.splice(originCount)) {
-      for (const link of origin.chain?.slice(this.chain.length) ?? []) links.add(link);
+    const chains = new Set(origins.splice(originCount).map((origin) => origin.chain ?? none));
+    for (const chain of chains) {
+      this.run.spend(chain.length, location);
+      for (const link of chain.slice(this.chain.length)) links.add(link);
     }
     this.run.length = oldLength;
     this.run.budget.remaining = remaining;
@@ -424,7 +433,7 @@ class Frame {
         this.run,
         included,
         target,
-        [...this.chain, location, ...includeOrigins],
+        this.longerChain([location, ...includeOrigins]),
         this.depth + 1,
       ).process();
   }
@@ -458,14 +467,15 @@ class Frame {
         return i;
       }
       i = args.end;
-      const actual = macro.parameters.length === 0 && args.values[0] === "" ? [] : args.values;
-      if (actual.length > macro.parameters.length) {
+      const actual = macro.parameters.size === 0 && args.values[0] === "" ? [] : args.values;
+      if (actual.length > macro.parameters.size) {
         this.run.report("macro-arity", `Too many arguments for ${name}.`, this.range(start, i));
         return i;
       }
       let valid = true;
-      macro.parameters.forEach((parameter, index) => {
-        const value = actual[index] || macro.defaults?.[index];
+      let index = 0;
+      for (const [parameter, byDefault] of macro.parameters) {
+        const value = actual[index] || byDefault;
         if (value === undefined && index >= actual.length) {
           valid = false;
           this.run.report(
@@ -477,25 +487,33 @@ class Frame {
 
         const expanded = this.capture(value ?? "", this.range(start, i), start, argumentOrigins);
         values.set(parameter, expanded);
-      });
+        index++;
+      }
       if (!valid) return i;
     }
     const invocation = this.range(start, i);
-    const nextChain = [
-      ...this.chain,
+    const chain = this.longerChain([
       invocation,
       ...(macro.source ? [macro.source] : []),
       ...argumentOrigins,
-    ];
-    if (!this.run.spend(macro.body.length + nextChain.length, invocation)) return i;
-    const room = Math.min(this.run.budget.remaining, this.run.budget.repeated);
-    const body = substitute(macro.body, values, room);
+    ]);
+    if (!this.run.spend(macro.body.length, invocation)) return i;
+    const { budget } = this.run;
+    const room = Math.min(budget.remaining, budget.repeated);
+    const valueOf = (parameter: string) => {
+      const value = values.get(parameter);
+      // A paste can remove this text again, so the length of the body does not show the work.
+      if (value) this.run.spend(value.length * COST.skipped, invocation);
+      return value;
+    };
+    const fits = (length: number) => length <= room && !budget.exhausted;
+    const body = substitute(macro.body, valueOf, fits);
     if (!this.run.fits(body?.length ?? room + 1, true, invocation) || body === undefined) return i;
     new Frame(
       this.run,
       body,
       this.documentId,
-      nextChain,
+      chain,
       this.depth,
       [...this.expansion, name],
       invocation,

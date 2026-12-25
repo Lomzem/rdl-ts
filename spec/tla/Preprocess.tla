@@ -57,11 +57,12 @@ Expand ==
     /\ \E n \in 1..7, r \in 1..5:
         s' = Emit("macro", n, r, <<Supplied(1), Generated(2), Generated(2), Supplied(2)>>)
 \* The work limit follows the supplied text and the limit for repeated characters. A command, a text, an
-\* include and an error have a fixed cost. A character costs one, or 1/16 in a skipped branch.
+\* include, a link of a chain and an error have a fixed cost. A character costs one, or 1/16 in a skipped branch.
 Reads == 8
 Command == 8
 Text == 16
 Included == 100
+Link == 1
 Reported == 100
 \* Mk+1 expands to `Mk`Mk and M0 to nothing, so the text that is read doubles with each level but no
 \* text is written. The supplied text is one call and some spaces.
@@ -76,7 +77,7 @@ Call ==
         IN s' = [phase |-> "read", n |-> n, r |-> r, pad |-> pad, calls |-> <<n>>,
                  work |-> Reads*(Supply(pad)+repeated) - Text - (IF pad = 0 THEN 0 ELSE 1+pad)]
 \* A call reads its name, the macro body, the chain of calls and the text it produces.
-Cost(n, k) == Command+3 + (IF k = 0 THEN 0 ELSE 6) + (n-k+1) + Text
+Cost(n, k) == Command+3 + (IF k = 0 THEN 0 ELSE 6) + Link*(n-k+1) + Text
 ReadCall ==
     /\ s.phase = "read" /\ s.calls # <<>>
     /\ s.work >= 0 \/ Mutant = "BoundedWork"
@@ -92,11 +93,11 @@ ReadEnd ==
 SkipSupply(n, k) == 13*n + 16+k
 SkippedRate == IF Mutant = "SkippedWork" THEN 16 ELSE 1
 SkipCost(k) ==
-    16*(Command+12 + (IF Mutant = "IncludeWork" THEN 0 ELSE Included) + Text + Command+8 + 1 + Command + 2)
+    16*(Command+12 + (IF Mutant = "IncludeWork" THEN 0 ELSE Included) + Link + Text + Command+8 + 1 + Command + 2)
     + SkippedRate*(1+k+1+6)
 Skip ==
     /\ s.phase = "start"
-    /\ \E n \in {1,12}, k \in {0,1000}, r \in {75,76}:
+    /\ \E n \in {1,12}, k \in {0,1000}, r \in {76,77}:
         s' = [phase |-> "repeat", kind |-> "skip", n |-> n, k |-> k, r |-> r, done |-> 0,
               cost |-> SkipCost(k), work |-> 16*(Reads*(SkipSupply(n,k)+r) - Text)]
 \* A file with n calls `Z of an undefined macro.
@@ -155,8 +156,8 @@ ScaledWork == Finished /\ s.vector.kind = "read" =>
         (total + 2*s.vector.pad <= Reads*(Supply(s.vector.pad) + s.vector.repeated))
 Skipped == Finished /\ s.vector.kind = "skip"
 \* A skipped text that is read 12 times fits in a budget of 8 times the supplied text.
-SkippedWork == Skipped /\ (s.vector.skipped = 1000 \/ s.vector.repeated = 76) => s.vector.complete
-IncludeWork == Skipped /\ s.vector.count = 12 /\ s.vector.skipped = 0 /\ s.vector.repeated < 76
+SkippedWork == Skipped /\ (s.vector.skipped = 1000 \/ s.vector.repeated = 77) => s.vector.complete
+IncludeWork == Skipped /\ s.vector.count = 12 /\ s.vector.skipped = 0 /\ s.vector.repeated < 77
     => ~s.vector.complete
 ErrorWork == Finished /\ s.vector.kind = "error" =>
     s.vector.complete = (16 + 110*s.vector.count <= Reads*(2*s.vector.count + s.vector.repeated))
