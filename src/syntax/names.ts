@@ -1,4 +1,5 @@
-import { KEYWORDS } from "./lexer.js";
+import { KEYWORDS, Kind, kindOf, tokenize } from "./lexer.js";
+import { CLOSE, LPAREN, OPEN, RPAREN, components, definitions } from "./reader.js";
 
 const keywords: ReadonlySet<string> = new Set(KEYWORDS);
 /** The offset after the last character before an offset that does not match. */
@@ -26,4 +27,34 @@ export function isInstanceName(text: string, offset: number) {
     word = text.slice(start, end);
   if (end === offset || !/^[A-Za-z_]/.test(word) || keywords.has(word)) return false;
   return isFirst(text, start);
+}
+
+const COMMA = kindOf(",");
+/** The kinds of token that a declared name can follow. */
+const leading = new Set([
+  ...components.keys(),
+  ...definitions,
+  Kind.Identifier,
+  CLOSE,
+  RPAREN,
+  COMMA,
+]);
+/**
+ * The names that the text of a malformed statement seems to declare. Names between braces or
+ * parentheses belong to its content. A string without an end can hide the rest of the statement.
+ */
+export function* declaredNames(text: string): Generator<string> {
+  const tokens = tokenize(text),
+    { kinds, length } = tokens;
+  let depth = 0;
+  for (let i = 0; i < length; i++) {
+    const kind = kinds[i];
+    if (kind === OPEN || kind === LPAREN) depth++;
+    else if (kind === CLOSE || kind === RPAREN) depth = Math.max(0, depth - 1);
+    if (depth || kind !== Kind.Identifier) continue;
+    if (kinds[i + 1] === OPEN || (i > 0 && leading.has(kinds[i - 1] ?? 0)))
+      yield tokens.image(i).replace("\\", "");
+  }
+  for (const { start, end } of tokens.invalid)
+    if (end - start > 1) yield* declaredNames(text.slice(start + 1, end));
 }

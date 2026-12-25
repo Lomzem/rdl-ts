@@ -7,7 +7,7 @@ export {
   walkSyntax,
   hasNode,
 } from "./parse.js";
-export { isInstanceName } from "./names.js";
+export { declaredNames, isInstanceName } from "./names.js";
 export { validateGrammar } from "./grammar.js";
 export { readOutline, diagnosticsOf, type Outline } from "./outline.js";
 export { updateOutline } from "./update.js";

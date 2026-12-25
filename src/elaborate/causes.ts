@@ -1,11 +1,10 @@
 import type { SourceRange } from "../source/index.js";
-import type { Statement, Statements } from "../syntax/index.js";
+import { declaredNames, type Statement, type Statements } from "../syntax/index.js";
 import type { Finding } from "./findings.js";
 import type { Unit } from "./places.js";
 
 const isSyntaxError = ({ severity, phase }: Pick<Finding, "severity" | "phase">) =>
   severity === "error" && phase === "syntax";
-const wordsOf = (text: string): readonly string[] => text.match(/\w+/gu) ?? [];
 
 /** The syntax errors that can be the reason for errors of the elaboration. */
 export class Causes {
@@ -14,11 +13,11 @@ export class Causes {
   /** The bodies with a malformed statement. */
   private readonly bodies = new Map<
     string,
-    { readonly end: number; readonly cause: SourceRange }
+    { readonly start: number; readonly cause: SourceRange }
   >();
   /** The text of each malformed statement, without the statements in its body. */
   private readonly texts: (readonly [text: string, cause: SourceRange])[] = [];
-  private words?: ReadonlyMap<string, SourceRange>;
+  private names?: ReadonlyMap<string, SourceRange>;
   constructor(units: readonly Unit[]) {
     for (const { outline } of units) this.read(outline, outline.text, 0);
   }
@@ -35,7 +34,7 @@ export class Causes {
     const { id, tail, length, body } = item;
     const own = item.diagnostics.find(isSyntaxError)?.range;
     const inner = body && this.read(body, text, start);
-    if (body && inner) this.bodies.set(id, { end: body.end, cause: inner });
+    if (body && inner) this.bodies.set(id, { start: body.start, cause: inner });
     if (!own) return inner;
     this.statements.set(id, own).set(tail, own);
     const end = start + length;
@@ -44,14 +43,16 @@ export class Causes {
     return inner ?? own;
   }
   private named(name: string) {
-    // The last entry for a word counts, and that must be the first statement.
-    this.words ??= new Map(
+    // The last entry for a name counts, and that must be the first statement.
+    this.names ??= new Map(
       [...this.texts]
         .reverse()
-        .flatMap(([text, cause]) => wordsOf(text).map((word) => [word, cause] as const)),
+        .flatMap(([text, cause]) =>
+          [...declaredNames(text)].map((known) => [known, cause] as const),
+        ),
     );
-    for (const word of wordsOf(name)) {
-      const cause = this.words.get(word);
+    for (const word of name.match(/\w+/gu) ?? []) {
+      const cause = this.names.get(word);
       if (cause) return cause;
     }
   }
@@ -60,7 +61,7 @@ export class Causes {
     const own = range && this.statements.get(range.documentId);
     if (own) return own;
     const body = range && this.bodies.get(range.documentId);
-    if (body && range.end >= body.end) return body.cause;
+    if (body && range.end > body.start) return body.cause;
     return unknown === undefined ? undefined : this.named(unknown);
   }
 }

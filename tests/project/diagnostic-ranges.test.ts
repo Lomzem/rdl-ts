@@ -124,6 +124,25 @@ test.each([
   expect(caused.map((d) => d.cause)).toContainEqual(reason.range);
   expect(diagnostics.find((d) => d.message.includes("bar"))?.cause).toBeUndefined();
 });
+test("a syntax error is the cause only for names that its statement declares", () => {
+  const { diagnostics } = compile(
+    "addrmap top { reg { field {} f } a; reg { field { f; } g; } b; a.f->sw=r; };",
+  );
+  expect(diagnostics.map(({ code, cause }) => [code, cause !== undefined])).toEqual([
+    ["syntax.parse", false],
+    ["property.unknown", false],
+  ]);
+});
+test("a string without an end is the cause for all that it hides", () => {
+  const text = 'addrmap top { a.f->sw=r; desc="abc; reg { field {} f; } a; };';
+  const { diagnostics } = compile(text);
+  const reason = text.indexOf('"');
+  const causes = diagnostics.flatMap(({ code, cause }) => (cause ? [[code, cause.start]] : []));
+  expect(causes).toEqual([
+    ["component.empty", reason],
+    ["reference.missing", reason],
+  ]);
+});
 test("a source without a statement is empty, and one without an address map has no top", () => {
   const codes = (text: string) => compile(text).diagnostics.map((d) => d.code);
   for (const text of ["", " // comment\n", "`define A 1\n"])
