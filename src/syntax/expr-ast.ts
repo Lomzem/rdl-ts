@@ -1,6 +1,6 @@
 import type { CstNode, IToken } from "chevrotain";
 import type { SourceRange } from "../source/index.js";
-import { nodes, tokens, token, child, span, endOf, unescape } from "./cst.js";
+import { nodes, tokens, token, child, unescape, type Ranges } from "./cst.js";
 const unary = ["+", "-", "!", "~", "&", "~&", "|", "~|", "^", "~^", "^~"] as const;
 const binary = [
   "**",
@@ -76,13 +76,10 @@ export type ExpressionNode = { readonly range: SourceRange } & (
   | { readonly kind: "parenthesized"; readonly expression: ExpressionNode }
 );
 export class ExpressionBuilder {
-  constructor(private readonly documentId: string) {}
-  private range(t: IToken) {
-    return { documentId: this.documentId, start: t.startOffset, end: endOf(t) };
-  }
+  constructor(private readonly ranges: Ranges) {}
   build(node?: CstNode): ExpressionNode | undefined {
     if (!node) return;
-    const range = span(node, this.documentId);
+    const range = this.ranges.node(node);
     switch (node.name) {
       case "expression": {
         const condition = this.build(child(node, "logicalOr"));
@@ -156,7 +153,7 @@ export class ExpressionBuilder {
       target = {
         ...target,
         name: "longint unsigned",
-        range: { ...target.range, end: endOf(unsigned) },
+        range: { ...target.range, end: this.ranges.token(unsigned).end },
       };
     }
     const operand = this.build(child(suffix, "expression"));
@@ -183,7 +180,7 @@ export class ExpressionBuilder {
     for (const [i, t] of tokens(literal, "Identifier").entries()) {
       const value = this.build(values[i]);
       if (!value) return;
-      entries.push({ name: unescape(t.image), range: this.range(t), value });
+      entries.push({ name: unescape(t.image), range: this.ranges.token(t), value });
     }
     return { kind: "struct", typeName: ref.name, typeRange: ref.range, entries, range };
   }
@@ -198,19 +195,20 @@ export class ExpressionBuilder {
         base,
         index,
         endIndex,
-        range: { ...base.range, end: span(sub, this.documentId).end },
+        range: { ...base.range, end: this.ranges.node(sub).end },
       };
     }
     return base;
   }
   private select(base: ExpressionNode, t: IToken, operator: "." | "::" | "->"): ExpressionNode {
+    const nameRange = this.ranges.token(t);
     return {
       kind: "select",
       operator,
       base,
       name: unescape(t.image),
-      nameRange: this.range(t),
-      range: { ...base.range, end: endOf(t) },
+      nameRange,
+      range: { ...base.range, end: nameRange.end },
     };
   }
   private reference(node: CstNode): ExpressionNode | undefined {
@@ -220,13 +218,13 @@ export class ExpressionBuilder {
       if (!t) return;
       if (base) base = this.select(base, t, ".");
       else if (t.image === "true" || t.image === "false")
-        base = { kind: "boolean", raw: t.image, range: this.range(t) };
+        base = { kind: "boolean", raw: t.image, range: this.ranges.token(t) };
       else
         base = {
           kind: "identifier",
           name: unescape(t.image),
           escaped: t.image.startsWith("\\"),
-          range: this.range(t),
+          range: this.ranges.token(t),
         };
       base = this.subscripts(segment, base);
       if (!base) return;

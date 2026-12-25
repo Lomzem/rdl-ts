@@ -54,7 +54,8 @@ export function provenanceForRange(
   range: Pick<SourceRange, "start" | "end">,
 ): SourceProvenance {
   const { start, end } = range;
-  let i = firstAfter(index, start);
+  const atEnd = start === index.origins.at(-1)?.end;
+  let i = atEnd ? index.origins.length - 1 : firstAfter(index, start);
   const first = index.origins[i];
   if (!first || first.start > start) return { range: { documentId, start, end }, generated: false };
   const chain = new Map<string, SourceRange>();
@@ -74,8 +75,9 @@ export function provenanceForRange(
     !last.generated &&
     first.source.documentId === last.source.documentId &&
     physicalEnd >= physicalStart;
+  const generatedRange = atEnd ? { ...first.source, start: first.source.end } : first.source;
   const physical = first.generated
-    ? first.source
+    ? generatedRange
     : {
         documentId: first.source.documentId,
         start: physicalStart,
