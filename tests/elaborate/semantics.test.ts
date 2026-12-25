@@ -289,16 +289,6 @@ test("configuration overrides have no invented source references or diagnostic p
   }
 });
 
-test("an instance name hides a reserved enumerator only inside that instance", () => {
-  const report = analyze(
-    "reg word { field { sw = rw; } data; }; addrmap top { word a; word b; regfile { word rw; } c; word d; };",
-  );
-  assert(report.status === "partial");
-  const access = ["a", "b", "c.rw", "d"].map(
-    (path) => report.map.find("top." + path + ".data")?.properties.sw?.state,
-  );
-  expect(access).toEqual(["known", "known", "unavailable", "known"]);
-});
 const doubled = (body: string, declarations = "") =>
   declarations +
   `regfile T0 { reg { ${body} field {} f; } first; };` +

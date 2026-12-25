@@ -9,6 +9,7 @@ import {
   evaluateExpression,
   integerValue,
   smallDecimal,
+  reservedEnumValue,
   type RdlValue,
   type EnumMemberValue,
 } from "../values/index.js";
@@ -188,6 +189,7 @@ export function indexExpression(
   const visit = (child: ExpressionNode) => indexExpression(run, s, child, depth + 1);
   switch (ast.kind) {
     case "identifier":
+      if (!ast.escaped && !typeOnly && reservedEnumValue(ast.name)) return {};
       return indexName(run, s, ast.name, ast.range, typeOnly);
     case "parenthesized":
       return indexExpression(run, s, ast.expression, depth + 1, typeOnly);

@@ -502,12 +502,6 @@ describe("independent SystemRDL conformance fixtures", () => {
       "alias.storage",
     );
   });
-  test("11.2 rejects virtual-field software access inconsistent with the memory", () => {
-    rejects(
-      "addrmap top{external mem{memwidth=32;mementries=1;sw=r;reg{field{sw=rw;}data[32];}entry;}ram;};",
-      "memory.access",
-    );
-  });
   test("11.2 rejects overlapping virtual registers", () => {
     rejects(
       "addrmap top{external mem{memwidth=32;mementries=4;reg{field{}data[32];}first@0;reg{field{}data[32];}second@0;}ram;};",

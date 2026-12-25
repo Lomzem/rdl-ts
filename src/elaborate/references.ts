@@ -1,5 +1,5 @@
 import type { RdlValue, ReferenceValue } from "../values/index.js";
-import { componentKinds, flag, int, value, type Session } from "./session.js";
+import { componentKinds, enabled, flag, int, value, type Session } from "./session.js";
 import { members, memberType } from "./structs.js";
 import type { Draft } from "./types.js";
 const hardware = new Set(
@@ -8,11 +8,22 @@ const hardware = new Set(
   ),
 );
 const matching = new Set(
-  "reset next hwenable hwmask enable mask haltenable haltmask incrvalue decrvalue incrthreshold decrthreshold incrsaturate decrsaturate saturate threshold".split(
+  "reset next hwenable hwmask enable mask haltenable haltmask incrthreshold decrthreshold incrsaturate decrsaturate saturate threshold".split(
     " ",
   ),
 );
 const single = new Set("we wel hwset hwclr swwe swwel incr decr resetsignal".split(" "));
+/** Outputs that every field has. A property of the same name only makes them visible to hardware. */
+const outputs = new Set("anded ored xored swacc swmod".split(" "));
+const counterOutputs = new Set(["overflow", "underflow"]);
+const opposites = new Map([
+  ["we", "wel"],
+  ["wel", "we"],
+  ["swwe", "swwel"],
+  ["swwel", "swwe"],
+]);
+/** Properties whose value is as wide as the field. */
+const wide = new Set("reset next hwenable hwmask enable mask haltenable haltmask".split(" "));
 function exists(run: Session, t: Draft, key: string) {
   if (run.udps.has(key)) return Object.hasOwn(t.properties, key);
   if (!hardware.has(key)) return false;
@@ -20,14 +31,19 @@ function exists(run: Session, t: Draft, key: string) {
     return t.children.some(
       (f) => flag(f, "intr") && (key === "intr" || value(f, "haltenable") || value(f, "haltmask")),
     );
-  const prop = value(t, key);
-  return prop !== undefined && (prop.kind !== "boolean" || prop.value);
+  if (t.kind === "field" && (outputs.has(key) || (counterOutputs.has(key) && flag(t, "counter"))))
+    return true;
+  return enabled(value(t, key)) || enabled(value(t, opposites.get(key) ?? key));
 }
 function hardwareReference(run: Session, d: Draft, t: Draft, name: string, v: ReferenceValue) {
   const range = d.syntax.range;
-  const width = v.property ? 1n : int(t, t.kind === "signal" ? "signalwidth" : "fieldwidth", 1n);
-  if (matching.has(name) && width !== int(d, "fieldwidth", 1n))
+  const narrow = v.property !== undefined && !wide.has(v.property);
+  const width = narrow ? 1n : int(t, t.kind === "signal" ? "signalwidth" : "fieldwidth", 1n);
+  const own = int(d, "fieldwidth", 1n);
+  if (matching.has(name) && width !== own)
     run.report("reference.width", "Reference must match the field width.", range);
+  if ((name === "incrvalue" || name === "decrvalue") && width > own)
+    run.report("reference.width", "Reference is wider than the counter.", range);
   if (single.has(name) && width !== 1n)
     run.report("reference.width", "Expected a one-bit reference.", range);
   if (name === "resetsignal" && (t.kind !== "signal" || v.property))

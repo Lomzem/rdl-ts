@@ -388,7 +388,7 @@ test("Layout: subword boundaries, virtual spans and exact overlap pairs", () => 
       const a = analyze(
         top("reg {accesswidth=8;field {sw=rw;} f[" + v.high + ":" + v.lo + "];} ctrl;"),
       );
-      expect(issues(a)).toEqual(v.error ? ["field.accesswidth"] : []);
+      expect(a.diagnostics.map(({ code }) => code)).toEqual(v.error ? ["field.accesswidth"] : []);
     } else if (v.kind === "memory") {
       assert(v.occupied !== undefined);
       const a = analyze(

@@ -3,9 +3,10 @@ import sys
 from importlib.metadata import version
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from systemrdl import RDLCompiler
+from systemrdl import RDLCompileError, RDLCompiler
+from systemrdl.messages import MessagePrinter, Severity
 from systemrdl.rdltypes import NoValue
-from systemrdl.node import AddressableNode, FieldNode, RegNode, RootNode
+from systemrdl.node import AddressableNode, FieldNode, Node, RegNode, RootNode, SignalNode
 
 if version("systemrdl-compiler") != "1.32.2":
     sys.exit("Expected systemrdl-compiler==1.32.2")
@@ -17,13 +18,30 @@ def path(node):
         node = node.parent
     return ".".join(reversed(names))
 
-def compile_design(text):
-    compiler = RDLCompiler()
-    with TemporaryDirectory() as directory:
-        source = Path(directory) / "design.rdl"
-        source.write_text(text, encoding="utf-8")
-        compiler.compile_file(str(source))
-    root = compiler.elaborate(top_def_name="top")
+class Errors(MessagePrinter):
+    def __init__(self):
+        self.errors = []
+
+    def print_message(self, severity, text, src_ref):
+        if severity >= Severity.ERROR:
+            self.errors.append(text)
+
+def compile_design(source):
+    printer = Errors()
+    compiler = RDLCompiler(message_printer=printer)
+    try:
+        if isinstance(source, str):
+            with TemporaryDirectory() as directory:
+                path = Path(directory) / "design.rdl"
+                path.write_text(source, encoding="utf-8")
+                compiler.compile_file(str(path))
+            return records_of(compiler.elaborate(top_def_name="top"))
+        compiler.compile_file(source["path"], incl_search_paths=source["search"])
+        return records_of(compiler.elaborate())
+    except RDLCompileError as error:
+        return {"errors": printer.errors or [str(error)]}
+
+def records_of(root):
     records = []
     for node in root.descendants(unroll=False):
         record = {"path": path(node)}
@@ -41,6 +59,11 @@ def compile_design(text):
             encoding = node.get_property("encode")
             if encoding is not None:
                 record["encode"] = ",".join(f"{m.name}={m.value}" for m in encoding)
+            record["sw"] = node.get_property("sw").name
+            record["hw"] = node.get_property("hw").name
+            reset_signal = node.get_property("resetsignal")
+            if isinstance(reset_signal, SignalNode):
+                record["resetsignal"] = path(reset_signal)
             record["lsb"] = str(node.lsb)
             record["msb"] = str(node.msb)
         available = node.list_properties(list_all=True)
@@ -53,8 +76,8 @@ def compile_design(text):
             if prop not in available:
                 continue
             value = node.get_property(prop)
-            if value is not None:
-                record[prop] = json.dumps(value, separators=(",", ":")) if isinstance(value, list) else str(value)
+            if value is not None and not isinstance(value, Node):
+                record[prop] = " ".join(value.split()) if prop == "desc" else json.dumps(value, separators=(",", ":")) if isinstance(value, list) else str(value)
         records.append(record)
     return records
 

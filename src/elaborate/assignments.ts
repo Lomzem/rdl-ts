@@ -7,10 +7,23 @@ import {
 } from "../source/index.js";
 import type { PropertyOrigin, PropertyValue, RdlValue } from "../map/index.js";
 import type { AssignmentNode, ExpressionNode, ExpressionSyntax } from "../syntax/index.js";
-import { integerValue, reservedEnumValue, smallDecimal } from "../values/index.js";
+import {
+  integerValue,
+  isReservedEnumType,
+  reservedEnumValue,
+  smallDecimal,
+} from "../values/index.js";
 import { FieldProperties, unset } from "./field-properties.js";
 import { builtinProperties } from "./properties.js";
-import { builtin, COST, identifier, instancePath, value, type Session } from "./session.js";
+import {
+  builtin,
+  COST,
+  enabled,
+  identifier,
+  instancePath,
+  value,
+  type Session,
+} from "./session.js";
 import { evaluate, numberOf } from "./expressions.js";
 import { convert } from "./structs.js";
 import type { Draft } from "./types.js";
@@ -56,6 +69,25 @@ export function setProperty(d: Draft, name: string, value: PropertyValue) {
   if (value.state === "known") freezeNew(value.value);
   d.properties[name] = Object.freeze(value);
 }
+/** The other properties of each exclusive group. */
+const rivals = new Map<string, readonly string[]>();
+for (const [name, { group }] of Object.entries(builtinProperties))
+  if (group && group !== "donttest dontcompare")
+    rivals.set(
+      name,
+      group.split(" ").filter((other) => other !== name),
+    );
+const stages: readonly PropertyOrigin[] = ["builtin", "default", "assignment", "dynamic"];
+/** Sets a property from the source. It replaces the rivals that an earlier stage set. */
+function setAssigned(d: Draft, name: string, value: PropertyValue & { state: "known" }) {
+  for (const rival of rivals.get(name) ?? none) {
+    const other = d.properties[rival];
+    if (other?.state !== "known" || other.origin === "builtin") continue;
+    if (stages.indexOf(other.origin) < stages.indexOf(value.origin))
+      d.properties[rival] = initialProperties.get(d.kind)?.[rival] ?? unset;
+  }
+  setProperty(d, name, value);
+}
 export const derivedTrue: PropertyValue = deepFreeze({
   state: "known",
   origin: "derived",
@@ -74,8 +106,7 @@ const no: RdlValue = Object.freeze({ kind: "boolean", value: false });
 /** The value of an expression that is the same in every scope and has the right type. */
 function constantValue(run: Session, type: string, ast: ExpressionNode): RdlValue | undefined {
   if (ast.kind === "identifier") {
-    if (ast.escaped || run.shadowed.has(ast.name) || run.input.limits?.bitWidth !== undefined)
-      return;
+    if (ast.escaped || run.input.limits?.bitWidth !== undefined) return;
     const v = reservedEnumValue(ast.name);
     return v?.enumName === type ? v : undefined;
   }
@@ -90,7 +121,6 @@ function assignConstant(run: Session, d: Draft, node: Assignment, origin: Proper
     rule = builtinProperties[property],
     ast = expression?.ast;
   if (!rule || node.modifier || !d.properties[property] || (expression && !ast)) return false;
-  if (ast?.kind === "identifier" && run.shadowed.has(ast.name)) return false;
   let known = run.constants.get(expression ?? node);
   if (!known) {
     const bare = rule.type.startsWith("boolean") ? yes : undefined;
@@ -99,7 +129,7 @@ function assignConstant(run: Session, d: Draft, node: Assignment, origin: Proper
     known = { state: "known", origin, value: v, provenance: run.provenance(node.range) };
     if (run.repeated.has(d.declaration)) run.constants.set(expression ?? node, known);
   }
-  setProperty(d, property, known);
+  setAssigned(d, property, known);
   return true;
 }
 export function assign(
@@ -140,15 +170,20 @@ export function assign(
     s = udp.scope;
     v = evaluate(run, s, udp.default, !!udp.range);
   }
+  const numeric = /^(?:boolean|bit|longint)\b/u.test(rule.type);
+  if (v?.kind === "enum" && numeric && node.expression && !isReservedEnumType(v.enumName)) {
+    run.warn("property.enum", `'${v.memberName}' needs a cast to a number.`, node.expression);
+    v = integerValue(v.value, v.width);
+  }
   if (v) v = convert(run, udp?.scope ?? s, rule.type, v, node.expression?.range ?? node.range, s);
   if (node.modifier) {
-    if (name !== "intr")
-      run.report("interrupt.modifier", "Interrupt modifiers require intr.", node.range);
+    if (name !== "intr" || !enabled(v))
+      run.report("interrupt.modifier", "Interrupt modifiers require intr=true.", node.range);
     else if (node.modifier === "nonsticky") d.nonsticky = true;
     else d.interruptType = node.modifier;
   }
   if (v)
-    setProperty(d, name, {
+    setAssigned(d, name, {
       state: "known",
       origin,
       value: v,

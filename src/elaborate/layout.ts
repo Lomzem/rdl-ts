@@ -11,7 +11,7 @@ const allowed: Record<ComponentKind, ComponentKind[]> = {
   addrmap: ["addrmap", "regfile", "reg", "mem", "signal"],
   regfile: ["regfile", "reg", "signal"],
   reg: ["field", "signal"],
-  field: [],
+  field: ["signal"],
   mem: ["reg", "signal"],
   signal: [],
 };
@@ -85,11 +85,7 @@ function position(run: Session, d: Draft, f: Draft, next: bigint, msb0: boolean)
     (low < 0n || high >= access) &&
     low / access !== high / access
   )
-    run.report(
-      "field.accesswidth",
-      "Writable field crosses an access subword boundary.",
-      f.syntax.range,
-    );
+    run.warn("field.accesswidth", "Writable field crosses an access subword boundary.", f.syntax);
   return msb0 ? low - 1n : high + 1n;
 }
 function registerLayout(run: Session, d: Draft, map: boolean) {
@@ -141,11 +137,7 @@ function memory(run: Session, d: Draft, registers: Draft[]) {
       if (f.lsb >= width || f.msb >= width)
         run.report("memory.fieldwidth", "Virtual field exceeds memory width.", f.syntax.range);
       if (member(f, "sw") !== member(d, "sw"))
-        run.report(
-          "memory.access",
-          "Virtual field access must match memory access.",
-          f.syntax.range,
-        );
+        run.warn("memory.access", "Virtual field access must match memory access.", f.syntax);
       if (
         f.properties.onread?.state === "known" ||
         f.properties.onwrite?.state === "known" ||
