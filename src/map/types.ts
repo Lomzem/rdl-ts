@@ -6,14 +6,12 @@ export type PropertyValue =
       readonly state: "known";
       readonly value: RdlValue;
       readonly origin: PropertyOrigin;
-      readonly provenance?: SourceProvenance;
     }
   | { readonly state: "unset" }
   | { readonly state: "unavailable"; readonly reason: string };
 export interface EnumDefinition {
   readonly name: string;
   readonly members: readonly EnumMemberValue[];
-  readonly source?: SourceProvenance;
 }
 interface Base {
   readonly name: string;
@@ -25,8 +23,6 @@ interface Base {
   readonly parameters: Readonly<Record<string, RdlValue>>;
   readonly enums: Readonly<Record<string, EnumDefinition>>;
   readonly children: readonly Instance[];
-  readonly source?: SourceProvenance;
-  readonly definition?: SourceProvenance;
 }
 interface Addressable extends Base {
   readonly address: bigint;
@@ -82,6 +78,12 @@ export interface RegisterMap extends MapInput {
   registers(): Iterable<RegInstance>;
   fields(): Iterable<FieldInstance>;
   parentOf(instance: Instance): Instance | undefined;
+  /** Where the source declares an instance of this map. */
+  source(instance: Instance): SourceProvenance | undefined;
+  /** Where the source declares the component of an instance of this map. */
+  definition(instance: Instance): SourceProvenance | undefined;
+  /** Where the source sets the effective property of an instance of this map. */
+  propertySource(instance: Instance, name: string): SourceProvenance | undefined;
   effectiveProperty(instance: Instance, name: string): PropertyValue | undefined;
 }
 export interface SymbolReference {

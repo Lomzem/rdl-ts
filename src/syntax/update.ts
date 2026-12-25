@@ -2,7 +2,14 @@ import { countLeading, type Limits } from "../source/index.js";
 import type { ComponentNode } from "./types.js";
 import { Kind, findClose, tokenize, type Open, type TokenList } from "./lexer.js";
 import { marksOf } from "./marks.js";
-import { balanceOf, depthLimit, diagnosticsOf, readOutline, rename, type Outline } from "./outline.js";
+import {
+  balanceOf,
+  depthLimit,
+  diagnosticsOf,
+  readOutline,
+  rename,
+  type Outline,
+} from "./outline.js";
 import { MOST_ERRORS } from "./definition.js";
 import { CLOSE, SEMI } from "./reader.js";
 import {
@@ -117,7 +124,12 @@ function endsCleanly({ kinds, ends, length, comments, invalid, text }: TokenList
   const comment = comments.at(-1);
   return comment?.end !== text.length || text.startsWith("/*", comment.start);
 }
-function sum(items: readonly Statement[], key: "balance" | "skipped", first = 0, last = items.length) {
+function sum(
+  items: readonly Statement[],
+  key: "balance" | "skipped",
+  first = 0,
+  last = items.length,
+) {
   let total = 0;
   for (let i = first; i < last; i++) total += items[i]?.[key] ?? 0;
   return total;
@@ -335,7 +347,8 @@ function countErrors(items: readonly Statement[]) {
 /** Reads a new text. Each statement that an edit cannot change stays the same object. */
 export function updateOutline(old: Outline, text: string, limits: Partial<Limits> = {}): Outline {
   if (text === old.text && old.depthLimit === depthLimit(limits)) return old;
-  if (old.blocked || old.stopped || old.depthLimit !== depthLimit(limits)) return readOutline(text, limits);
+  if (old.blocked || old.stopped || old.depthLimit !== depthLimit(limits))
+    return readOutline(text, limits);
   const damage = damageOf(old.text, text);
   const levels = levelsAround(old, damage);
   const update = new Update(old, text, levels, damage);

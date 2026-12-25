@@ -1,10 +1,7 @@
-import { deepFreeze, named } from "../source/index.js";
+import { deepFreeze, named, type SourceProvenance, type SourceRange } from "../source/index.js";
 import type { RegisterMap, Instance, MapInput, AddressHit } from "./types.js";
 import { elementOf, hitsAt, indicesOf } from "./elements.js";
-const owners = new WeakMap<Instance, RegisterMap>();
-export function mapOfInstance(instance: Instance) {
-  return owners.get(instance);
-}
+import { Assigned, Properties } from "./places.js";
 
 function* walk(nodes: readonly Instance[]): Generator<Instance> {
   for (const node of nodes) {
@@ -12,32 +9,26 @@ function* walk(nodes: readonly Instance[]): Generator<Instance> {
     yield* walk(node.children);
   }
 }
-function unownedTree(node: Instance): Instance {
-  const children = node.children.map(unownedTree);
-  if (owners.has(node) || children.some((child, i) => child !== node.children[i]))
-    return { ...node, children };
-  return node;
-}
 export function createMap({ complete, roots }: MapInput): RegisterMap {
-  return adoptMap({ complete, roots: deepFreeze(roots.map(unownedTree)) });
+  return adoptMap({ complete, roots: deepFreeze([...roots]) });
 }
-/** Builds a map around deeply frozen trees that belong to no other map. */
-export function adoptMap(input: MapInput): RegisterMap {
+/**
+ * Builds a map around deeply frozen trees. Trees can belong to several maps, so that a map after an
+ * edit shares the instances that the edit did not change.
+ */
+export function adoptMap(
+  input: MapInput,
+  provenance?: (range: SourceRange) => SourceProvenance,
+): RegisterMap {
   const { roots } = input;
   const elements = new Map<string, Instance>();
-  function own(node: Instance) {
-    owners.set(node, map);
-    for (const child of node.children) own(child);
-  }
   function element(node: Instance, indices: readonly bigint[]) {
     if (!indices.length) return node;
     const path = node.path + indices.map((i) => `[${i}]`).join("");
     const cached = elements.get(path);
     if (cached) return cached;
     const result = elementOf(node, indices);
-    if (!result) return;
-    own(result);
-    elements.set(path, result);
+    if (result) elements.set(path, result);
     return result;
   }
   function find(path: string): Instance | undefined {
@@ -53,6 +44,13 @@ export function adoptMap(input: MapInput): RegisterMap {
       level = result.children;
     }
     return result;
+  }
+  const owns = (instance: Instance) => find(instance.path) === instance;
+  /** Asks the array for the place of an element, because an element is a copy. */
+  function place(instance: Instance, rangeOf: (declared: Instance) => SourceRange | undefined) {
+    const declared = owns(instance) && find(instance.path.replaceAll(/\[\d+\]/gu, ""));
+    const range = declared ? rangeOf(declared) : undefined;
+    return range && provenance?.(range);
   }
   function at(address: bigint): readonly AddressHit[] {
     const hits: AddressHit[] = [];
@@ -87,13 +85,16 @@ export function adoptMap(input: MapInput): RegisterMap {
     },
     parentOf(instance) {
       const end = instance.path.lastIndexOf(".");
-      if (end >= 0 && owners.get(instance) === map) return find(instance.path.slice(0, end));
+      if (end >= 0 && owns(instance)) return find(instance.path.slice(0, end));
     },
+    source: (instance) => place(instance, Properties.sourceOf),
+    definition: (instance) => place(instance, Properties.definitionOf),
+    propertySource: (instance, name) =>
+      place(instance, ({ properties }) => Assigned.rangeOf(properties[name])),
     effectiveProperty(instance, name) {
-      if (owners.get(instance) === map && Object.hasOwn(instance.properties, name))
+      if (Object.hasOwn(instance.properties, name) && owns(instance))
         return instance.properties[name];
     },
   };
-  for (const root of roots) own(root);
   return Object.freeze(map);
 }

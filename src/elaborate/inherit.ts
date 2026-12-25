@@ -1,6 +1,7 @@
 import { builtin, flag, pathTo, type Session } from "./session.js";
 import { derivedTrue, setProperty } from "./assignments.js";
 import { settleRivals } from "./rivals.js";
+import { Assigned } from "../map/index.js";
 import type { Draft } from "./types.js";
 
 type Signals = Map<Draft | undefined, Draft>;
@@ -38,7 +39,7 @@ export function inherit(run: Session) {
     const memory = d.parent?.parent,
       sw = memory?.properties.sw;
     if (memory?.kind === "mem" && sw?.state === "known" && builtin(d, "sw"))
-      setProperty(d, "sw", { ...sw, origin: "default" });
+      setProperty(d, "sw", new Assigned(sw.value, "default", Assigned.rangeOf(sw)));
     const reset = signals.size ? resetSignal(d, signals) : undefined;
     if (reset && d.properties.resetsignal?.state === "unset")
       setProperty(d, "resetsignal", {

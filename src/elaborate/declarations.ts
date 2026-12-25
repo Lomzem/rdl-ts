@@ -113,11 +113,7 @@ export function register(run: Session, s: Scope, nodes: readonly SyntaxNode[]) {
         true,
       );
     if (node.kind === "unknown" || node.recovered)
-      run.gaps.push({
-        code: "syntax.recovery",
-        message: "Uncertain source structure.",
-        range: run.provenance(node.range).range,
-      });
+      run.gap("syntax.recovery", "Uncertain source structure.", node.range);
     if (node.kind === "property") registerUdp(run, s, node);
   }
 }

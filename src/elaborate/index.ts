@@ -1,7 +1,9 @@
-import { deepFreeze, freezeNew, none, nullRecord } from "../source/index.js";
+import { deepFreeze, freezeNew, none, nullRecord, type CoverageGap } from "../source/index.js";
 import { preprocess, type ExpandedUnit } from "../preprocess/index.js";
 import { readSyntax, type SyntaxNode } from "../syntax/index.js";
-import { adoptMap, type Analysis, type Instance } from "../map/index.js";
+import { adoptMap, type Analysis, type Instance, type SymbolReference } from "../map/index.js";
+import { referencesOf, reportOf } from "./findings.js";
+import { Places } from "./places.js";
 import { Session, flag, identifier, value, int } from "./session.js";
 import { externalProperties, register, audit, validateUdps } from "./declarations.js";
 import { build } from "./instantiate.js";
@@ -56,8 +58,6 @@ function output(run: Session, d: Draft, base = 0n): Instance {
     parameters: record(d.scope.parameters),
     enums: enums(run, d),
     children: present.length ? Object.freeze(present) : none,
-    source: d.source,
-    definition: d.definition,
   };
   const layout = { address, size: d.size, occupiedSize: d.occupiedSize, stride: d.stride };
   const kind = d.kind;
@@ -103,49 +103,96 @@ function parse(run: Session, unit: ExpandedUnit) {
   const cached = run.input.parsed?.get(unit.root);
   const parsed =
     cached?.text === unit.text ? cached : readSyntax(unit.text, unit.root, run.input.limits);
-  for (const diag of parsed.diagnostics) {
-    const provenance = diag.range && run.provenance(diag.range);
-    run.diagnose({ ...diag, range: provenance?.range, provenance });
-    if (diag.severity === "error")
-      run.gaps.push({ code: diag.code, message: diag.message, range: provenance?.range });
+  for (const finding of parsed.diagnostics) {
+    const gap = finding.severity === "error";
+    run.findings.add({ ...finding, gap });
+    if (gap) run.failed = true;
   }
   const local = run.root.withoutDefaults();
   register(run, local, parsed.nodes);
   return parsed.nodes;
 }
-export function elaborate(input: ElaborateInput): Analysis {
+function run(input: ElaborateInput, indexed: boolean) {
   const expanded = preprocess({ ...input.configuration, files: input.files, limits: input.limits });
-  const run = new Session(input, expanded),
+  const places = new Places(expanded.units);
+  const session = new Session(input, places, indexed),
     nodes: SyntaxNode[] = [];
-  externalProperties(run);
-  for (const unit of expanded.units) for (const node of parse(run, unit)) nodes.push(node);
-  audit(run, run.root, nodes);
-  validateUdps(run);
-  const { roots, selected } = build(run, nodes);
-  inherit(run);
-  for (const root of roots) layout(run, root);
-  validate(run);
-  const result = roots.filter((d) => d.present).map((d) => output(run, d));
+  session.failed = !expanded.complete;
+  externalProperties(session);
+  for (const unit of expanded.units) for (const node of parse(session, unit)) nodes.push(node);
+  audit(session, session.root, nodes);
+  validateUdps(session);
+  const { roots, selected } = build(session, nodes);
+  inherit(session);
+  for (const root of roots) layout(session, root);
+  validate(session);
+  return { session, expanded, roots, selected };
+}
+function lazyReferences(input: ElaborateInput) {
+  let known: readonly SymbolReference[] | undefined;
+  return () => {
+    if (known) return known;
+    const { session } = run(input, true);
+    known = referencesOf(session.places, [session.findings]);
+    return known;
+  };
+}
+interface Outcome {
+  readonly roots: readonly Instance[];
+  readonly places: Places;
+  readonly complete: boolean;
+  readonly gaps: readonly CoverageGap[];
+  readonly report: Pick<Analysis, "diagnostics" | "topSelection">;
+}
+/** Apart from `elaborate`, because the result would keep every variable of one function in memory. */
+function publish(
+  input: ElaborateInput,
+  { roots, places, complete, gaps, report }: Outcome,
+): Analysis {
+  if (!roots.length) return Object.freeze({ status: "failed", ...report, gaps });
+  const map = adoptMap({ complete, roots }, (range) => places.provenance(range));
+  const references = lazyReferences(input);
+  const common = { map, ...report };
+  if (complete)
+    return Object.freeze({
+      ...common,
+      status: "valid",
+      get references() {
+        return references();
+      },
+    });
+  return Object.freeze({
+    ...common,
+    status: "partial",
+    gaps,
+    get references() {
+      return references();
+    },
+  });
+}
+export function elaborate(input: ElaborateInput): Analysis {
+  const { session, expanded, roots, selected } = run(input, false);
+  const { places } = session;
+  const result = roots.filter((d) => d.present).map((d) => output(session, d));
   if (!result.length && roots.length)
-    run.report(
+    session.report(
       "top.absent",
       "All root components have ispresent=false.",
       selected && identifier(selected),
     );
-  const diagnostics = [...run.diagnostics.values()],
-    gaps = run.gaps;
+  const found = reportOf(places, [session.findings]);
+  const diagnostics = deepFreeze([...expanded.diagnostics, ...found.diagnostics]),
+    gaps = deepFreeze([...expanded.gaps, ...found.gaps]);
+  const { top } = input.configuration;
   const topSelection =
-    selected && input.configuration.top
-      ? { name: input.configuration.top, definition: run.provenance(identifier(selected)) }
+    selected && top
+      ? deepFreeze({ name: top, definition: places.provenance(identifier(selected)) })
       : undefined;
-  if (!result.length) return deepFreeze({ status: "failed", diagnostics, gaps, topSelection });
-  const complete = !gaps.length && !diagnostics.some((d) => d.severity === "error");
-  const map = adoptMap({ complete, roots: Object.freeze(result) });
-  const metadata = deepFreeze({
-    diagnostics,
-    topSelection,
-    references: [...run.references.values()],
+  return publish(input, {
+    roots: Object.freeze(result),
+    places,
+    complete: !gaps.length && !session.failed,
+    gaps,
+    report: { diagnostics, topSelection },
   });
-  if (complete) return Object.freeze({ map, ...metadata, status: "valid" });
-  return Object.freeze({ map, ...metadata, status: "partial", gaps: deepFreeze(gaps) });
 }

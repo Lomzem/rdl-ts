@@ -163,7 +163,16 @@ export class StatementReader extends Reader {
     const { documentId: id } = this.place;
     this.place = outer;
     const length = mark.end - mark.start;
-    return { ...clean, id, tail: id, length, nodes: none, diagnostics, faulty: true, settled: false };
+    return {
+      ...clean,
+      id,
+      tail: id,
+      length,
+      nodes: none,
+      diagnostics,
+      faulty: true,
+      settled: false,
+    };
   }
   private statement(first: number, start: number): Statement {
     const outer = this.place;

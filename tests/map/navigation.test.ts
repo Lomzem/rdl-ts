@@ -4,7 +4,6 @@ import assert from "node:assert/strict";
 import { nullRecord } from "../../src/source/index.js";
 import {
   createMap,
-  mapOfInstance,
   type Instance,
   type RegInstance,
   type FieldInstance,
@@ -80,7 +79,6 @@ test("address hits select array elements and all aliases without enumerating arr
   assert(reg?.kind === "reg" && data);
   expect(hits[3]?.instance).toBe(reg);
   expect(hits[3]?.indices).toEqual([count - 1n, 2n]);
-  expect(mapOfInstance(data)).toBe(map);
   expect(map.parentOf(data)).toBe(reg);
   expect(map.parentOf(reg)).toBe(map.find(path));
   expect(map.find(path + ".alias")).toMatchObject({ aliasTarget: path + ".ctrl" });
@@ -92,11 +90,8 @@ test("address hits select array elements and all aliases without enumerating arr
   expect(map.effectiveProperty(reg, "constructor")).toBeUndefined();
   expect(Object.getPrototypeOf(nullRecord())).toBeNull();
   const other = createMap({ roots: [top], complete: false });
-  const second = other.find("top.bank.ctrl");
-  assert(second);
-  expect(mapOfInstance(ctrl)).toBe(map);
-  expect(mapOfInstance(second)).toBe(other);
-  expect(other.parentOf(ctrl)).toBeUndefined();
+  expect(other.find("top.bank.ctrl")).toBe(ctrl);
+  expect(other.parentOf(data)).toBeUndefined();
 });
 
 test("multidimensional lookup rejects incomplete and invalid indices and preserves base addresses", () => {

@@ -1,5 +1,17 @@
-import { deepFreeze, freezeNew, none, type ComponentKind } from "../source/index.js";
-import type { PropertyOrigin, PropertyValue, RdlValue } from "../map/index.js";
+import {
+  deepFreeze,
+  freezeNew,
+  none,
+  type ComponentKind,
+  type SourceRange,
+} from "../source/index.js";
+import {
+  Assigned,
+  Properties,
+  type PropertyOrigin,
+  type PropertyValue,
+  type RdlValue,
+} from "../map/index.js";
 import type { AssignmentNode, ExpressionNode } from "../syntax/index.js";
 import { integerValue, reservedEnumValue, smallDecimal } from "../values/index.js";
 import { FieldProperties, unset } from "./field-properties.js";
@@ -33,16 +45,22 @@ const initialProperties = new Map(
 
 const initialField = initialProperties.get("field") ?? {};
 
-export function defaults(kind: ComponentKind, name: string): Record<string, PropertyValue> {
+export function defaults(
+  kind: ComponentKind,
+  name: string,
+  source: SourceRange,
+  definition: SourceRange,
+): Record<string, PropertyValue> {
   const known: PropertyValue = Object.freeze({
     state: "known",
     origin: "builtin",
     value: Object.freeze({ kind: "string", value: name }),
   });
-  if (kind === "field") return new FieldProperties(initialField, known);
-  const props: Record<string, PropertyValue> = { ...initialProperties.get(kind), name: known };
-  Object.setPrototypeOf(props, null);
-  return props;
+  if (kind === "field") return new FieldProperties(initialField, known, source, definition);
+  const properties = new Properties(source, definition);
+  Object.assign(properties, initialProperties.get(kind), { name: known });
+  Object.setPrototypeOf(properties, null);
+  return properties;
 }
 export function setProperty(d: Draft, name: string, value: PropertyValue) {
   const old = d.properties[name];
@@ -57,7 +75,7 @@ export function clearProperty(d: Draft, name: string) {
   d.properties[name] = initialProperties.get(d.kind)?.[name] ?? unset;
   d.assigned = d.assigned.filter((assigned) => assigned !== name);
 }
-function setAssigned(d: Draft, node: Assignment, value: PropertyValue & { state: "known" }) {
+function setAssigned(d: Draft, node: Assignment, value: Assigned) {
   if (builtinProperties[node.property]?.group) (d.writes ??= []).push({ node, value });
   setProperty(d, node.property, value);
 }
@@ -99,7 +117,7 @@ function assignConstant(
     const bare = rule.type.startsWith("boolean") ? yes : undefined;
     const v = ast ? constantValue(run, rule.type, ast) : bare;
     if (!v) return false;
-    known = { state: "known", origin, value: v, provenance: run.provenance(node.range) };
+    known = new Assigned(v, origin, node.range);
     if (run.repeated.has(d.declaration)) run.constants.set(expression ?? node, known);
   }
   setAssigned(d, node, known);
@@ -152,13 +170,7 @@ export function assign(
       run.report("interrupt.modifier", "Interrupt modifiers require intr=true.", node.range);
     else if (node.modifier !== "nonsticky") d.interruptType = node.modifier;
   }
-  if (v)
-    setAssigned(d, node, {
-      state: "known",
-      origin,
-      value: v,
-      provenance: run.provenance(node.range),
-    });
+  if (v) setAssigned(d, node, new Assigned(v, origin, node.range));
   else if (node.expression)
     setProperty(d, name, { state: "unavailable", reason: "Invalid property expression." });
   else setProperty(d, name, { state: "unset" });
@@ -208,12 +220,7 @@ export function setWidth(run: Session, d: Draft, width: bigint) {
   const specified = value(d, name);
   if (!builtin(d, name) && specified?.kind === "integer" && specified.value !== width)
     run.report("component.width", "Width conflicts with predefined width.", d.syntax.range);
-  setProperty(d, name, {
-    state: "known",
-    origin: "assignment",
-    value: integerValue(width),
-    provenance: d.source,
-  });
+  setProperty(d, name, new Assigned(integerValue(width), "assignment", d.syntax.range));
 }
 /** Applies the outermost defaults first. */
 function inheritDefaults(run: Session, d: Draft) {

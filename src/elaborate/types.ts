@@ -1,4 +1,4 @@
-import type { ComponentKind, Limits, SourceProvenance, SourceRange } from "../source/index.js";
+import type { ComponentKind, Limits, SourceRange } from "../source/index.js";
 import type { SourceFile, IncludeBinding } from "../preprocess/index.js";
 import type {
   AssignmentNode,
@@ -67,8 +67,6 @@ export interface Draft {
   properties: Record<string, PropertyValue>;
   /** Names of the properties that no longer hold their builtin value. */
   assigned: string[];
-  source: SourceProvenance;
-  definition: SourceProvenance;
   typeName?: string;
   /** How many leading body items need no more work to bind their properties. */
   bound: number;

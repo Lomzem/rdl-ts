@@ -85,7 +85,7 @@ export function enumeration(run: Session, s: Scope, node: EnumNode) {
       ...(v.sized && { sized: true }),
     });
   }
-  const result = { name: node.name, members: items, source: run.provenance(node.range) };
+  const result = { name: node.name, members: items };
   s.setEnum(result);
   enumProperties(run, s, node);
   run.evaluating.delete(node);
@@ -144,7 +144,7 @@ function evaluateInScope(
     unset: string | undefined;
   const result = evaluateExpression(ast, {
     limits: run.input.limits,
-    spend: (steps, bits) => run.spend(steps * COST.step + bits * COST.bit),
+    spend: (steps, bits) => run.spend(steps * COST.step + bits * COST.character),
     resolve: (name, qualifier = false) => {
       if (!run.spend(s.depth * COST.scope)) return;
       const owner = qualifier || typeOnly ? undefined : parameterScope(run, s, name, ast.range);

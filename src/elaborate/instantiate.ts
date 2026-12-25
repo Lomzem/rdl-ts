@@ -122,8 +122,6 @@ function instantiate(
     scope: local,
     declaration: decl,
     syntax,
-    source: run.provenance(syntax.range),
-    definition: run.provenance(decl.range),
     typeName: declared,
     bound: 0,
     settled: false,
@@ -131,7 +129,7 @@ function instantiate(
     present: true,
     external: imposed ?? own ?? inherited,
     imposed: kind === "regfile" ? (imposed ?? own) : undefined,
-    properties: defaults(kind, name),
+    properties: defaults(kind, name, syntax.range, decl.range),
     assigned: [],
     children: none,
     dimensions: none,
@@ -191,7 +189,7 @@ export function build(run: Session, nodes: readonly SyntaxNode[]) {
     if (top !== undefined && run.root.name(top)?.instance)
       run.report("configuration.top-kind", "The top must be an address map.");
     else if (top !== undefined) run.report("top.unknown", "Unknown top '" + top + "'.");
-    else if (!roots.length && ![...run.diagnostics.values()].some((d) => d.severity === "error"))
+    else if (!roots.length && !run.failed)
       run.report("top.missing", "No address map is available.");
   } else if (selected.kind !== "component" || selected.componentKind !== "addrmap")
     run.report("configuration.top-kind", "The top must be an address map.", selected.range);

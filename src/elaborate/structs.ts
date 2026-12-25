@@ -123,9 +123,11 @@ export function convert(
 /** Spends the work to copy, compare or check a value, which can contain one part many times. */
 function spendOn(run: Session, v: RdlValue): boolean {
   if (v.kind === "integer" || v.kind === "enum")
-    return run.spend(COST.step + (v.width ?? 64) * COST.bit);
+    return run.spend(COST.step + (v.width ?? 64) * COST.character);
   if (v.kind === "enumType")
-    return run.spend(v.members.reduce((sum, m) => sum + COST.step + (m.width ?? 64) * COST.bit, 0));
+    return run.spend(
+      v.members.reduce((sum, m) => sum + COST.step + (m.width ?? 64) * COST.character, 0),
+    );
   let parts: readonly RdlValue[] = none;
   if (v.kind === "array") parts = v.elements;
   if (v.kind === "struct") parts = Object.values(v.fields);
