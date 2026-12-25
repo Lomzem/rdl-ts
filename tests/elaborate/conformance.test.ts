@@ -98,14 +98,21 @@ describe("independent SystemRDL conformance fixtures", () => {
       "true?1:64'h1",
       "{2{32'h0}}",
       "64'(1)",
+      "+64'h1",
+      "bit'(64'h1)",
+      "bit'(E::A)",
     ])
-      rejects(`addrmap top {reg {field {donttest=${mask};} data[8];} ctrl;};`, "field.maskwidth");
+      rejects(
+        `enum E {A=64'h1;};addrmap top {reg {field {donttest=${mask};} data[8];} ctrl;};`,
+        "field.maskwidth",
+      );
   });
   test("5.2.2.1 accepts a mask without a size if the field can hold it", () => {
     const report = (mask: number) =>
       analyze(`addrmap top {reg {field {donttest=${mask};} data[8];} ctrl;};`);
-    expect(errors(report(255))).toEqual([]);
-    expect(errors(report(256))).toEqual(["field.maskwidth"]);
+    expect(errors(report("255"))).toEqual([]);
+    expect(errors(report("1<<64'h0"))).toEqual([]);
+    expect(errors(report("256"))).toEqual(["field.maskwidth"]);
   });
   test("5.2.2.1 reads a number as a boolean outside a field", () => {
     const report = analyze("addrmap top {default donttest=1;reg {field {} data;} ctrl;};");

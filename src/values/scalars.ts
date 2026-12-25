@@ -75,7 +75,8 @@ export function numeric(v: RdlValue): bigint | undefined {
   if (v.kind === "integer" || (v.kind === "enum" && !enums.has(v.enumName))) return v.value;
 }
 /** Whether a value has the width of 64 bits because the source asks for it. */
-export const isSized = (v: RdlValue) => v.kind === "integer" && v.sized === true;
+export const isSized = (v: RdlValue) =>
+  (v.kind === "integer" || v.kind === "enum") && v.sized === true;
 export function widthOf(v: RdlValue) {
   if (v.kind === "integer" || v.kind === "enum") return v.width ?? 64;
   return 1;

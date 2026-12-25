@@ -78,7 +78,12 @@ export function enumeration(run: Session, s: Scope, node: EnumNode) {
       run.report("enum.duplicate-value", "Enumeration values must be unique.", m.range);
     seen.add(v.value);
     next = v.value + 1n;
-    items.push({ name: m.name, value: v.value, width: v.width });
+    items.push({
+      name: m.name,
+      value: v.value,
+      width: v.width,
+      ...(v.sized && { sized: true }),
+    });
   }
   const result = { name: node.name, members: items, source: run.provenance(node.range) };
   s.setEnum(result);
@@ -181,7 +186,7 @@ export function toNumber(run: Session, type: string, v: RdlValue, range?: Source
     false,
     "warning",
   );
-  return integerValue(v.value, v.width);
+  return integerValue(v.value, v.width, v.sized);
 }
 function numberValue(run: Session, s: Scope, e?: ExpressionSyntax) {
   const v = evaluate(run, s, e?.ast);

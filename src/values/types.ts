@@ -18,6 +18,7 @@ export interface EnumMemberValue {
   readonly name: string;
   readonly value: bigint;
   readonly width?: number;
+  readonly sized?: true;
 }
 export interface EnumValue {
   readonly kind: "enum";
@@ -25,6 +26,7 @@ export interface EnumValue {
   readonly memberName: string;
   readonly value: bigint;
   readonly width?: number;
+  readonly sized?: true;
 }
 export interface EnumTypeValue {
   readonly kind: "enumType";

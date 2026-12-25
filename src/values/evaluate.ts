@@ -338,6 +338,7 @@ class Evaluator {
           memberName: name,
           value: member.value,
           width: member.width,
+          ...(member.sized && { sized: true }),
         });
     }
     if (value.kind === "reference" && operator !== "::") {
