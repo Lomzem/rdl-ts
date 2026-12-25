@@ -341,6 +341,13 @@ describe("independent SystemRDL conformance fixtures", () => {
     expect(addresses).toEqual(["a 32", "b 0", "c 8", "d 64", "e 68", "g 96"]);
     expect(find(report, "top")).toMatchObject({ size: 100n });
   });
+  test("5.1.2.3 a component ends at its highest child, wherever that child is declared", () => {
+    const report = analyze(
+      "reg T {field {} f;};addrmap top {regfile {T a @0x20;T b @0;} low;T next;};",
+    );
+    expect(find(report, "low")).toMatchObject({ size: 0x24n });
+    expect(find(report, "next")).toMatchObject({ address: 0x24n });
+  });
   test("5.1.3.1 accepts a default and an assignment of one property in one scope", () => {
     const report = analyze('addrmap top {default desc="a"; desc="b"; reg {field {} f;} ctrl;};');
     expect(errors(report)).toEqual([]);
