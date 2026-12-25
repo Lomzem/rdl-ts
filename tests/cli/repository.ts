@@ -72,7 +72,7 @@ export class Repository {
   shell(script: string, env?: Variables) {
     return this.run("sh", ["-c", script], { env });
   }
-  write(path: string, text: string) {
+  write(path: string, text: string | Uint8Array) {
     mkdirSync(dirname(join(this.root, path)), { recursive: true });
     writeFileSync(join(this.root, path), text);
   }

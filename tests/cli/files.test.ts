@@ -1,5 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
-import { removeFolders, Repository } from "./repository.js";
+import { readdirSync } from "node:fs";
+import { removeFolders, Repository, temporaryFolder } from "./repository.js";
 
 afterAll(removeFolders);
 const folder = new Repository();
@@ -45,7 +46,7 @@ test("shows one row for each component, the breaking ones first, and the totals"
       "  ~ top.other ≈          name plain → other",
       "  + top.more[2]          at 0x20000, 3 registers",
       "  + top.bank.extra       at 0x1000",
-      "±1,211  !1,204 breaking  1 behaviour  1 renamed  5 additive",
+      "1,211 components changed; 1,204 breaking; 1 behaviour; 1 renamed; 5 additive",
     ),
   );
   expect(status).toBe(0);
@@ -54,9 +55,9 @@ test("shows one row for each component, the breaking ones first, and the totals"
 test("an added or removed address map stays visible next to another one", () => {
   const [one, two] = [top(reg("a"), "one"), top(reg("b"), "two")];
   const { out } = registers(one + two, top(reg("a", "field {} g[3:0];"), "one") + two);
-  expect(out).toBe(lines(title, "! ~ one.a  +g[3:0]; -f[0]", "±1  !1 breaking"));
+  expect(out).toBe(lines(title, "! ~ one.a  +g[3:0]; -f[0]", "1 component changed; 1 breaking"));
   expect(registers(two, one + two).out).toBe(
-    lines(title, "  + one  at 0x0, 1 register", "±2  2 additive"),
+    lines(title, "  + one  at 0x0, 1 register", "2 components changed; 2 additive"),
   );
 });
 test("text from a source cannot control the terminal", () => {
@@ -65,7 +66,11 @@ test("text from a source cannot control the terminal", () => {
     top('desc="\u001b[31m\u009b\u202e\n";' + reg("x")),
   );
   expect(out).toBe(
-    lines(title, '  ~ top  desc "a" → "\\u001b[31m\\u{9b}\\u{202e}\\n"', "±1  1 documentation"),
+    lines(
+      title,
+      '  ~ top  desc "a" → "\\u001b[31m\\u{9b}\\u{202e}\\n"',
+      "1 component changed; 1 documentation",
+    ),
   );
   expect(registers('`include "\u001b[31m"\n', "").out).toBe(
     `${title}: not compared, old file, line 1: cannot read \\u{1b}[31m\n`,
@@ -78,7 +83,10 @@ test("a long report in front of a text diff ends with the number of hidden rows"
   folder.write("new.rdl", many("field {sw=r;} f;"));
   const report = folder.tool("old.rdl", "new.rdl").out.split("\n\n")[0]?.split("\n") ?? [];
   expect(report).toHaveLength(1 + 40 + 2);
-  expect(report.slice(-2)).toEqual(["    … 5 more, !5 breaking", "±45  !45 breaking"]);
+  expect(report.slice(-2)).toEqual([
+    "    … 5 more rows, 5 breaking",
+    "45 components changed; 45 breaking",
+  ]);
   expect(folder.tool("--registers", "old.rdl", "new.rdl").out.split("\n")).toHaveLength(1 + 45 + 2);
 });
 test("a comment has no effect on the registers, and equal files give no output", () => {
@@ -98,7 +106,7 @@ test("reads the includes next to each file", () => {
     lines(
       "registers in a/top.rdl → b/top.rdl",
       "! ~ top.q  f: bits [7:0] → [3:0]",
-      "±1  !1 breaking",
+      "1 component changed; 1 breaking",
     ),
   );
 });
@@ -116,13 +124,58 @@ test("compares pipes, a file with nothing, and a missing file", () => {
   folder.write("old.rdl", base);
   folder.write("new.rdl", base.replace(" a;", " b;"));
   const piped = "cat old.rdl | rdl-diff --exit-code /dev/stdin new.rdl";
-  const { status, out } = folder.shell(piped);
+  const temporary = temporaryFolder();
+  const { status, out } = folder.shell(piped, { TMPDIR: temporary });
+  expect(readdirSync(temporary).filter((name) => name.startsWith("rdl-diff-"))).toEqual([]);
   expect(status).toBe(0);
   expect(out).toContain("name a → b");
   expect(out).toMatch(/^-reg .* a;$[^]*^\+reg .* b;$/mu);
   expect(folder.tool("--registers", "/dev/null", "new.rdl").out).toContain(
     "+ top  at 0x0, 1 register",
   );
+  const noFolder = folder.shell(piped, { TMPDIR: "/none" });
+  expect(noFolder).toMatchObject({ status: 2, out: "" });
+  expect(noFolder.errors).toMatch(/^rdl-diff: [^\n]*\n$/u);
   const missing = folder.tool("--exit-code", "none.rdl", "new.rdl");
   expect(missing).toEqual({ status: 2, out: "", errors: "rdl-diff: none.rdl does not exist\n" });
+});
+
+test("shows a breaking change in full, and each change with --registers", () => {
+  const name = (end: string) => `signal_with_a_name_longer_than_forty_characters_${end}`;
+  const wired = (end: string, text: string) =>
+    top(
+      `signal {} ${name("before")};\nsignal {} ${name("after")};\n` +
+        `reg { desc="${text}"; field { swwe=${name(end)}; } f; } a;\n`,
+    );
+  const [before, after] = ["old ".repeat(40), "new ".repeat(40)];
+  const { out } = registers(wired("before", before), wired("after", after), 2000);
+  const wiring = `f: swwe top.${name("before")} → top.${name("after")}`;
+  expect(out).toContain(`desc "${before}" → "${after}"`);
+  expect(out).toContain(wiring);
+  const short = folder.run("rdl-diff", ["old.rdl", "new.rdl"], { env: { COLUMNS: "2000" } }).out;
+  expect(short).toContain(`desc changed; ${wiring}\n`);
+});
+test("a row in front of a text diff ends with the number of hidden field changes", () => {
+  const fields = (reset: number, access: string) => {
+    const others = Array.from({ length: 9 }, (_, i) => `field {sw=${access};} f${i};`);
+    return top(reg("a", `field {reset=${reset};} first; ${others.join(" ")}`));
+  };
+  const { out } = registers(fields(0, "rw"), fields(1, "r"));
+  expect(out).toContain("f8: sw rw → r");
+  expect(out).not.toContain("more");
+  const short = folder.tool("old.rdl", "new.rdl").out;
+  expect(short.slice(0, short.indexOf("\n\n")).replaceAll(/\s+/gu, " ")).toEndWith(
+    "f7: sw rw → r; … 2 more field changes, 1 breaking 1 component changed; 1 breaking",
+  );
+});
+test("takes file names after --, and shows a name in an error without its control characters", () => {
+  folder.write("--old.rdl", base);
+  folder.write("new.rdl", base);
+  expect(folder.tool("--registers", "--", "--old.rdl", "new.rdl")).toMatchObject({ status: 0 });
+  expect(folder.tool("--old.rdl", "new.rdl").errors).toStartWith(
+    "rdl-diff: Unknown option --old.rdl\n",
+  );
+  expect(folder.tool("evil\u001b[2J.rdl", "new.rdl").errors).toBe(
+    "rdl-diff: evil\\u{1b}[2J.rdl does not exist\n",
+  );
 });

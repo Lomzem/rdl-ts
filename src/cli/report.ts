@@ -49,11 +49,7 @@ function valueText(value: RdlValue): string {
 function propertyText(property: PropertyValue | undefined) {
   return property?.state === "known" ? valueText(property.value) : "none";
 }
-const longest = 40;
-function changed(label: string, before: string, after: string) {
-  if (before.length > longest || after.length > longest) return `${label} changed`;
-  return `${label} ${before} → ${after}`;
-}
+const changed = (label: string, before: string, after: string) => `${label} ${before} → ${after}`;
 function memberText({ before, after }: Extract<Difference, { kind: "enumMember" }>) {
   const text = (member: typeof before) => (member ? `${member.name}=${hex(member.value)}` : "");
   if (!before) return `enum +${text(after)}`;
@@ -113,21 +109,30 @@ const labels = {
 };
 const isBreaking = ({ impact }: { readonly impact: Impact }) => impact === "breaking";
 const inferredSign = (inferred: boolean) => (inferred ? " ≈" : "");
-/** The breaking parts are first, because a long row can hide its last parts. */
 const breakingFirst = <T>(items: readonly T[], test: (item: T) => boolean) => [
   ...items.filter(test),
   ...items.filter((item) => !test(item)),
 ];
-/** One part for each difference, with the name of the field, if any, before the first one. */
-function partsOf(differences: readonly Difference[], prefix = ""): Part[] {
+const longest = 80;
+/** The text diff shows a long value, unless it is the reason for a breaking change. */
+function shortText(difference: Difference, full: boolean) {
+  const text = differenceText(difference);
+  if (full || isBreaking(difference) || text.length <= longest) return text;
+  return `${text.slice(0, text.indexOf(" "))} changed`;
+}
+function partsOf(differences: readonly Difference[], full: boolean, prefix = ""): Part[] {
   return breakingFirst(differences, isBreaking).map((difference, i) => ({
-    text: (i ? "" : prefix) + differenceText(difference),
+    text: (i ? "" : prefix) + shortText(difference, full),
     breaking: isBreaking(difference),
   }));
 }
-function fieldParts(change: FieldChange): Part[] {
+function fieldParts(change: FieldChange, full: boolean): Part[] {
   if (change.status === "changed")
-    return partsOf(change.differences, `${change.after.name}${inferredSign(change.inferred)}: `);
+    return partsOf(
+      change.differences,
+      full,
+      `${change.after.name}${inferredSign(change.inferred)}: `,
+    );
   const field = change.after ?? change.before;
   const mark = change.after ? "+" : "-";
   return [{ text: `${mark}${field.name}${bits(field)}`, breaking: isBreaking(change) }];
@@ -165,24 +170,24 @@ function loneRow(
   const subject = instance.path + array(instance.dimensions);
   return { mark, breaking: isBreaking({ impact }), subject, groups: [parts] };
 }
-function rowOf(change: ComponentChange, inside: number): Row {
+const hasBreakingPart = (parts: readonly Part[]) => parts.some((part) => part.breaking);
+function rowOf(change: ComponentChange, inside: number, full: boolean): Row {
   if (change.status === "shifted") return shiftRow(change);
   if (change.status !== "changed")
     return change.after
       ? loneRow(change.after, "+", change.impact, inside)
       : loneRow(change.before, "-", change.impact, inside);
-  const groups = [partsOf(change.differences), ...change.fields.map(fieldParts)].filter(
-    (group) => group.length,
-  );
+  const own = partsOf(change.differences, full);
+  const fields = change.fields.map((field) => fieldParts(field, full));
   return {
     mark: "~",
     breaking: isBreaking(change),
     subject: change.after.path + inferredSign(change.inferred),
-    groups: breakingFirst(groups, (group) => group.some((part) => part.breaking)),
+    groups: [...(own.length ? [own] : []), ...breakingFirst(fields, hasBreakingPart)],
   };
 }
 /** Groups each added or removed component under the outermost container that shares its status. */
-function topLevel(changes: readonly ComponentChange[]) {
+function topLevel(changes: readonly ComponentChange[], full: boolean) {
   const holders = new Map<string, string>();
   const inside = new Map<string, number>();
   const result: ComponentChange[] = [];
@@ -211,7 +216,7 @@ function topLevel(changes: readonly ComponentChange[]) {
   }
   return result.map((change) => {
     const path = change.status === "shifted" ? "" : (change.after ?? change.before).path;
-    return rowOf(change, inside.get(key(change.status, path)) ?? 0);
+    return rowOf(change, inside.get(key(change.status, path)) ?? 0, full);
   });
 }
 const classes: readonly Impact[] = [
@@ -227,20 +232,19 @@ function totals({ counts }: MapComparison) {
   const parts = classes.flatMap((impact) => {
     if (!counts[impact]) return [];
     const text = `${count(counts[impact])} ${impact}`;
-    return [impact === "breaking" ? paint("breaking", `!${text}`) : text];
+    return [impact === "breaking" ? paint("breaking", text) : text];
   });
-  return `±${count(total)}  ${parts.join("  ")}`;
+  return [`${plural(total, "component")} changed`, ...parts].join("; ");
 }
 const shownRows = 40;
-/** One row for each changed component, the breaking ones first, and then the totals. */
 export function reportOf(comparison: MapComparison, { width, full }: ReportOptions): string {
   if (!comparison.changes.length) return "no register changes\n";
-  const rows = breakingFirst(topLevel(comparison.changes), (row) => row.breaking);
+  const rows = breakingFirst(topLevel(comparison.changes, full), (row) => row.breaking);
   const shown = full ? rows : rows.slice(0, shownRows);
   const lines = layOut(shown, { width, full });
   const hidden = rows.length - shown.length;
   const breaking = rows.slice(shown.length).filter((row) => row.breaking).length;
-  const alarm = breaking ? `, ${paint("breaking", `!${count(breaking)} breaking`)}` : "";
-  if (hidden) lines.push(`    … ${count(hidden)} more${alarm}`);
+  const alarm = breaking ? `, ${paint("breaking", `${count(breaking)} breaking`)}` : "";
+  if (hidden) lines.push(`    … ${count(hidden)} more rows${alarm}`);
   return [...lines, totals(comparison), ""].join("\n");
 }

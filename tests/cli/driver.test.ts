@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { removeFolders, Repository, temporaryFolder, type Runtime } from "./repository.js";
 
@@ -17,7 +17,8 @@ function changed(runtime?: Runtime) {
 }
 const repository = changed();
 const plain = repository.git("diff", "--no-ext-diff");
-const report = "registers in a.rdl\n  ~ top.a  f: reset 0x0 → 0x1\n±1  1 behaviour\n\n";
+const report =
+  "registers in a.rdl\n  ~ top.a  f: reset 0x0 → 0x1\n1 component changed; 1 behaviour\n\n";
 
 test.each(["bun", "node"] as const)(
   "%s shows the text diff if a comparison takes too long",
@@ -70,15 +71,21 @@ test("shows a conflict as git does", () => {
   conflict.write("a.rdl", text(2));
   conflict.commit();
   expect(conflict.run("git", ["merge", "main"]).status).toBe(1);
-  for (const args of [["diff"], ["diff", "--cached"]])
-    expect(conflict.git(...args)).toBe(conflict.git(...args, "--no-ext-diff"));
+  const expectSame = () => {
+    for (const args of [["diff"], ["diff", "--cached"]])
+      expect(conflict.git(...args)).toBe(conflict.git(...args, "--no-ext-diff"));
+  };
+  expectSame();
+  rmSync(join(conflict.bin, "rdl-diff"));
+  expectSame();
 });
 test("leaves no file in the repository or the temporary folder", () => {
+  const fresh = changed();
   const files = () =>
-    new Set(readdirSync(join(repository.root, ".git"), { recursive: true, encoding: "utf8" }));
-  const index = () => readFileSync(join(repository.root, ".git/index"));
+    new Set(readdirSync(join(fresh.root, ".git"), { recursive: true, encoding: "utf8" }));
+  const index = () => readFileSync(join(fresh.root, ".git/index"));
   const before = [files(), index()];
-  repository.git("diff");
+  expect(fresh.git("diff")).toBe(report + plain);
   expect([files(), index()]).toEqual(before);
   expect(readdirSync(temporary).filter((name) => name.startsWith("rdl-diff-"))).toEqual([]);
 });

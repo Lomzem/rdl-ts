@@ -109,18 +109,20 @@ registers in dma.rdl
 ! ~ dma.status … count7  9 registers moved by +0x4
   ~ dma.version ≈        name id → version
   + dma.limit            at 0x8
-±12  !10 breaking  1 renamed  1 additive
+12 components changed; 10 breaking; 1 renamed; 1 additive
 ```
 
-`!` marks a breaking change, `+` an added, `-` a removed, and `~` a changed component. `≈` marks a pair that the comparison inferred, and `±` is the number of changed components. The words in the last row are the impacts of [`compareMaps`](#compare-two-versions).
+`!` marks a breaking change, `+` an added, `-` a removed, and `~` a changed component. `≈` marks a pair that the comparison inferred. The words in the last row are the impacts of [`compareMaps`](#compare-two-versions).
 
-`setup` writes only to `.git/config` and `.git/info/attributes`, so it has no effect on other people. It does not replace a driver that `.rdl` files already have, unless you add `--force`. `rdl-diff setup --undo` removes what it wrote.
+`setup` writes only to `.git/config` and `.git/info/attributes`, so it has no effect on other people. It refuses if `.rdl` files already have another driver, unless you add `--force`. It adds its lines at the end and changes no other line, so `rdl-diff setup --undo` restores both files byte for byte. If you edited them after setup, `--undo` removes only the lines of setup.
+
+`git apply` accepts the output of `git diff`, with or without `--binary`. If `rdl-diff` is not installed, `git diff` shows the text diff of git.
 
 - `git log -p` and `git show` use the command only with `--ext-diff`. `git add -p` and `git format-patch` never use it.
-- Git does not tell a driver about options such as `-w`, `-U10`, `--word-diff`, or `--color`. For these, use `git diff --no-ext-diff`, which shows only the text diff.
+- Git does not tell a driver about options such as `-w`, `-U10`, `--word-diff`, or `--color`. For these, use `git diff --no-ext-diff`, which shows only the text diff. Git also ignores `--output` for a file with a driver.
 - Git gives a driver only one file. If a file needs an include or a component from another file, does not compile, or takes more than 10 seconds, then you get the text diff and one line with the reason. `RDL_DIFF_TIMEOUT` sets another number of seconds.
 
-Without git, `rdl-diff old.rdl new.rdl` compares two files. It also reads the includes next to each file. `--registers` and `--text` show only one of the two parts. With `--exit-code`, the command exits with 3 for a breaking change, with 2 if it cannot compare the files, and with 0 for all else:
+Without git, `rdl-diff old.rdl new.rdl` compares two files. It also reads the includes next to each file. `--registers` and `--text` show only one of the two parts. In front of a text diff, long rows and reports are cut, and `--registers` shows them in full. Put `--` before a file name that starts with `-`. With `--exit-code`, the command exits with 3 for a breaking change, with 2 if it cannot compare the files, and with 0 for all else:
 
 ```sh
 git show HEAD:dma.rdl | rdl-diff --registers --exit-code /dev/stdin dma.rdl

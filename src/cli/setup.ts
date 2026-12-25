@@ -1,111 +1,93 @@
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
 import { err, ok, type Result } from "../source/index.js";
+import { addBlock, hasBlock, removeBlock, type Block } from "./block.js";
+import { otherDriver } from "./drivers.js";
 import { ask, run } from "./git.js";
+import { readMetadata, replaceAll, type Change, type MetadataFile } from "./metadata.js";
+import { driverCommand } from "./text-diff.js";
 
-/**
- * Git stops a diff if its driver fails or is not installed. The shell then shows the text diff, and
- * `:` hides its status, because git accepts only zero.
- */
-const command =
-  'f() { rdl-diff "$@" || git --no-pager diff --no-ext-diff --no-index -- "$2" "$5" || :; }; f';
 const key = "diff.rdl.command";
-/** The local command that `--force` replaced. */
-const replacedKey = "diff.rdl.replacedCommand";
-const line = "*.rdl diff=rdl";
-const block = `# Written by "rdl-diff setup"\n${line}\n`;
+const quoted = driverCommand.replaceAll(/["\\]/gu, "\\$&");
+const configBlock: Block = { section: '[diff "rdl"]', line: `\tcommand = "${quoted}"` };
+const attributesBlock: Block = { line: "*.rdl diff=rdl" };
 
-interface Repository {
-  readonly attributesFile: string;
-  readonly attributes: string;
-  /** The command that git uses now, from any configuration file. */
-  readonly current?: string;
-  /** The command in the configuration of this repository. */
-  readonly local?: string;
+interface State {
+  readonly config: MetadataFile;
+  readonly attributes: MetadataFile;
 }
-async function setting(...args: readonly string[]) {
-  const found = await ask(["config", ...args]);
-  return found.ok ? found.value : undefined;
+/** Setup and undo read this, plan both files from it, and then write once. */
+async function readState(): Promise<Result<State, string>> {
+  const folder = await ask(["rev-parse", "--git-common-dir"]);
+  if (!folder.ok) return err("Run this in a git repository");
+  const config = await readMetadata(folder.value, "config");
+  if (!config.ok) return config;
+  const attributes = await readMetadata(folder.value, "info/attributes");
+  return attributes.ok ? ok({ config: config.value, attributes: attributes.value }) : attributes;
 }
-async function inspect(): Promise<Result<Repository, string>> {
-  const path = await ask(["rev-parse", "--git-path", "info/attributes"]);
-  if (!path.ok) return err("Run this in a git repository");
-  const attributes = await readFile(path.value, "utf8").then(
-    (text) => text,
-    () => "",
-  );
-  const [current, local] = [await setting("--get", key), await setting("--local", "--get", key)];
-  return ok({ attributesFile: path.value, attributes, current, local });
+const change = (file: MetadataFile, text: string | undefined): Change[] =>
+  text === file.text ? [] : [{ file, text }];
+
+interface Setting {
+  readonly scope: string;
+  readonly command: string;
 }
-/** The driver that an `.rdl` file has from another attribute, such as a committed one. */
-async function otherDriver(): Promise<string | undefined> {
-  const top = await ask(["rev-parse", "--show-cdup"]);
-  const cwd = (top.ok && top.value) || ".";
-  const files = await run("git", ["ls-files", "-z", "--", "*.rdl"], { cwd });
-  const input = `any.rdl\0${files.output}`;
-  const { output } = await run("git", ["check-attr", "-z", "--stdin", "diff"], { cwd, input });
+/** All drivers in the settings of git. The last one has the highest priority. */
+async function configuredDrivers(): Promise<readonly Setting[]> {
+  const { output } = await run("git", ["config", "-z", "--show-scope", "--get-all", key]);
   const cells = output.split("\0");
-  for (let i = 0; i + 2 < cells.length; i += 3) {
-    const value = cells[i + 2];
-    if (value !== "unspecified" && value !== "rdl") return `${cells[i]} has diff=${value}`;
-  }
+  return cells.flatMap((command, i) => (i % 2 ? [{ scope: cells[i - 1] ?? "", command }] : []));
 }
-async function writeAttributes(path: string, text: string) {
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, text);
-}
-const isOurs = (value: string) => value.includes("rdl-diff");
+const refresh = (text: string | undefined, block: Block) =>
+  addBlock(text === undefined ? undefined : removeBlock(text, block), block);
 
-/** Writes only what is missing, so a second call or a call after a crash ends in the same state. */
-export async function setup(force: boolean): Promise<Result<string, string>> {
-  const repository = await inspect();
-  if (!repository.ok) return repository;
-  const { attributesFile, attributes, current, local } = repository.value;
-  const hasLine = attributes.includes(block);
-  if (hasLine && current === command) return ok("Already set up. Nothing changed.\n");
-  if (!force) {
-    if (current !== undefined && current !== command)
-      return err(`${key} is already ${current}\nReplace it with --force`);
-    const other = hasLine ? undefined : await otherDriver();
-    if (other) return err(`${other}\nReplace it with --force`);
-  }
-  if (current !== command) {
-    if (local !== undefined && !isOurs(local)) await ask(["config", "--local", replacedKey, local]);
-    const written = await ask(["config", "--local", "--replace-all", key, command]);
-    if (!written.ok) return written;
-  }
-  if (!hasLine) {
-    const separator = attributes && !attributes.endsWith("\n") ? "\n" : "";
-    await writeAttributes(attributesFile, attributes + separator + block);
-  }
-  const configFile = await ask(["rev-parse", "--git-path", "config"]);
-  return ok(
-    `${configFile.ok ? configFile.value : ".git/config"}: ${key} = ${command}\n` +
-      `${attributesFile}: ${line}\n` +
-      `Undo with: rdl-diff setup --undo\n` +
-      ((await isInstalled()) ? "" : "rdl-diff is not on PATH, so git shows only the text diff\n"),
+/** The new content of both files, or the reason why setup does not write. */
+function plan(
+  { config, attributes }: State,
+  drivers: readonly Setting[],
+  other: string | undefined,
+  force: boolean,
+): Result<readonly Change[], string> {
+  const above = drivers.find(
+    ({ scope, command }) => /^(?:worktree|command)$/u.test(scope) && command !== driverCommand,
   );
+  if (above) return err(`${key} is in the ${above.scope} configuration, which has priority`);
+  const command = drivers.at(-1)?.command;
+  const isOther = command !== undefined && command !== driverCommand;
+  if (isOther && !force) return err(`${key} is already "${command}"; --force replaces it`);
+  if (other !== undefined && !force) return err(`${other}; --force replaces it`);
+  const hasDriver = hasBlock(config.text, configBlock) && !isOther;
+  const hasRule = hasBlock(attributes.text, attributesBlock) && other === undefined;
+  return ok([
+    ...change(config, hasDriver ? config.text : refresh(config.text, configBlock)),
+    ...change(attributes, hasRule ? attributes.text : refresh(attributes.text, attributesBlock)),
+  ]);
 }
-async function isInstalled() {
-  return (await run("sh", ["-c", "command -v rdl-diff"])).status === 0;
+export async function setup(force: boolean): Promise<Result<readonly string[], string>> {
+  const state = await readState();
+  if (!state.ok) return state;
+  const { config, attributes } = state.value;
+  const [drivers, other] = [await configuredDrivers(), await otherDriver(attributes.path)];
+  const changes = plan(state.value, drivers, other, force);
+  if (!changes.ok) return changes;
+  if (!changes.value.length) return ok(["Already set up. Nothing changed."]);
+  const written = await replaceAll(changes.value);
+  if (!written.ok) return written;
+  const isInstalled = (await run("sh", ["-c", "command -v rdl-diff"])).status === 0;
+  return ok([
+    `${config.path}: ${key}, which runs rdl-diff, or git alone if rdl-diff is missing`,
+    `${attributes.path}: ${attributesBlock.line}`,
+    "Undo with: rdl-diff setup --undo",
+    ...(isInstalled ? [] : ["rdl-diff is not on PATH, so git shows only the text diff"]),
+  ]);
 }
-export async function undo(): Promise<Result<string, string>> {
-  const repository = await inspect();
-  if (!repository.ok) return repository;
-  const { attributesFile, attributes, local } = repository.value;
-  const removed: string[] = [];
-  if (local !== undefined && isOurs(local)) {
-    const old = await setting("--local", "--get", replacedKey);
-    const change = old === undefined ? ["--unset-all", key] : ["--replace-all", key, old];
-    const written = await ask(["config", "--local", ...change]);
-    if (!written.ok) return written;
-    await ask(["config", "--local", "--unset-all", replacedKey]);
-    removed.push(old === undefined ? `Removed ${key}` : `Restored ${key} = ${old}`);
-  }
-  if (attributes.includes(block)) {
-    const rest = attributes.replace(block, "");
-    await (rest ? writeFile(attributesFile, rest) : rm(attributesFile));
-    removed.push(`Removed ${line} from ${attributesFile}`);
-  }
-  return ok(`${removed.length ? removed.join("\n") : "Nothing to undo."}\n`);
+export async function undo(): Promise<Result<readonly string[], string>> {
+  const state = await readState();
+  if (!state.ok) return state;
+  const { config, attributes } = state.value;
+  const changes = [
+    ...change(config, config.text && removeBlock(config.text, configBlock)),
+    ...change(attributes, attributes.text && removeBlock(attributes.text, attributesBlock)),
+  ];
+  if (!changes.length) return ok(["Setup wrote nothing here. Nothing changed."]);
+  const written = await replaceAll(changes);
+  return written.ok ? ok(changes.map(({ file }) => `${file.path}: removed`)) : written;
 }

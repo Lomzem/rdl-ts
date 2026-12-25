@@ -29,11 +29,16 @@ interface Layout {
   readonly width: number;
   readonly full: boolean;
 }
-/** The visible parts in one list, with a semicolon after a group and a comma inside it. */
 function partsOf({ groups }: Row, full: boolean): readonly Part[] {
-  const hidden = full ? 0 : Math.max(0, groups.length - shownGroups);
-  const more = [{ text: `… ${hidden} more`, breaking: false }];
-  const shown = hidden ? [...groups.slice(0, shownGroups), more] : groups;
+  const hidden = full ? [] : groups.slice(shownGroups);
+  const alarms = hidden.filter((group) => group.some((part) => part.breaking)).length;
+  const more = [
+    {
+      text: `… ${hidden.length} more field change${hidden.length === 1 ? "" : "s"}${alarms ? `, ${alarms} breaking` : ""}`,
+      breaking: alarms > 0,
+    },
+  ];
+  const shown = hidden.length ? [...groups.slice(0, shownGroups), more] : groups;
   return shown.flatMap((group, i) =>
     group.map(({ text, breaking }, k) => {
       const end = i < shown.length - 1 ? ";" : "";
@@ -64,8 +69,8 @@ function rowLines(row: Row, column: number, { width, full }: Layout): string[] {
   }
   return [...lines, line.trimEnd()];
 }
-/** Puts the changes of each row in one column, and continues a row that is too long under it. */
-export function layOut(rows: readonly Row[], layout: Layout): string[] {
+export function layOut(given: readonly Row[], layout: Layout): string[] {
+  const rows = given.map((row) => ({ ...row, subject: printable(row.subject) }));
   const longest = rows.reduce((length, row) => Math.max(length, row.subject.length), 0);
   const column = Math.min(longest, Math.floor(layout.width * 0.4));
   return rows.flatMap((row) => rowLines(row, column, layout));

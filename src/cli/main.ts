@@ -4,8 +4,8 @@ import module from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { err, ok, type Result } from "../source/index.js";
-import { parseArguments, usage, type Command, type GitChange, type Side } from "./args.js";
-import { fileDiff, showDiff, treeDiff, wantsColor, type TextDiff } from "./git.js";
+import { parseArguments, usage, type Command } from "./args.js";
+import { showFileDiff, startTextDiff, wantsColor } from "./git.js";
 import { paint, plain, printable } from "./layout.js";
 import type { Outcome, Request } from "./protocol.js";
 import { compareRegisters } from "./registers.js";
@@ -24,8 +24,9 @@ function write(text: string) {
     });
   });
 }
+/** One line. A message can contain a name from the repository. */
 function complain(message: string): Status {
-  process.stderr.write(`rdl-diff: ${message}\n`);
+  process.stderr.write(`rdl-diff: ${printable(message)}\n`);
   return status.failed;
 }
 async function temporaryFolder() {
@@ -53,35 +54,18 @@ function timeLimit() {
   const seconds = Number(process.env.RDL_DIFF_TIMEOUT);
   return seconds > 0 ? seconds : 10;
 }
-const pathOf = ({ blob, file }: Side) => (blob === "." ? undefined : file);
-const isFile = ({ blob, mode }: Side) => blob === "." || mode.startsWith("100");
-
 async function gitDriver({ change, parts }: Extract<Command, { kind: "driver" }>): Promise<Status> {
-  const { before, after, path, newPath } = change;
-  const request: Request = {
-    before: pathOf(before),
-    after: pathOf(after),
-    includes: false,
-    width: columns(),
-    full: !parts.text,
-  };
-  const registers: Promise<Outcome> =
-    parts.registers && isFile(before) && isFile(after)
-      ? compareRegisters(request, timeLimit())
-      : Promise.resolve({ kind: "identical" });
-  const [color, text, outcome] = await Promise.all([wantsColor(), textOf(change), registers]);
-  await writeOutcome(outcome, path === newPath ? path : `${path} → ${newPath}`, color);
-  if (!parts.text) return status.fine;
-  const isShown = text.ok && (await showDiff(text.value, color));
-  if (isShown || (await showDiff(fileDiff(before.file, after.file), color))) return status.fine;
-  return complain(`git shows no text diff of ${path}`);
+  const { args, title, before, after, areFiles } = change;
+  const request = { before, after, includes: false, width: columns(), full: !parts.text };
+  const showText = parts.text ? startTextDiff(args) : undefined;
+  const [color, outcome] = await Promise.all([
+    wantsColor(),
+    parts.registers && areFiles ? compareRegisters(request, timeLimit()) : skipped,
+  ]);
+  await writeOutcome(outcome, title, color);
+  return !showText || (await showText()) ? status.fine : complain("git shows no text diff");
 }
-function textOf(change: GitChange): Promise<Result<TextDiff, string>> {
-  return temporaryFolder().then(
-    (folder) => treeDiff(change, folder),
-    () => err("no temporary folder"),
-  );
-}
+const skipped: Outcome = { kind: "identical" };
 /** Another program cannot read a pipe such as `<(git show HEAD:a.rdl)` a second time. */
 async function readable(path: string, name: string): Promise<Result<string, string>> {
   if (!existsSync(path)) return err(`${path} does not exist`);
@@ -108,7 +92,7 @@ async function compareFiles(command: Extract<Command, { kind: "files" }>): Promi
   };
   const [color, outcome] = await Promise.all([
     wantsColor(),
-    parts.registers ? compareRegisters(request) : ({ kind: "identical" } as const),
+    parts.registers ? compareRegisters(request) : skipped,
   ]);
   if (exitCode) closedStatus = statusOf(outcome);
   await writeOutcome(
@@ -117,7 +101,7 @@ async function compareFiles(command: Extract<Command, { kind: "files" }>): Promi
     color,
     parts.text ? "\n" : "",
   );
-  if (parts.text && !(await showDiff(fileDiff(before.value, after.value), color)))
+  if (parts.text && !(await showFileDiff(before.value, after.value)))
     return complain("git shows no text diff");
   return closedStatus;
 }
@@ -125,10 +109,10 @@ function statusOf(outcome: Outcome): Status {
   if (outcome.kind === "skipped") return status.failed;
   return outcome.kind === "compared" && outcome.breaking ? status.breaking : status.fine;
 }
-async function report(result: Promise<Result<string, string>>): Promise<Status> {
+async function report(result: Promise<Result<readonly string[], string>>): Promise<Status> {
   const finished = await result;
   if (!finished.ok) return complain(finished.error);
-  await write(finished.value);
+  await write(finished.value.map((line) => `${printable(line)}\n`).join(""));
   return status.fine;
 }
 async function main(): Promise<Status> {
@@ -140,7 +124,7 @@ async function main(): Promise<Status> {
     case "files":
       return compareFiles(command);
     case "unmerged":
-      await write(`* Unmerged path ${command.path}\n`);
+      await write(`* Unmerged path ${printable(command.path)}\n`);
       return status.fine;
     case "setup":
       return report(setup(command.force));
@@ -150,8 +134,14 @@ async function main(): Promise<Status> {
       await write(usage);
       return status.fine;
     case "invalid":
-      return complain(`${command.message}\n${usage}`);
+      complain(command.message);
+      process.stderr.write(usage);
+      return status.failed;
   }
 }
 module.enableCompileCache?.();
-process.exit(await main());
+process.exit(
+  await main().catch((error: unknown) =>
+    complain(error instanceof Error ? error.message : String(error)),
+  ),
+);
