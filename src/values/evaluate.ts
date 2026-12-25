@@ -12,6 +12,7 @@ import {
   numeric,
   reservedEnumValue,
   isReservedEnumType,
+  isSized,
   resource,
   widthOf,
 } from "./scalars.js";
@@ -22,6 +23,7 @@ type Inference = Shape | Extract<Evaluation, { ok: false }>;
 interface Shape {
   kind: RdlValue["kind"];
   width: number;
+  sized?: boolean;
   type?: string;
 }
 const booleanShape: Shape = { kind: "boolean", width: 1 };
@@ -29,7 +31,12 @@ function shapeOf(v: RdlValue): Shape {
   let type: string | undefined;
   if (v.kind === "enum") type = v.enumName;
   if (v.kind === "struct") type = v.declaredType ?? v.structType;
-  return { kind: v.kind, width: widthOf(v), type };
+  return { kind: v.kind, width: widthOf(v), sized: isSized(v), type };
+}
+/** Marks a result of 64 bits if an operand gives it that width. */
+function withSize(result: Evaluation, sized = false): Evaluation {
+  if (!sized || !result.ok || result.value.kind !== "integer") return result;
+  return ok(integerValue(result.value.value, result.value.width, true));
 }
 const texts = new WeakMap<ExpressionNode, string>();
 /** Reads the escapes of a string once, however many instances use it. */
@@ -44,6 +51,10 @@ function textOf(node: NodeOf<"string">) {
   }
   return text;
 }
+const widest = (a: Shape, b: Shape) => ({
+  width: Math.max(a.width, b.width),
+  sized: a.sized || b.sized,
+});
 const comparison = ["==", "!=", "<", ">", "<=", ">=", "&&", "||"];
 const leftSized = ["**", "<<", ">>"];
 const leaves = new Set<ExpressionNode["kind"]>(["number", "boolean", "string", "identifier"]);
@@ -110,7 +121,7 @@ class Evaluator {
       if (!["+", "-", "~"].includes(node.operator)) return booleanShape;
       const operand = this.shape(node.operand, depth);
       if ("error" in operand) return operand;
-      return { kind: "integer", width: operand.width };
+      return { ...operand, kind: "integer" };
     }
     if (node.kind === "binary") {
       if (comparison.includes(node.operator)) return booleanShape;
@@ -118,20 +129,17 @@ class Evaluator {
         right = this.shape(node.right, depth);
       if ("error" in left) return left;
       if ("error" in right) return right;
-      return {
-        kind: "integer",
-        width: leftSized.includes(node.operator) ? left.width : Math.max(left.width, right.width),
-      };
+      const { width, sized } = leftSized.includes(node.operator) ? left : widest(left, right);
+      return { kind: "integer", width, sized };
     }
     if (node.kind === "conditional") {
       const a = this.shape(node.consequent, depth),
         b = this.shape(node.alternate, depth);
       if ("error" in a) return a;
       if ("error" in b) return b;
-      if (a.kind === b.kind && a.type === b.type)
-        return { ...a, width: Math.max(a.width, b.width) };
+      if (a.kind === b.kind && a.type === b.type) return { ...a, ...widest(a, b) };
       if ([a.kind, b.kind].every((k) => k === "integer" || k === "boolean"))
-        return { kind: "integer", width: Math.max(a.width, b.width) };
+        return { kind: "integer", ...widest(a, b) };
       return invalidType();
     }
     const value = this.evaluate(node, 0, depth);
@@ -208,18 +216,17 @@ class Evaluator {
         const selected = this.evaluate(n === 0n ? node.alternate : node.consequent, size, depth);
         if (!selected.ok || shape.kind !== "integer") return selected;
         const value = this.number(selected.value);
-        return value === undefined ? invalidType() : ok(integerValue(value, size));
+        return value === undefined ? invalidType() : ok(integerValue(value, size, shape.sized));
       }
       case "unary": {
         const size = ["+", "-", "~"].includes(node.operator) ? width : 0;
         const operand = this.evaluate(node.operand, size, depth);
         if (!operand.ok) return operand;
         this.number(operand.value);
-        return unary(
-          node.operator,
-          operand.value,
-          Math.max(size, widthOf(operand.value)),
-          this.budget,
+        const bits = Math.max(size, widthOf(operand.value));
+        return withSize(
+          unary(node.operator, operand.value, bits, this.budget),
+          isSized(operand.value),
         );
       }
       case "binary":
@@ -249,11 +256,12 @@ class Evaluator {
     const right = this.evaluate(node.right, leftSized.includes(op) ? 0 : size, depth);
     if (!right.ok) return right;
     if (op !== "==" && op !== "!=") for (const v of [left.value, right.value]) this.number(v);
-    return binary(op, left.value, right.value, size, this.budget);
+    const sized = lhs.sized || (rhs.sized && !leftSized.includes(op));
+    return withSize(binary(op, left.value, right.value, size, this.budget), sized);
   }
   private join(parts: readonly RdlValue[], count: bigint) {
     for (const part of parts) this.number(part);
-    return concatenate(parts, count, this.budget);
+    return withSize(concatenate(parts, count, this.budget), true);
   }
   private cast(node: NodeOf<"cast">, depth: number): Evaluation {
     const value = this.evaluate(node.operand, 0, depth);
@@ -264,7 +272,11 @@ class Evaluator {
       if (["boolean", "bit", "longint", "longint unsigned"].includes(type)) {
         const n = numeric(value.value);
         if (n === undefined) return invalidType();
-        return coerceValue(type, integerValue(n, widthOf(value.value)), this.ctx);
+        return coerceValue(
+          type,
+          integerValue(n, widthOf(value.value), isSized(value.value)),
+          this.ctx,
+        );
       }
       if (type === "string" || isReservedEnumType(type))
         return coerceValue(type, value.value, this.ctx);
@@ -276,7 +288,7 @@ class Evaluator {
     if (n === undefined || bits === undefined) return invalidType();
     const width = Number(bits);
     if (!this.budget.fits(width) || !this.budget.spend(width)) return resource();
-    return ok(integerValue(n, width));
+    return ok(integerValue(n, width, true));
   }
   private index(node: NodeOf<"index">, depth: number): Evaluation {
     const base = this.evaluate(node.base, 0, depth);

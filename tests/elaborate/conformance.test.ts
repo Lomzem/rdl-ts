@@ -90,7 +90,8 @@ describe("independent SystemRDL conformance fixtures", () => {
     expect(errors(report)).toEqual([]);
   });
   test("5.2.2.1 rejects a mask whose width differs from the field", () => {
-    rejects("addrmap top {reg {field {donttest=4'h1;} data[8];} ctrl;};", "field.maskwidth");
+    for (const mask of ["4'h1", "64'h1", "1+64'h1", "true?1:64'h1", "{2{32'h0}}", "64'(1)"])
+      rejects(`addrmap top {reg {field {donttest=${mask};} data[8];} ctrl;};`, "field.maskwidth");
   });
   test("5.2.2.1 accepts a mask without a size if the field can hold it", () => {
     const report = (mask: number) =>

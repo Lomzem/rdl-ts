@@ -11,6 +11,8 @@ export interface IntegerValue {
   readonly kind: "integer";
   readonly value: bigint;
   readonly width?: number;
+  /** Present if the source asks for 64 bits, which a number without a size also has. */
+  readonly sized?: true;
 }
 export interface EnumMemberValue {
   readonly name: string;
