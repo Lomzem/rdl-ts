@@ -120,15 +120,16 @@ export function convert(
   if (v.kind === "integer" && type === "bit" && v.width !== undefined) return v;
   return coerce(run, s, type, v, range, origin);
 }
-/** The work to copy, compare or check a value. */
-function workOf(v: RdlValue): number {
-  if (v.kind === "integer" || v.kind === "enum") return COST.step + (v.width ?? 64) * COST.bit;
+/** Spends the work to copy, compare or check a value, which can contain one part many times. */
+function spendOn(run: Session, v: RdlValue): boolean {
+  if (v.kind === "integer" || v.kind === "enum")
+    return run.spend(COST.step + (v.width ?? 64) * COST.bit);
   if (v.kind === "enumType")
-    return v.members.reduce((sum, m) => sum + COST.step + (m.width ?? 64) * COST.bit, 0);
+    return run.spend(v.members.reduce((sum, m) => sum + COST.step + (m.width ?? 64) * COST.bit, 0));
   let parts: readonly RdlValue[] = none;
   if (v.kind === "array") parts = v.elements;
   if (v.kind === "struct") parts = Object.values(v.fields);
-  return parts.reduce((sum, part) => sum + workOf(part), COST.step);
+  return run.spend(COST.step) && parts.every((part) => spendOn(run, part));
 }
 function coerce(
   run: Session,
@@ -138,7 +139,7 @@ function coerce(
   range: SourceRange | undefined,
   origin: Scope,
 ) {
-  if (!run.spend(workOf(v) + type.length * COST.character)) return;
+  if (!run.spend(type.length * COST.character) || !spendOn(run, v)) return;
   const result = coerceValue(type, v, {
     isSubtype: (current, base) => subtype(run, origin, current, base),
   });

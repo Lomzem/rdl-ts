@@ -9,9 +9,12 @@ import { convert } from "./structs.js";
 import type { Draft } from "./types.js";
 import { Scope } from "./scope.js";
 
-function containsReference(v: RdlValue): boolean {
-  if (v.kind === "array") return v.elements.some(containsReference);
-  if (v.kind === "struct") return Object.values(v.fields).some(containsReference);
+/** Values can share parts, so the search in a small value can take long. */
+function containsReference(run: Session, v: RdlValue): boolean {
+  if (!run.spend(COST.scope)) return false;
+  if (v.kind === "array") return v.elements.some((item) => containsReference(run, item));
+  if (v.kind === "struct")
+    return Object.values(v.fields).some((item) => containsReference(run, item));
   return v.kind === "reference";
 }
 function parameters(run: Session, d: Draft, caller: Scope) {
@@ -40,7 +43,7 @@ function parameters(run: Session, d: Draft, caller: Scope) {
     if ((arg || override !== undefined) && p.value?.ast) indexExpression(run, d.scope, p.value.ast);
     const ast = override === undefined ? (arg ?? p.value)?.ast : parseOption(run, override);
     let v = evaluate(run, origin, ast, override === undefined);
-    if (v && containsReference(v)) {
+    if (v && containsReference(run, v)) {
       run.report("parameter.reference", "Parameters cannot contain component references.", range);
       v = undefined;
     }

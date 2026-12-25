@@ -1,4 +1,4 @@
-import { named, type SourceRange } from "../source/index.js";
+import { freezeNew, named, type SourceRange } from "../source/index.js";
 import {
   parseExpression,
   type ExpressionNode,
@@ -25,6 +25,7 @@ import {
 } from "./session.js";
 import type { Draft } from "./types.js";
 import { convert, literal, members } from "./structs.js";
+import type { EnumDefinition } from "../map/index.js";
 import type { Scope } from "./scope.js";
 import { ADDRESS_LIMIT } from "./allocation.js";
 
@@ -85,6 +86,17 @@ export function enumeration(run: Session, s: Scope, node: EnumNode) {
   run.evaluating.delete(node);
   return result;
 }
+const enumTypes = new WeakMap<EnumDefinition, RdlValue>();
+/** Gives one value for each definition, because the comparison of two long lists takes long. */
+function enumType(definition: EnumDefinition) {
+  let known = enumTypes.get(definition);
+  if (!known) {
+    const { name, members: list } = definition;
+    known = freezeNew<RdlValue>({ kind: "enumType", name, members: list });
+    enumTypes.set(definition, known);
+  }
+  return known;
+}
 function resolve(run: Session, s: Scope, name: string, typeOnly: boolean): RdlValue | undefined {
   if (!typeOnly) {
     const place = placeOf(s, name);
@@ -93,7 +105,7 @@ function resolve(run: Session, s: Scope, name: string, typeOnly: boolean): RdlVa
   const found = lookup(s, name, typeOnly);
   if (found?.node.kind === "enum") {
     const def = enumeration(run, found.scope, found.node);
-    if (def) return { kind: "enumType", name, members: def.members };
+    if (def) return enumType(def);
   }
 }
 export function evaluate(

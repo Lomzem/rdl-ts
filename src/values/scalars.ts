@@ -87,6 +87,7 @@ const sizedLiteral = /^([0-9]+)'([bBdDhH])([\da-fA-F][\da-fA-F_]*)$/u,
 /** Reads a small decimal without the objects that a full evaluation allocates. */
 export function smallDecimal(raw: string, limits?: Partial<Limits>): IntegerValue | undefined {
   if (limits?.expressionWork !== undefined || limits?.bitWidth !== undefined) return;
+  if (raw.length > 4) return;
   let value = 0;
   for (let i = 0; i < raw.length; i++) {
     const digit = raw.charCodeAt(i) - 48;

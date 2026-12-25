@@ -148,6 +148,7 @@ function isUnknown(run: Session, s: Scope, ast: ExpressionNode) {
   const length = ast.range.end - ast.range.start;
   if (!run.spend((length * COST.step) / 4)) return true;
   return collectExpressionReferences(ast).some(({ kind, name }) => {
+    if (!run.spend(s.depth * COST.scope)) return true;
     if (kind === "identifier") {
       const scope = parameterScope(run, s, name, ast.range);
       if (scope) return scope.parameters.get(name) === undefined;
