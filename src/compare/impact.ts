@@ -97,7 +97,6 @@ export function propertyImpact(
   pair: { readonly before: Instance; readonly after: Instance },
 ): Impact {
   if (before?.state === "unavailable" || after?.state === "unavailable") return "unknown";
-  if (name === "doc_group") return "documentation";
   if (name === "sw") return softwareImpact(accessOf(before), accessOf(after), pair.after);
   if (writeGates.has(name)) return gateImpact(after, pair.before);
   if (name === "hw") return isReduced(accessOf(before), accessOf(after)) ? "breaking" : "behavior";

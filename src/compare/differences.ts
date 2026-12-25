@@ -234,8 +234,7 @@ function propertyDifference(
         )
       : strict();
   if (!impact) return;
-  if (name === "doc_group") out.push({ kind: "folder", before, after, impact });
-  else out.push({ kind: "property", name, before, after, impact });
+  out.push({ kind: "property", name, before, after, impact });
 }
 /** This loop takes most of the time of a comparison. Most values are the same object in both maps. */
 function propertyDifferences(before: Instance, after: Instance, rules: Rules, out: Difference[]) {

@@ -71,8 +71,6 @@ function differenceText(difference: Difference): string {
         propertyText(difference.before),
         propertyText(difference.after),
       );
-    case "folder":
-      return changed("folder", propertyText(difference.before), propertyText(difference.after));
     case "bits":
     case "resized":
       return changed("bits", bits(difference.before), bits(difference.after));

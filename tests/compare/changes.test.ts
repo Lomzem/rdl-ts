@@ -10,7 +10,6 @@ const enums = (members: string) => `enum e {${members}}; ` + field("encode=e;");
 const property = (type: string, value: string) =>
   `property p {type=${type}; component=reg;}; ` + top(reg("q", `p=${value}; field {} f;`));
 
-const doc = (type: string) => `property doc_group {type=${type}; component=reg;}; `;
 const free = "field {} old[3:0];";
 const grown = (body: string, other = ""): [string, string] => [
   top(reg("q", `field {${body}} f[3:0]; ${other}`)),
@@ -273,12 +272,6 @@ const classes: Row[] = [
   // Text.
   ["description", field('desc="a";'), field('desc="b";'), "top.q.f desc a > b documentation"],
   ["display name", field(""), field('name="F";'), "top.q.f name f > F documentation"],
-  [
-    "folder",
-    doc("string") + top(reg("q", 'doc_group="a/b"; field {} f;')),
-    doc("string") + top(reg("q", 'doc_group="a/c"; field {} f;')),
-    "top.q folder a/b > a/c documentation",
-  ],
   ...["swwe", "swwel"].flatMap((gate): Row[] => [
     [
       `${gate} on a field that software could not write`,
@@ -300,12 +293,6 @@ const classes: Row[] = [
     top(reg("q") + reg("p", "ispresent=true; field {} f;")),
     top(reg("q") + reg("p", "ispresent=false; field {} f;")),
     "removed top.p breaking",
-  ],
-  [
-    "folder with a number",
-    doc("longint unsigned") + top(reg("q", "doc_group=1; field {} f;")),
-    doc("longint unsigned") + top(reg("q", "doc_group=2; field {} f;")),
-    "top.q folder 1 > 2 documentation",
   ],
   [
     "text of a user",

@@ -50,8 +50,6 @@ function sides(difference: Difference): [string, string, string] {
   switch (kind) {
     case "property":
       return [difference.name, propertyText(difference.before), propertyText(difference.after)];
-    case "folder":
-      return [kind, propertyText(difference.before), propertyText(difference.after)];
     case "bits":
     case "resized": {
       const [a, b] = [difference.before, difference.after];
