@@ -53,6 +53,7 @@ interface Naming {
   readonly storage?: Storage;
   readonly alias?: number;
   readonly type?: number;
+  readonly typeRange?: SourceRange;
 }
 
 const groups = new Set<ComponentKind>(["addrmap", "regfile", "mem"]);
@@ -214,13 +215,14 @@ export class Reader extends ExpressionReader {
     const body = this.body(componentKind);
     if (!body || this.kind() !== CLOSE) return;
     const close = this.next++;
-    const head = this.place;
+    const head = this.place,
+      nameRange = named === undefined ? undefined : this.span(named, named);
     this.place = this.tail(close);
     const after = storages.get(this.kind());
     if (after) this.next++;
     const storage = before ?? after;
-    const instances =
-      this.kind() === SEMI ? none : this.instances({ componentKind, storage, type: named });
+    const naming = { componentKind, storage, type: named, typeRange: nameRange };
+    const instances = this.kind() === SEMI ? none : this.instances(naming);
     this.place = head;
     if (!instances || (named === undefined && !instances.length) || !this.take(SEMI)) return;
     const { starts, ends } = this.tokens;
@@ -228,7 +230,7 @@ export class Reader extends ExpressionReader {
     const node: SyntaxNode = {
       documentId: this.place.documentId,
       range,
-      nameRange: named === undefined ? undefined : this.span(named, named),
+      nameRange,
       bodyRange: this.range(this.at(ends[open]), this.at(starts[close])),
       recovered: this.issues.any(range),
       children: body.length ? this.list(body.concat(instances)) : instances,
@@ -296,7 +298,8 @@ export class Reader extends ExpressionReader {
     if (alias !== undefined && !this.take(Kind.Identifier)) return false;
     const type = this.next;
     if (!this.take(Kind.Identifier)) return false;
-    return this.addAll(into, this.instances({ storage, alias, type }, range));
+    const naming = { storage, alias, type, typeRange: this.span(type, type) };
+    return this.addAll(into, this.instances(naming, range));
   }
   private instances(naming: Naming, enclosing?: SourceRange): readonly InstanceNode[] | undefined {
     const args = this.kind() === HASH ? this.arguments() : none;
@@ -320,7 +323,7 @@ export class Reader extends ExpressionReader {
   private instance(naming: Naming, args: readonly ArgumentSyntax[], enclosing?: SourceRange) {
     const first = this.next;
     if (!this.take(Kind.Identifier)) return;
-    const { componentKind, storage, type, alias } = naming;
+    const { componentKind, storage, type, typeRange, alias } = naming;
     let dimensions: ExpressionSyntax[] | undefined, bitRange: InstanceNode["bitRange"];
     while (this.take(LBRACKET)) {
       const msb = this.expression();
@@ -349,7 +352,7 @@ export class Reader extends ExpressionReader {
       name: unescape(this.tokens.image(first)),
       componentKind,
       typeName: type === undefined ? "" : unescape(this.tokens.image(type)),
-      typeRange: type === undefined ? undefined : this.span(type, type),
+      typeRange,
       arguments: args,
       storage,
       dimensions: dimensions ? this.list(dimensions) : none,

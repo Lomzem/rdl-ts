@@ -335,7 +335,8 @@ export class Records {
     const left = child(node, "left");
     const ref = this.builder.build(left);
     const dynamic = ref?.kind === "select" && ref.operator === "->";
-    const targetAst = dynamic ? ref.base : undefined,
+    const known = left && !this.ranges.recovered.has(left);
+    const targetAst = dynamic && known ? ref.base : undefined,
       targetRange = targetAst?.range;
     const first = left && child(left, "segment");
     const propertyToken = dynamic && left ? token(left, "property") : first && token(first, "Word");

@@ -1,6 +1,6 @@
 import { DEFAULT_LIMITS, type Diagnostic, type Limits } from "../source/index.js";
 import { CLOSE, OPEN } from "./reader.js";
-import { tokenize, type TokenList } from "./lexer.js";
+import { tokenize, type Open, type TokenList } from "./lexer.js";
 import { marksOf } from "./marks.js";
 import {
   StatementReader,
@@ -18,14 +18,15 @@ export interface Outline extends Statements {
   readonly text: string;
   readonly balance: number;
   readonly depthLimit: number;
-  /** Where a string or a block comment starts that never ends, by the text that would end it. */
-  readonly open: ReadonlyMap<string, number>;
+  readonly open: readonly Open[];
   /** True if the nesting limit cut off a statement. Then the source has no reliable structure. */
   readonly blocked: boolean;
+  /** True if the source has more errors than the parser reports. */
+  readonly stopped: boolean;
 }
 let names = 0;
 /** A name for the ranges of one statement. No document can have it, because it is never shown. */
-const rename = () => `\0${++names}`;
+export const rename = () => `\0${++names}`;
 
 export function depthLimit({ syntaxDepth }: Partial<Limits>) {
   const known = syntaxDepth && Number.isSafeInteger(syntaxDepth);
@@ -56,6 +57,7 @@ export function readOutline(text: string, limits: Partial<Limits> = {}): Outline
     depthLimit: reading.depthLimit,
     open: tokens.open,
     blocked: reader.blocked,
+    stopped: reader.stopped,
   };
 }
 /** The diagnostics of statements, in the order of the source. */

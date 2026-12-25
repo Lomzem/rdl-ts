@@ -66,6 +66,34 @@ function matchEnd(pattern: RegExp, text: string, start: number) {
   return pattern.test(text) ? pattern.lastIndex : start;
 }
 
+/** A string or a block comment without an end. It takes the rest of its line only. */
+export interface Open {
+  readonly start: number;
+  readonly close: '"' | "*/";
+  /** Where a closing text is that belongs to something else, or the end of the source. */
+  readonly until: number;
+}
+/** What can follow a string. A string that goes on in the next line needs this proof of its end. */
+const afterString = /[\s;,)}\]=!?:/&|`]/;
+/** Finds the end of a string or a block comment, and tells if it is one. */
+export function findClose(text: string, { start, close }: Pick<Open, "start" | "close">) {
+  if (close === "*/") {
+    const at = text.indexOf(close, start + 2);
+    return { closed: at >= 0, until: at < 0 ? text.length : at };
+  }
+  let lines = false;
+  for (let i = start + 1; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c === 10 || c === 13) lines = true;
+    if (c === 34) {
+      const closed = !lines || i + 1 === text.length || afterString.test(text.charAt(i + 1));
+      return { closed, until: i };
+    }
+    if (c === 92) i++;
+  }
+  return { closed: false, until: text.length };
+}
+
 export class TokenList {
   readonly kinds: Uint8Array;
   readonly starts: Int32Array;
@@ -73,9 +101,14 @@ export class TokenList {
   length = 0;
   readonly comments: { readonly start: number; readonly end: number }[] = [];
   readonly invalid: { readonly start: number; readonly end: number }[] = [];
-  /** Where a string or a block comment starts that never ends. Each has its own closing text. */
-  readonly open = new Map<string, number>();
-  constructor(readonly text: string) {
+  readonly open: Open[] = [];
+  /** True if no block comment can end after the last one that did not end. */
+  endless = false;
+  /** `quoteLimit` is where the search for the end of an earlier string stopped. */
+  constructor(
+    readonly text: string,
+    public quoteLimit: number,
+  ) {
     this.kinds = new Uint8Array(text.length);
     this.starts = new Int32Array(text.length);
     this.ends = new Int32Array(text.length);
@@ -92,8 +125,8 @@ export class TokenList {
   }
 }
 
-export function tokenize(text: string, from = 0): TokenList {
-  const list = new TokenList(text);
+export function tokenize(text: string, from = 0, quoteLimit = 0): TokenList {
+  const list = new TokenList(text, quoteLimit);
   const { length } = text;
   for (let i = from; i < length;) {
     const start = i;
@@ -169,10 +202,8 @@ function symbol(list: TokenList, start: number, c: number) {
   return end;
 }
 function comment(list: TokenList, start: number, line: boolean) {
-  const { text } = list;
-  const close = line || list.open.has("*/") ? -1 : text.indexOf("*/", start + 2);
-  if (!line && close < 0) return unterminated(list, start, "*/");
-  const end = line ? endOfLine(text, start) : close + 2;
+  if (!line) return delimited(list, start, "*/");
+  const end = endOfLine(list.text, start);
   list.comments.push({ start, end });
   return end;
 }
@@ -180,28 +211,29 @@ function endOfLine(text: string, start: number) {
   lineEnd.lastIndex = start;
   return lineEnd.exec(text)?.index ?? text.length;
 }
-/** Limits the damage to one line, so that the statements after it stay as they were. */
-function unterminated(list: TokenList, start: number, close: string) {
-  const end = endOfLine(list.text, start);
-  if (!list.open.has(close)) list.open.set(close, start);
-  list.invalid.push({ start, end });
+function quoted(list: TokenList, start: number) {
+  if (start >= list.quoteLimit) return delimited(list, start, '"');
+  return unterminated(list, { start, close: '"', until: list.quoteLimit });
+}
+function delimited(list: TokenList, start: number, close: Open["close"]) {
+  const { closed, until } =
+    close === "*/" && list.endless
+      ? { closed: false, until: list.text.length }
+      : findClose(list.text, { start, close });
+  if (!closed) return unterminated(list, { start, close, until });
+  const end = until + close.length;
+  if (close === "*/") list.comments.push({ start, end });
+  else list.push(Kind.String, start, end);
   return end;
 }
-function quoted(list: TokenList, start: number) {
-  const { text } = list;
-  if (list.open.has('"')) return unterminated(list, start, '"');
-  let i = start + 1;
-  for (; i < text.length; i++) {
-    const c = text.charCodeAt(i);
-    if (c === 34) {
-      list.push(Kind.String, start, i + 1);
-      return i + 1;
-    }
-    if (c !== 92) continue;
-    if (i + 1 === text.length) break;
-    i++;
-  }
-  return unterminated(list, start, '"');
+function unterminated(list: TokenList, open: Open) {
+  const { start, close, until } = open;
+  const end = endOfLine(list.text, start);
+  if (close === '"') list.quoteLimit = until;
+  else list.endless = true;
+  list.open.push(open);
+  list.invalid.push({ start, end });
+  return end;
 }
 function perl(list: TokenList, start: number) {
   const close = list.text.indexOf("%>", start + 2);

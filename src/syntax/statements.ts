@@ -44,6 +44,8 @@ export interface Statement {
   readonly body?: Body;
   /** True if the statement has a diagnostic, or a statement in its body has one. */
   readonly faulty: boolean;
+  /** False if a token after the statement can change where it ends. */
+  readonly settled: boolean;
   /** The number of `{` minus the number of `}`. */
   readonly balance: number;
   /** The number of `}` that were skipped because the source has too many of them. */
@@ -58,9 +60,13 @@ export interface Reading {
   readonly rename?: () => string;
   readonly depthLimit: number;
   readonly frozen: boolean;
+  /** The number of bodies around the first statement. */
+  readonly level?: number;
+  /** The number of `}` that were skipped before the first statement. */
+  readonly skipped?: number;
 }
 /** Looks at this many characters at most, so that a file without line breaks takes linear time. */
-const LONGEST_INDENTATION = 1000;
+export const LONGEST_INDENTATION = 1000;
 export function indentation(text: string, offset: number) {
   const from = Math.max(0, offset - LONGEST_INDENTATION);
   const line = text.slice(from, offset);
@@ -89,8 +95,10 @@ interface Frame {
  * around it do not depend on it.
  */
 export class StatementReader extends Reader {
-  /** True if a malformed statement ran into the end of the tokens. */
-  incomplete = false;
+  /** True if more tokens after the last one could change how a statement is read. */
+  exhausted = false;
+  /** True if a malformed statement in the current body ran into the end of the tokens. */
+  private incomplete = false;
   /** True if the nesting limit cut off a statement. */
   blocked = false;
   /** True if the source has too many errors. Then nothing after the last one was read. */
@@ -99,7 +107,7 @@ export class StatementReader extends Reader {
   private errors = 0;
   private diagnostics: Diagnostic[] = [];
   private mark = 0;
-  private level = 0;
+  private level: number;
   private excess: number;
   private frame?: Frame;
   constructor(
@@ -110,7 +118,8 @@ export class StatementReader extends Reader {
   ) {
     super(tokens, document, reading.frozen, noIssues);
     this.unclosed = reading.balance > 0;
-    this.excess = Math.max(0, -reading.balance);
+    this.excess = Math.max(0, -reading.balance) - (reading.skipped ?? 0);
+    this.level = reading.level ?? 0;
   }
 
   /** Reads statements up to the end, or up to the `}` that closes a body. */
@@ -154,7 +163,7 @@ export class StatementReader extends Reader {
     const { documentId: id } = this.place;
     this.place = outer;
     const length = mark.end - mark.start;
-    return { ...clean, id, tail: id, length, nodes: none, diagnostics, faulty: true };
+    return { ...clean, id, tail: id, length, nodes: none, diagnostics, faulty: true, settled: false };
   }
   private statement(first: number, start: number): Statement {
     const outer = this.place;
@@ -194,13 +203,17 @@ export class StatementReader extends Reader {
     const { mark } = this;
     let nodes: SyntaxNode[] = [],
       last = this.isOpaque(first) ? first : this.lineEnd(first),
+      settled = false,
       skipped = 0;
     this.diagnostics = mark < this.marks.length ? this.takeMarks(this.end(last)) : [];
     this.issues = this.diagnostics.length ? new Issues(this.diagnostics) : noIssues;
     if (this.tooDeep(first, last)) ({ last, skipped } = this.extent(first));
-    else if (this.read(nodes)) last = this.next - 1;
-    else {
+    else if (this.read(nodes)) {
+      last = this.next - 1;
+      settled = !this.isOpaque(first);
+    } else {
       ({ last, skipped } = this.extent(first));
+      if (last + 1 >= this.limit) this.exhausted = true;
       this.mark = mark;
       this.diagnostics = this.takeMarks(this.end(last));
       nodes = this.recover(first, last);
@@ -209,10 +222,10 @@ export class StatementReader extends Reader {
     const { diagnostics, dependent } = this,
       { documentId: id } = this.place;
     const common = { id, tail: id, length: this.at(this.end(last)), nodes: this.published(nodes) };
-    if (!diagnostics.length) return { ...clean, ...common, dependent };
+    if (!diagnostics.length) return { ...clean, ...common, dependent, settled };
     this.excess -= skipped;
     const balance = this.balance(first, last);
-    return { ...common, diagnostics, dependent, balance, skipped, faulty: true };
+    return { ...common, diagnostics, dependent, settled, balance, skipped, faulty: true };
   }
   private recover(first: number, last: number) {
     const { tokens, place, diagnostics, limit, errors } = this;
@@ -266,6 +279,7 @@ export class StatementReader extends Reader {
     let kind: ComponentKind | undefined,
       skipped = 0;
     if (kinds[first] === CLOSE) {
+      this.dependent = true;
       const last = kinds[first + 1] === SEMI && first + 1 < this.limit ? first + 1 : first;
       return { last, skipped: this.excess ? 1 : 0 };
     }
@@ -291,6 +305,7 @@ export class StatementReader extends Reader {
       }
     }
     this.incomplete = true;
+    this.exhausted = true;
     return { last: this.limit - 1, skipped };
   }
 
@@ -347,6 +362,7 @@ export class StatementReader extends Reader {
       diagnostics,
       body,
       faulty: diagnostics.length > 0 || frame.faulty === true,
+      settled: node?.kind === "component",
       balance: this.balance(first, frame.open) + total("balance") + this.balance(close, last),
       skipped: total("skipped"),
       dependent: nested.some((item) => item.dependent),
@@ -398,6 +414,7 @@ export class StatementReader extends Reader {
       if (kind === CLOSE || components.has(kind) || definitions.has(kind)) return i - 1;
     }
     this.incomplete ||= close + 1 >= this.limit;
+    this.exhausted = true;
     return this.limit - 1;
   }
 }
@@ -415,6 +432,7 @@ export function linesUp(text: string, offset: number, indent?: number) {
 const clean = {
   diagnostics: none,
   faulty: false,
+  settled: true,
   balance: 0,
   skipped: 0,
   dependent: false,
