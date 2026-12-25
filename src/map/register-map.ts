@@ -87,8 +87,8 @@ export function adoptMap(
       const end = instance.path.lastIndexOf(".");
       if (end >= 0 && owns(instance)) return find(instance.path.slice(0, end));
     },
-    source: (instance) => place(instance, Properties.sourceOf),
-    definition: (instance) => place(instance, Properties.definitionOf),
+    source: (instance) => place(instance, (declared) => Properties.sourceOf(declared)),
+    definition: (instance) => place(instance, (declared) => Properties.definitionOf(declared)),
     propertySource: (instance, name) =>
       place(instance, ({ properties }) => Assigned.rangeOf(properties[name])),
     effectiveProperty(instance, name) {

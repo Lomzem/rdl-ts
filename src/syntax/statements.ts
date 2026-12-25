@@ -298,10 +298,9 @@ export class StatementReader extends Reader {
       if (previous === SEMI || previous === OPEN || previous === CLOSE) {
         const ahead = components.get(storages.has(token) ? (kinds[i + 1] ?? 0) : token);
         const body = bodies.at(-1);
-        if (isContainer(ahead) && body && !isGroup(body)) {
-          this.dependent = true;
-          if (this.unclosed) return { last: i - 1, skipped };
-        }
+        const misplaced = isContainer(ahead) && body !== undefined && !isGroup(body);
+        if (misplaced) this.dependent = true;
+        if (misplaced && this.unclosed) return { last: i - 1, skipped };
         if (ahead || previous !== CLOSE) kind = ahead;
       }
       if (token === OPEN) bodies.push(kind);

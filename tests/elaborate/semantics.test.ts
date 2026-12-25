@@ -452,7 +452,7 @@ test("a long name takes memory once, and not for each instance below it", () => 
   expect(result.status).toBe("valid");
 });
 test("two raised limits permit 65,536 registers from a small macro", () => {
-  const digits = [..."0123456789abcdef"];
+  const digits = "0123456789abcdef".split("");
   const levels = list(4, (i) => {
     const calls = digits.map((digit) => `\`R${i}(n\`\`${digit})`).join(" ");
     return `\`define R${i + 1}(n) ${calls}\n`;

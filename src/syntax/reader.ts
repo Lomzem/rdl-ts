@@ -204,9 +204,7 @@ export class Reader extends ExpressionReader {
     return this.tokens.text.slice(start + origin, end + origin);
   }
   /** What the ranges after the `}` of a component count from. */
-  protected tail(_: number): Place {
-    return this.place;
-  }
+  protected tail?(close: number): Place;
   protected component(first: number, componentKind: ComponentKind, before?: Storage) {
     const named = this.kind() === Kind.Identifier ? this.next++ : undefined;
     const parameters = this.kind() === HASH ? this.parameters() : none;
@@ -217,7 +215,7 @@ export class Reader extends ExpressionReader {
     const close = this.next++;
     const head = this.place,
       nameRange = named === undefined ? undefined : this.span(named, named);
-    this.place = this.tail(close);
+    this.place = this.tail?.(close) ?? this.place;
     const after = storages.get(this.kind());
     if (after) this.next++;
     const storage = before ?? after;

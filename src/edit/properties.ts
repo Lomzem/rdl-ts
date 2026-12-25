@@ -1,7 +1,7 @@
 import { ok } from "../source/index.js";
 import { tokenizeExpression, type AssignmentNode, type SyntaxNode } from "../syntax/index.js";
 import type { Instance } from "../map/index.js";
-import { readProjectState, type SourceDocument } from "../project/index.js";
+import { inputOf, type SourceDocument } from "../project/index.js";
 import {
   builtinProperties,
   isDynamicallyAssignable,
@@ -86,7 +86,7 @@ export function assign(
   return changes.add({ ...a.expression.range, start: a.nameRange.end }, "", true);
 }
 function dynamic(changes: Changes, i: Instance, property: string) {
-  const external = readProjectState(changes.project)?.input.externalProperties ?? [];
+  const external = inputOf(changes.project)?.externalProperties ?? [];
   const declared = Array.from(changes.declared.values(), (d) => d.property);
   if (isDynamicallyAssignable(property, i.kind, [...external, ...declared])) return true;
   return !builtinProperties[property] && changes.isDeclared(property, i.kind);

@@ -504,7 +504,7 @@ test("adding a document copies nested specs and attaches it to a configuration",
   expect(next.serialize()[1]?.text).toContain("sw = rw;");
   expect(instance(next, "top.control.enable")).toMatchObject({ msb: 7, lsb: 0 });
   expect(p.serialize()).toHaveLength(1);
-  expect(next.documents[0]?.parsed).toBe(p.documents[0]?.parsed);
+  expect(next.documents[0]?.nodes).toBe(p.documents[0]?.nodes);
 });
 test("parameter defaults, named arguments and new instances preserve surrounding source", () => {
   const original =

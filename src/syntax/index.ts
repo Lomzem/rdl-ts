@@ -8,5 +8,5 @@ export {
   hasNode,
 } from "./parse.js";
 export { readOutline, diagnosticsOf, type Outline } from "./outline.js";
-export { nodesOf, type Statement, type Body } from "./statements.js";
-export { parseDocument as readSyntax } from "./parse.js"; // TEMP
+export { updateOutline } from "./update.js";
+export { nodesOf, type Statement, type Statements } from "./statements.js";

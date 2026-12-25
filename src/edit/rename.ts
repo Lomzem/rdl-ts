@@ -1,7 +1,7 @@
 import { ok, type SourceRange } from "../source/index.js";
 import { walkSyntax, type SyntaxNode } from "../syntax/index.js";
 import type { Analysis, SymbolReference } from "../map/index.js";
-import { readProjectState } from "../project/index.js";
+import { inputOf } from "../project/index.js";
 import type { EditCommand, TextEdit } from "./types.js";
 import { sameRange, translated, failure, type Changes, type Outcome } from "./changes.js";
 function identifiers(text: string, name: string): { start: number; end: number }[] {
@@ -14,7 +14,6 @@ function identifiers(text: string, name: string): { start: number; end: number }
 }
 const declaration = (n: SyntaxNode) => "name" in n && n.kind !== "constraint" && n.nameRange;
 function external(changes: Changes, name: string, range: SourceRange) {
-  const state = readProjectState(changes.project);
   for (const c of changes.configurations) {
     if (c.top === name) {
       const report = changes.project.analyze(c.id);
@@ -24,7 +23,7 @@ function external(changes: Changes, name: string, range: SourceRange) {
     for (const expr of [...Object.values(c.parameters ?? {}), ...Object.values(c.macros ?? {})])
       if (identifiers(expr, name).length) return true;
   }
-  return state?.input.externalProperties?.some(
+  return inputOf(changes.project)?.externalProperties?.some(
     (p) => identifiers(p.type, name).length || identifiers(p.default ?? "", name).length,
   );
 }

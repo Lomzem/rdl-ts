@@ -45,7 +45,7 @@ function problem(sources: Sources, { code, message, range }: CoverageGap) {
   return (file + line + text).replaceAll(/\s+/gu, " ").replace(/\.$/u, "");
 }
 function analyze(sources: Sources): Result<RegisterMap, string> {
-  const analysis = elaborate(sources);
+  const { analysis } = elaborate(sources);
   if (analysis.status === "valid") return ok(analysis.map);
   const found =
     analysis.diagnostics.find(({ severity }) => severity === "error") ?? analysis.gaps[0];

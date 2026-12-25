@@ -1,110 +1,114 @@
 import {
-  createLineIndex,
   deepFreeze,
-  locateRange,
   ok,
   err,
-  type LineIndex,
   type SourceRange,
   type Result,
   type SourceLocation,
 } from "../source/index.js";
-import { parseDocument, type ParsedDocument } from "../syntax/index.js";
 import type { SourceFile } from "../preprocess/index.js";
 import type { Analysis } from "../map/index.js";
-import { elaborate, type Configuration } from "../elaborate/index.js";
+import { elaborate, type Compilation, type Configuration } from "../elaborate/index.js";
 import {
   capture,
+  invalid,
   single,
   type ProjectInput,
   type InputError,
   type SourceOptions,
 } from "./input.js";
+import { documentOf, Source, type SourceDocument } from "./documents.js";
 export type { ProjectInput, InputError, SourceOptions } from "./input.js";
+export type { SourceDocument } from "./documents.js";
 export type { Project };
 export { ReadingOrder, type Place } from "./reading-order.js";
-export interface SourceDocument extends ParsedDocument {
-  readonly writable: boolean;
-  readonly parsed: ParsedDocument;
-}
-interface ProjectState {
-  readonly input: ProjectInput;
-  readonly parsed: ReadonlyMap<string, ParsedDocument>;
-}
+
 function analyzeInput(
   { files, configurations, limits, externalProperties }: ProjectInput,
   configurationId: string,
-  parsed?: ReadonlyMap<string, ParsedDocument>,
-): Result<Analysis, InputError> {
+  previous?: Compilation,
+): Result<Compilation, InputError> {
   const configuration = configurations.find((c) => c.id === configurationId);
   if (!configuration)
     return err({ code: "unknown-configuration", message: "Unknown configuration." });
-  return ok(elaborate({ files, configuration, limits, externalProperties, parsed }));
-}
-const states = new WeakMap<Project, ProjectState>();
-export function readProjectState(project: Project) {
-  return states.get(project);
+  return ok(elaborate({ files, configuration, limits, externalProperties }, previous));
 }
 class Project {
   readonly documents: readonly SourceDocument[];
   readonly configurations: readonly Configuration[];
-  readonly #lines = new Map<string, LineIndex>();
-  readonly #cache = new Map<string, Analysis>();
-  readonly #state: ProjectState;
-  private constructor(input: ProjectInput, previous?: ProjectState) {
+  readonly #input: ProjectInput;
+  readonly #sources: ReadonlyMap<string, Source>;
+  readonly #analyses = new Map<string, Analysis>();
+  /** For each configuration the latest compilation, which can be of an earlier project. */
+  readonly #compilations: Map<string, Compilation>;
+  private constructor(input: ProjectInput, previous?: Project) {
     this.configurations = input.configurations;
-    const parsed = new Map<string, ParsedDocument>();
-    const reuse = previous?.input.limits?.syntaxDepth === input.limits?.syntaxDepth;
+    this.#input = input;
+    this.#compilations = new Map(previous ? previous.#compilations : []);
+    const sources = new Map<string, Source>();
     this.documents = Object.freeze(
       input.files.map((file) => {
-        const old = reuse ? previous?.parsed.get(file.id) : undefined;
-        const doc = old?.text === file.text ? old : parseDocument(file.text, file.id, input.limits);
-        parsed.set(file.id, doc);
-        this.#lines.set(file.id, createLineIndex(file.text));
-        return Object.freeze({ ...doc, parsed: doc, writable: file.writable ?? true });
+        const old = previous ? previous.#sources.get(file.id) : undefined;
+        const source = old?.isFor(file, input.limits)
+          ? old
+          : new Source(file.id, file.text, input.limits);
+        sources.set(file.id, source);
+        return documentOf(source, file.writable ?? true);
       }),
     );
-    this.#state = Object.freeze({ input, parsed });
-    states.set(this, this.#state);
+    this.#sources = sources;
     Object.freeze(this);
   }
-  static open(input: ProjectInput, previous?: ProjectState): Result<Project, InputError> {
+  static open(input: ProjectInput, previous?: Project): Result<Project, InputError> {
+    if (previous !== undefined && !Project.inputOf(previous))
+      return invalid("Expected a project created by open.");
     const captured = capture(input);
     return captured.ok ? ok(new Project(captured.value, previous)) : captured;
   }
+  /** Returns undefined for any other object. */
+  static inputOf(project: Project): ProjectInput | undefined {
+    const known = project !== null && typeof project === "object" && #input in project;
+    return known ? project.#input : undefined;
+  }
   analyze(configurationId: string): Result<Analysis, InputError> {
-    const cached = this.#cache.get(configurationId);
+    const cached = this.#analyses.get(configurationId);
     if (cached) return ok(cached);
-    const result = analyzeInput(this.#state.input, configurationId, this.#state.parsed);
-    if (result.ok) this.#cache.set(configurationId, result.value);
-    return result;
+    const previous = this.#compilations.get(configurationId);
+    const result = analyzeInput(this.#input, configurationId, previous);
+    if (!result.ok) return result;
+    const { analysis } = result.value;
+    this.#analyses.set(configurationId, analysis);
+    this.#compilations.set(configurationId, result.value);
+    return ok(analysis);
   }
   locate(range: SourceRange): Result<SourceLocation, InputError> {
-    const lines = range && this.#lines.get(range.documentId);
-    const location = lines && locateRange(lines, range.documentId, range);
+    const location = range && this.#sources.get(range.documentId)?.locate(range);
     return location
       ? ok(deepFreeze(location))
       : err({ code: "invalid-range", message: "Expected a range within a supplied document." });
   }
   serialize(): readonly SourceFile[] {
-    return this.#state.input.files;
+    return this.#input.files;
   }
 }
-export function openWithCache(input: ProjectInput, previous?: ProjectState) {
+export const inputOf = (project: Project) => Project.inputOf(project);
+/** An analysis of the new project reuses the parts of the previous one that did not change. */
+export function open(input: ProjectInput, previous?: Project) {
   return Project.open(input, previous);
 }
-export function open(input: ProjectInput) {
-  return Project.open(input);
-}
-export function openSource(text: string, options: SourceOptions = {}): Result<Project, InputError> {
+export function openSource(
+  text: string,
+  options: SourceOptions = {},
+  previous?: Project,
+): Result<Project, InputError> {
   const input = single(text, options);
-  return input.ok ? open(input.value) : input;
+  return input.ok ? open(input.value, previous) : input;
 }
 export function compile(text: string, options: SourceOptions = {}): Analysis {
   const source = single(text, options);
   const input = source.ok ? capture(source.value) : source;
   const result = input.ok ? analyzeInput(input.value, "default") : input;
-  if (result.ok) return result.value;
+  if (result.ok) return result.value.analysis;
   return deepFreeze({
     status: "failed",
     diagnostics: [{ ...result.error, severity: "error", phase: "semantic" }],

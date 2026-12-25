@@ -14,7 +14,7 @@ import { parseDocument, parseExpression, walkSyntax } from "../../src/syntax/ind
 import { evaluateExpression, type RdlValue } from "../../src/values/index.js";
 import { createMap, type Analysis } from "../../src/map/index.js";
 import { elaborate } from "../../src/elaborate/index.js";
-import { open, openWithCache, readProjectState, type Project } from "../../src/project/index.js";
+import { open, type Project } from "../../src/project/index.js";
 import { prepare, apply, type EditCommand } from "../../src/edit/index.js";
 import { toJson, toMarkdown, toCHeader } from "../../src/export/index.js";
 import {
@@ -244,7 +244,7 @@ const word = "reg Word {field {} f;};";
 const reg = "reg {field {} f;} ctrl;";
 const top = (body: string) => "addrmap top {" + body + "};";
 function analyze(text: string) {
-  return elaborate({ files: [{ id: "main", text }], configuration });
+  return elaborate({ files: [{ id: "main", text }], configuration }).analysis;
 }
 function registerMap(a: Analysis) {
   assert(a.status !== "failed");
@@ -457,8 +457,8 @@ test("Project: cached and fresh analysis agree after every revision", () => {
       } else {
         assert(step === "3" || step === "4");
         address = step === "4" ? 4 - address : address;
-        const next = unwrap(openWithCache(input(address), readProjectState(p)));
-        reused = next.documents[0]?.parsed === p.documents[0]?.parsed;
+        const next = unwrap(open(input(address), p));
+        reused = next.documents[0]?.nodes === p.documents[0]?.nodes;
         expect(reused).toBe(step === "3");
         p = next;
       }

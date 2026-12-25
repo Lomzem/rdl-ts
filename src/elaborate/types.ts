@@ -7,7 +7,6 @@ import type {
   StructNode,
   InstanceNode,
   ExpressionNode,
-  ParsedDocument,
 } from "../syntax/index.js";
 import type { PropertyValue, FieldInstance } from "../map/index.js";
 import type { Scope } from "./scope.js";
@@ -32,7 +31,6 @@ export interface ElaborateInput {
   readonly configuration: Configuration;
   readonly externalProperties?: readonly ExternalProperty[];
   readonly limits?: Partial<Limits>;
-  readonly parsed?: ReadonlyMap<string, ParsedDocument>;
 }
 export interface Udp {
   name: string;

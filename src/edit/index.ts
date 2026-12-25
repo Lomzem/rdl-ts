@@ -1,5 +1,5 @@
 import { deepFreeze, nullRecord, ok, type Result } from "../source/index.js";
-import { openWithCache, readProjectState, ReadingOrder, type Project } from "../project/index.js";
+import { inputOf, open, ReadingOrder, type Project } from "../project/index.js";
 import type { Analysis } from "../map/index.js";
 import { Changes, failure, type Outcome } from "./changes.js";
 import { checkUses } from "./declare.js";
@@ -43,16 +43,16 @@ export function prepare(
   commands: readonly EditCommand[],
   options?: PrepareOptions,
 ): Result<EditCandidate, EditError> {
-  const state = readProjectState(project);
-  if (!state) return failure("invalid-project", "Expected a project created by open.");
+  const input = inputOf(project);
+  if (!input) return failure("invalid-project", "Expected a project created by open.");
   if (!list(commands)) return failure("invalid-command", "Expected a command list.");
   const before = selected(project, options);
   if (!before.ok) return before;
-  const order = new ReadingOrder(state.input, state.parsed);
+  const order = new ReadingOrder(input, new Map(project.documents.map((d) => [d.id, d])));
   const changes = new Changes(project, order, [...before.value.values()]);
   const captured: EditCommand[] = [];
-  for (const input of commands) {
-    const c = capture(input);
+  for (const command of commands) {
+    const c = capture(command);
     if (!c) return failure("invalid-command", "Malformed edit command or expression.");
     captured.push(c);
   }
@@ -81,10 +81,7 @@ export function prepare(
     .map((f) => ({ ...f, text: changes.updatedText.get(f.id) ?? f.text }));
   for (const [id, text] of changes.updatedText)
     if (!changes.documents.has(id)) files.push({ id, text, writable: true });
-  const next = openWithCache(
-    { ...state.input, files, configurations: changes.configurations },
-    state,
-  );
+  const next = open({ ...input, files, configurations: changes.configurations }, project);
   if (!next.ok) return next;
   const analyses = nullRecord<Analysis>();
   const layoutChanges: LayoutChange[] = [];

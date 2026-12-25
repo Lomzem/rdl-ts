@@ -1,9 +1,9 @@
 import { deepFreeze, freezeNew, none, nullRecord, type CoverageGap } from "../source/index.js";
-import { preprocess, type ExpandedUnit } from "../preprocess/index.js";
-import { readSyntax, type SyntaxNode } from "../syntax/index.js";
+import { preprocess, type PreprocessResult } from "../preprocess/index.js";
+import { diagnosticsOf, nodesOf, readOutline, type SyntaxNode } from "../syntax/index.js";
 import { adoptMap, type Analysis, type Instance, type SymbolReference } from "../map/index.js";
 import { referencesOf, reportOf } from "./findings.js";
-import { Places } from "./places.js";
+import { Places, type Unit } from "./places.js";
 import { Session, flag, identifier, value, int } from "./session.js";
 import { externalProperties, register, audit, validateUdps } from "./declarations.js";
 import { build } from "./instantiate.js";
@@ -99,40 +99,47 @@ function output(run: Session, d: Draft, base = 0n): Instance {
       return Object.freeze({ ...common, ...layout, kind });
   }
 }
-function parse(run: Session, unit: ExpandedUnit) {
-  const cached = run.input.parsed?.get(unit.root);
-  const parsed =
-    cached?.text === unit.text ? cached : readSyntax(unit.text, unit.root, run.input.limits);
-  for (const finding of parsed.diagnostics) {
+function parse(run: Session, { outline }: Unit) {
+  for (const finding of diagnosticsOf(outline.items)) {
     const gap = finding.severity === "error";
     run.findings.add({ ...finding, gap });
     if (gap) run.failed = true;
   }
-  const local = run.root.withoutDefaults();
-  register(run, local, parsed.nodes);
-  return parsed.nodes;
+  const nodes = outline.blocked ? [] : nodesOf(outline.items);
+  register(run, run.root.withoutDefaults(), nodes);
+  return nodes;
 }
-function run(input: ElaborateInput, indexed: boolean) {
-  const expanded = preprocess({ ...input.configuration, files: input.files, limits: input.limits });
-  const places = new Places(expanded.units);
-  const session = new Session(input, places, indexed),
+interface Source {
+  readonly expanded: PreprocessResult;
+  readonly units: readonly Unit[];
+}
+function read({ configuration, files, limits }: ElaborateInput): Source {
+  const expanded = preprocess({ ...configuration, files, limits });
+  const units = expanded.units.map((unit) => ({
+    expanded: unit,
+    outline: readOutline(unit.text, limits),
+  }));
+  return { expanded, units };
+}
+function run(input: ElaborateInput, { expanded, units }: Source, indexed: boolean) {
+  const session = new Session(input, new Places(units), indexed),
     nodes: SyntaxNode[] = [];
   session.failed = !expanded.complete;
   externalProperties(session);
-  for (const unit of expanded.units) for (const node of parse(session, unit)) nodes.push(node);
+  for (const unit of units) for (const node of parse(session, unit)) nodes.push(node);
   audit(session, session.root, nodes);
   validateUdps(session);
   const { roots, selected } = build(session, nodes);
   inherit(session);
   for (const root of roots) layout(session, root);
   validate(session);
-  return { session, expanded, roots, selected };
+  return { session, roots, selected };
 }
-function lazyReferences(input: ElaborateInput) {
+function lazyReferences(input: ElaborateInput, source: Source) {
   let known: readonly SymbolReference[] | undefined;
   return () => {
     if (known) return known;
-    const { session } = run(input, true);
+    const { session } = run(input, source, true);
     known = referencesOf(session.places, [session.findings]);
     return known;
   };
@@ -147,11 +154,12 @@ interface Outcome {
 /** Apart from `elaborate`, because the result would keep every variable of one function in memory. */
 function publish(
   input: ElaborateInput,
+  source: Source,
   { roots, places, complete, gaps, report }: Outcome,
 ): Analysis {
   if (!roots.length) return Object.freeze({ status: "failed", ...report, gaps });
   const map = adoptMap({ complete, roots }, (range) => places.provenance(range));
-  const references = lazyReferences(input);
+  const references = lazyReferences(input, source);
   const common = { map, ...report };
   if (complete)
     return Object.freeze({
@@ -170,8 +178,14 @@ function publish(
     },
   });
 }
-export function elaborate(input: ElaborateInput): Analysis {
-  const { session, expanded, roots, selected } = run(input, false);
+/** An analysis, and what the analysis of a later text can reuse. */
+export interface Compilation {
+  readonly analysis: Analysis;
+}
+export function elaborate(input: ElaborateInput, _previous?: Compilation): Compilation {
+  const source = read(input),
+    { expanded } = source;
+  const { session, roots, selected } = run(input, source, false);
   const { places } = session;
   const result = roots.filter((d) => d.present).map((d) => output(session, d));
   if (!result.length && roots.length)
@@ -188,11 +202,12 @@ export function elaborate(input: ElaborateInput): Analysis {
     selected && top
       ? deepFreeze({ name: top, definition: places.provenance(identifier(selected)) })
       : undefined;
-  return publish(input, {
+  const analysis = publish(input, source, {
     roots: Object.freeze(result),
     places,
     complete: !gaps.length && !session.failed,
     gaps,
     report: { diagnostics, topSelection },
   });
+  return { analysis };
 }

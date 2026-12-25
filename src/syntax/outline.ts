@@ -2,16 +2,7 @@ import { DEFAULT_LIMITS, type Diagnostic, type Limits } from "../source/index.js
 import { CLOSE, OPEN } from "./reader.js";
 import { tokenize, type Open, type TokenList } from "./lexer.js";
 import { marksOf } from "./marks.js";
-import {
-  StatementReader,
-  indentation,
-  linesUp,
-  nodesOf,
-  type Body,
-  type Reading,
-  type Statement,
-  type Statements,
-} from "./statements.js";
+import { StatementReader, type Statement, type Statements } from "./statements.js";
 
 /** A source as a tree of statements. An unchanged statement is the same object after an update. */
 export interface Outline extends Statements {

@@ -81,8 +81,8 @@ test("editing reuses unchanged parsed documents and isolates analysis caches", (
   if (!target) throw Error("Missing register");
   const candidate = unwrap(prepare(project, [{ kind: "rename", target, name: "status" }]));
   const updated = unwrap(apply(project, candidate));
-  expect(updated.documents[0]?.parsed).not.toBe(project.documents[0]?.parsed);
-  expect(updated.documents[1]?.parsed).toBe(project.documents[1]?.parsed);
+  expect(updated.documents[0]?.nodes).not.toBe(project.documents[0]?.nodes);
+  expect(updated.documents[1]?.nodes).toBe(project.documents[1]?.nodes);
   const node = updated.documents[1]?.nodes[0];
   if (!node) throw new Error("Missing field declaration");
   expect(project.documents[1]?.nodes[0]).toBe(node);
