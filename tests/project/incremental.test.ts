@@ -98,10 +98,10 @@ test.each([
     'reg {desc="\n    field {} f;\n  } changed;',
     'reg {desc="a\n    field {} f;\n  } changed;',
   ],
-])("an edit keeps other registers while %s is incomplete", (_, ...edited) => {
+])("an edit keeps other registers while %s is incomplete", (_, first, second) => {
   const others = Array.from({ length: 300 }, (__, i) => `  reg {field {} f;} r${i};\n`).join("");
   let project: Project | undefined;
-  const kept = edited.map((text) => {
+  const kept = [first, second].map((text) => {
     project = opened(`addrmap top {\n${others}  ${text}\n  reg {field {} f;} last;\n};`, project);
     const analysis = project.analyze("default");
     assert(analysis.ok && analysis.value.status !== "failed");
@@ -133,6 +133,31 @@ test("an edit keeps other registers although many overlap", () => {
     );
     expect(same()).toBe(first);
   }
+});
+test("a map answers questions about each of two instances with one path", () => {
+  const block = (offset: number) => `regfile {reg {field {reset=${offset};} f[2];} inner[2];} same[2]`;
+  const text = `addrmap top {${block(0)} @0;${block(1)} @64;};`;
+  const analysis = opened(text).analyze("default");
+  assert(analysis.ok && analysis.value.status === "partial");
+  const { map } = analysis.value,
+    [top] = map.roots;
+  const second = top?.children[1];
+  assert(second);
+  expect(map.find("top.same[1]")?.children[0]).not.toBe(second.children[0]);
+  const start = text.lastIndexOf("same");
+  expect(map.source(second)?.range.start).toBe(start);
+  expect(map.definition(second)?.range.start).toBe(text.lastIndexOf("regfile"));
+  expect(map.parentOf(second)).toBe(top);
+  const element = map.at(64n + 8n + 4n).find(({ instance }) => instance.kind === "reg")?.instance;
+  const field = element?.children[0];
+  assert(element && field);
+  expect(element.path).toBe("top.same[1].inner[1]");
+  expect(map.source(field)?.range.start).toBe(text.lastIndexOf("f[2]"));
+  expect(map.propertySource(field, "reset")?.range.start).toBe(text.lastIndexOf("reset"));
+  expect(map.effectiveProperty(field, "reset")).toBe(field.properties.reset);
+  expect(map.parentOf(field)).toBe(element);
+  expect(map.parentOf(element)?.path).toBe("top.same[1]");
+  expect(map.source(structuredClone(field))).toBeUndefined();
 });
 test("a map answers no question about an instance that is not in it", () => {
   const project = opened(design("reg {field {reset=1;} f;} changed;"));
