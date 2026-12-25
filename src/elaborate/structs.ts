@@ -1,4 +1,4 @@
-import { nullRecord, type SourceRange } from "../source/index.js";
+import { none, nullRecord, type SourceRange } from "../source/index.js";
 import type { StructNode, StructMemberNode } from "../syntax/index.js";
 import {
   coerceValue,
@@ -60,7 +60,7 @@ export function members(run: Session, s: Scope, type: string) {
     for (const m of node.members) fields.set(m.name, m);
     found = node.base ? lookup(found.scope, node.base, true) : undefined;
   }
-  run.spend(fields.size * COST.statement);
+  run.spend(fields.size * COST.statement + seen.size * COST.scope);
   return fields;
 }
 export function checkStruct(
@@ -70,7 +70,7 @@ export function checkStruct(
   done: Set<StructNode>,
   chain = new Set<StructNode>(),
 ) {
-  if (done.has(node) || run.exhausted) return;
+  if (done.has(node) || !run.spend(node.members.length * COST.value)) return;
   if (chain.has(node))
     return run.report("struct.cycle", "Circular struct composition or inheritance.", node.range);
   if (chain.size >= 256)
@@ -97,12 +97,12 @@ export function checkStruct(
   done.add(node);
   chain.delete(node);
 }
-function subtype(s: Scope, current: string, expected: string) {
+function subtype(run: Session, s: Scope, current: string, expected: string) {
   const base = lookup(s, expected, true)?.node;
   let found = lookup(s, current, true);
   const seen = new Set<StructNode>();
   while (found?.node.kind === "struct" && !seen.has(found.node)) {
-    if (found.node === base) return true;
+    if (found.node === base || !run.spend(COST.scope)) return true;
     seen.add(found.node);
     found = found.node.base ? lookup(found.scope, found.node.base, true) : undefined;
   }
@@ -120,6 +120,16 @@ export function convert(
   if (v.kind === "integer" && type === "bit" && v.width !== undefined) return v;
   return coerce(run, s, type, v, range, origin);
 }
+/** The work to copy, compare or check a value. */
+function workOf(v: RdlValue): number {
+  if (v.kind === "integer" || v.kind === "enum") return COST.step + (v.width ?? 64) * COST.bit;
+  if (v.kind === "enumType")
+    return v.members.reduce((sum, m) => sum + COST.step + (m.width ?? 64) * COST.bit, 0);
+  let parts: readonly RdlValue[] = none;
+  if (v.kind === "array") parts = v.elements;
+  if (v.kind === "struct") parts = Object.values(v.fields);
+  return parts.reduce((sum, part) => sum + workOf(part), COST.step);
+}
 function coerce(
   run: Session,
   s: Scope,
@@ -128,8 +138,9 @@ function coerce(
   range: SourceRange | undefined,
   origin: Scope,
 ) {
+  if (!run.spend(workOf(v) + type.length * COST.character)) return;
   const result = coerceValue(type, v, {
-    isSubtype: (current, base) => subtype(origin, current, base),
+    isSubtype: (current, base) => subtype(run, origin, current, base),
   });
   let name: string | undefined;
   if (v.kind === "enum") name = v.enumName;

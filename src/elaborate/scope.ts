@@ -13,18 +13,23 @@ interface Tables {
   names?: Map<string, Name>;
   parameters?: Map<string, RdlValue | undefined>;
   enums?: Map<string, EnumDefinition>;
+  unknown?: number;
 }
 type Defaults = ReadonlyMap<string, { readonly node: AssignmentNode; readonly scope: Scope }>;
 const none: ReadonlyMap<string, never> = new Map<string, never>();
 /** The names that one component body declares. Most bodies declare nothing, so tables start absent. */
 export class Scope {
   private snapshot?: Scope;
+  /** The number of scopes around this one. */
+  readonly depth: number;
   defaults: Defaults = none;
   constructor(
     readonly parent?: Scope,
     public owner?: Draft,
     private tables?: Tables,
-  ) {}
+  ) {
+    this.depth = parent ? parent.depth + 1 : 0;
+  }
   name(name: string): Readonly<Name> | undefined {
     return this.tables?.names?.get(name);
   }
@@ -50,8 +55,16 @@ export class Scope {
     entry.inline = inline;
     return true;
   }
+  /** How many parameters have no value. */
+  get unknownParameters() {
+    return this.tables?.unknown ?? 0;
+  }
   setParameter(name: string, value?: RdlValue) {
-    (this.shared().parameters ??= new Map()).set(name, value);
+    const tables = this.shared();
+    const parameters = (tables.parameters ??= new Map<string, RdlValue | undefined>());
+    const wasUnknown = parameters.has(name) && !parameters.get(name);
+    tables.unknown = (tables.unknown ?? 0) + Number(!value) - Number(wasUnknown);
+    parameters.set(name, value);
   }
   setEnum(definition: EnumDefinition) {
     (this.shared().enums ??= new Map()).set(definition.name, definition);

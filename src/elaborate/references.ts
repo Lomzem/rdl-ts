@@ -1,5 +1,5 @@
 import type { RdlValue, ReferenceValue } from "../values/index.js";
-import { componentKinds, enabled, flag, int, value, type Session } from "./session.js";
+import { componentKinds, COST, enabled, flag, int, value, type Session } from "./session.js";
 import { members, memberType } from "./structs.js";
 import type { Draft } from "./types.js";
 const hardware = new Set(
@@ -27,10 +27,12 @@ const wide = new Set("reset next hwenable hwmask enable mask haltenable haltmask
 function exists(run: Session, t: Draft, key: string) {
   if (run.udps.has(key)) return Object.hasOwn(t.properties, key);
   if (!hardware.has(key)) return false;
-  if (t.kind === "reg" && (key === "intr" || key === "halt"))
+  if (t.kind === "reg" && (key === "intr" || key === "halt")) {
+    run.spend(t.children.length * COST.scope);
     return t.children.some(
       (f) => flag(f, "intr") && (key === "intr" || value(f, "haltenable") || value(f, "haltmask")),
     );
+  }
   if (t.kind === "field" && (outputs.has(key) || (counterOutputs.has(key) && flag(t, "counter"))))
     return true;
   return enabled(value(t, key)) || enabled(value(t, opposites.get(key) ?? key));
@@ -77,16 +79,17 @@ export function checkReference(
   let path = "";
   for (const segment of v.path) {
     path += (path ? "." : "") + segment.name;
-    const a = run.paths.get(path),
-      indices = segment.indices;
+    const { indices } = segment;
+    if (!indices || !run.spend(COST.step + path.length * COST.character)) continue;
+    const a = run.paths.get(path);
     if (
       a &&
-      indices &&
       (indices.length !== a.dimensions.length ||
         indices.some((x, i) => x >= (a.dimensions[i] ?? 0n)))
     )
       run.report("reference.index", "Array index is outside its dimensions.", d.syntax.range);
   }
+  if (!run.spend(v.path.length * COST.scope)) return;
   const target = run.paths.get(path);
   if (!target)
     return run.report("reference.missing", "Unknown target '" + path + "'.", d.syntax.range);

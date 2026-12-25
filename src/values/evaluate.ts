@@ -1,4 +1,4 @@
-import { nullRecord, ok, err } from "../source/index.js";
+import { named, nullRecord, ok, err } from "../source/index.js";
 import type { ExpressionNode } from "../syntax/index.js";
 import type { Evaluation, ExpressionContext, RdlValue } from "./types.js";
 import {
@@ -30,6 +30,19 @@ function shapeOf(v: RdlValue): Shape {
   if (v.kind === "enum") type = v.enumName;
   if (v.kind === "struct") type = v.declaredType ?? v.structType;
   return { kind: v.kind, width: widthOf(v), type };
+}
+const texts = new WeakMap<ExpressionNode, string>();
+/** Reads the escapes of a string once, however many instances use it. */
+function textOf(node: NodeOf<"string">) {
+  if (!node.raw.includes("\\")) return node.raw.slice(1, -1);
+  let text = texts.get(node);
+  if (text === undefined) {
+    text = node.raw
+      .slice(1, -1)
+      .replace(/\\([\\"ntr])/gu, (_, c: string) => ({ n: "\n", t: "\t", r: "\r" })[c] ?? c);
+    texts.set(node, text);
+  }
+  return text;
 }
 const comparison = ["==", "!=", "<", ">", "<=", ">=", "&&", "||"];
 const leftSized = ["**", "<<", ">>"];
@@ -136,12 +149,7 @@ class Evaluator {
       case "boolean":
         return ok(bool(node.raw === "true"));
       case "string":
-        return ok({
-          kind: "string",
-          value: node.raw
-            .slice(1, -1)
-            .replace(/\\([\\"ntr])/gu, (_, c: string) => ({ n: "\n", t: "\t", r: "\r" })[c] ?? c),
-        });
+        return ok({ kind: "string", value: textOf(node) });
       case "identifier": {
         const reserved = node.escaped || typeOnly ? undefined : reservedEnumValue(node.name);
         const value = reserved ?? this.ctx.resolve?.(node.name, typeOnly);
@@ -310,7 +318,7 @@ class Evaluator {
       if (visible && Object.hasOwn(value.fields, name) && member) return ok(member);
     }
     if (value.kind === "enumType" && operator === "::") {
-      const member = value.members.find((m) => m.name === name);
+      const member = named(value.members, name);
       if (member)
         return ok({
           kind: "enum",

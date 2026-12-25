@@ -39,16 +39,21 @@ function parameters(run: Session, d: Draft, caller: Scope) {
     const origin = arg || override !== undefined ? caller : d.scope;
     if ((arg || override !== undefined) && p.value?.ast) indexExpression(run, d.scope, p.value.ast);
     const ast = override === undefined ? (arg ?? p.value)?.ast : parseOption(run, override);
-    const v = evaluate(run, origin, ast, override === undefined);
-    if (v && containsReference(v))
+    let v = evaluate(run, origin, ast, override === undefined);
+    if (v && containsReference(v)) {
       run.report("parameter.reference", "Parameters cannot contain component references.", range);
-    const known = v && !containsReference(v) ? toNumber(run, p.type, v, range) : undefined;
+      v = undefined;
+    }
+    const known = v && toNumber(run, p.type, v, range);
     d.scope.setParameter(p.name, known && convert(run, d.scope, p.type, known, range, origin));
   }
 }
+const workOf = ({ parameters, body }: ComponentNode) =>
+  COST.instance + parameters.length * COST.parameter + body.length * COST.statement;
 function auditUnused(run: Session, s: Scope, nodes: readonly SyntaxNode[]) {
   for (const node of nodes) {
     if (node.kind !== "component" || run.instantiated.has(node)) continue;
+    if (!run.spend(workOf(node) + node.instances.length * COST.statement, node.range)) return;
     const inner = new Scope(s);
     for (const { name } of node.parameters) inner.setParameter(name);
     register(run, inner, node.body);
@@ -65,6 +70,10 @@ function plainRange(run: Session, syntax: InstanceNode | ComponentNode) {
     right = smallDecimal(lsb.raw, run.input.limits)?.value;
   if (left !== undefined && right !== undefined) return { left, right };
 }
+const workOfUse = (use: InstanceNode | ComponentNode) =>
+  use.kind === "instance"
+    ? use.arguments.length * COST.parameter + use.dimensions.length * COST.value
+    : 0;
 function instantiate(
   run: Session,
   decl: ComponentNode,
@@ -72,9 +81,7 @@ function instantiate(
   caller: Scope,
 ): Draft | undefined {
   const { body } = decl;
-  const cost =
-    COST.instance + decl.parameters.length * COST.parameter + body.length * COST.statement;
-  if (!run.spend(cost, syntax.range, 1)) return;
+  if (!run.spend(workOf(decl) + workOfUse(syntax), syntax.range, 1)) return;
   if (run.building.size >= 128) {
     run.report(
       "resource.instantiation-depth",

@@ -1,4 +1,4 @@
-import type { SourceRange } from "../source/index.js";
+import { named, type SourceRange } from "../source/index.js";
 import {
   parseExpression,
   type ExpressionNode,
@@ -48,7 +48,8 @@ export function enumeration(run: Session, s: Scope, node: EnumNode) {
     run.report("expression.cycle", "Circular or deeply nested enumeration.", node.range);
     return;
   }
-  if (!run.spend(node.members.length * COST.value, node.range)) return;
+  const properties = node.members.reduce((sum, m) => sum + m.properties.length, 0);
+  if (!run.spend((node.members.length + properties) * COST.value, node.range)) return;
   run.evaluating.add(node);
   let next = 0n;
   const items: EnumMemberValue[] = [],
@@ -97,6 +98,7 @@ export function evaluate(
   const decimal = ast.kind === "number" ? smallDecimal(ast.raw, run.input.limits) : undefined;
   if (decimal) return decimal;
   if (ast.kind === "number" || ast.kind === "boolean" || ast.kind === "string") {
+    if (ast.kind !== "boolean" && !run.spend(ast.raw.length * COST.character)) return;
     const constant = evaluateExpression(ast, run.input);
     if (constant.ok) return constant.value;
   }
@@ -118,6 +120,7 @@ function evaluateInScope(
     limits: run.input.limits,
     spend: (steps, bits) => run.spend(steps * COST.step + bits * COST.bit),
     resolve: (name, qualifier = false) => {
+      if (!run.spend(s.depth * COST.scope)) return;
       const owner = qualifier || typeOnly ? undefined : parameterScope(run, s, name, ast.range);
       const v = owner ? owner.parameters.get(name) : resolve(run, s, name, qualifier || typeOnly);
       if (owner && !v) unset = name;
@@ -183,9 +186,10 @@ function indexName(
   range: SourceRange,
   typeOnly = false,
 ): Selection {
+  if (!run.spend(s.depth * COST.scope)) return {};
   if (!typeOnly) {
     const { owner } = parameterScope(run, s, name, range) ?? s;
-    const p = owner?.declaration.parameters.find((item) => item.name === name);
+    const p = owner && named(owner.declaration.parameters, name);
     if (p) {
       run.use(name, p.nameRange ?? p.range, range);
       return { type: p.type.replace(/\[\]$/u, "") };
@@ -208,7 +212,7 @@ export function indexExpression(
   depth = 0,
   typeOnly = false,
 ): Selection {
-  if (depth > 256) return {};
+  if (depth > 256 || !run.spend(COST.step)) return {};
   const visit = (child: ExpressionNode) => indexExpression(run, s, child, depth + 1);
   switch (ast.kind) {
     case "identifier":
@@ -232,9 +236,7 @@ export function indexExpression(
       const type = base.type ?? "",
         node = lookup(s, type, ast.operator === "::")?.node;
       const m =
-        node?.kind === "enum"
-          ? node.members.find((item) => item.name === ast.name)
-          : members(run, s, type).get(ast.name);
+        node?.kind === "enum" ? named(node.members, ast.name) : members(run, s, type).get(ast.name);
       if (m) run.reference(ast.name, identifier(m), ast.nameRange);
       if (m?.kind === "structMember") return { type: m.memberType };
       break;

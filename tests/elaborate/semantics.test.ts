@@ -334,3 +334,69 @@ test.each([
   expect(result.diagnostics.at(-1)).toBe(resources[0]);
   expect(result.status).not.toBe("valid");
 });
+
+/** 128 instances of a regfile. */
+const repeated = (body: string, declarations = "", parameters = "") =>
+  `${declarations}regfile T0 ${parameters && `#(${parameters})`} {${body} reg {field {} f;} last;};` +
+  list(7, (i) => `regfile T${i + 1} {T${i} a;T${i} b;};`) +
+  "addrmap top {T7 whole;};";
+const sum = "1" + "+1".repeat(1_000);
+const separated = (count: number, item: (i: number) => string) =>
+  Array.from({ length: count }, (_, i) => item(i)).join();
+const nested = (inner: string) => "regfile {".repeat(40) + inner + list(40, (i) => `} g${i};`);
+const deepest = Array.from({ length: 40 }, (_, i) => `g${39 - i}`).join(".");
+test.each([
+  [
+    "an operand that is not read",
+    repeated(`reg {regwidth=true || ${sum} ? 32 : 8;field {} f;} r;`),
+  ],
+  [
+    "a default that an argument replaces",
+    repeated("Q #(.P(1)) q;", `reg Q #(bit P=${sum}) {field {} f;};`),
+  ],
+  ["a type without instances", repeated(`reg U {${list(1_000, (i) => `field {} f${i};`)}};`)],
+  [
+    "an expression that needs a value",
+    repeated(`reg U #(longint P) {regwidth=P${"+1".repeat(1_000)};};`),
+  ],
+  [
+    "the parameters of a type without instances",
+    repeated(`reg U #(${separated(300, (i) => `bit P${i}=1`)}) {};`),
+  ],
+  ["dimensions", repeated(`reg {field {} f;} many${"[1]".repeat(1_000)};`)],
+  [
+    "arguments that name no parameter",
+    repeated(`Q #(${separated(300, (i) => `.P${i}(1)`)}) q;`, "reg Q {field {} f;};"),
+  ],
+  [
+    "an array that parameters pass on",
+    `addrmap top #(bit A[]='{${separated(1_000, () => "1")}}) {reg Q #(bit B[]='{1}) {field {} f;};Q #(.B(A)) ${separated(200, (i) => `q${i}`)};};`,
+  ],
+  ["the properties of an enumerator", repeated(`enum E {a {${'name="a";'.repeat(500)}};};`)],
+  ["the members of a struct", repeated(`struct S {${list(500, (i) => `bit m${i};`)}};`)],
+  [
+    "a list of defaults",
+    repeated(
+      `regfile {${list(200, (i) => `default p${i}=1;`)}} r;`,
+      list(200, (i) => `property p${i} {type=bit;component=reg;};`),
+    ),
+  ],
+  ["errors", repeated(list(60, (i) => `x${i}=1;`))],
+  [
+    "references",
+    repeated(nested("reg {field {} f;} r;") + list(100, (i) => `${deepest}.r.f->desc="${i}";`)),
+  ],
+  ["a long number", repeated(`reg {regwidth=${"0".repeat(20_000)}32;field {} f;} r;`)],
+])("the limit also stops repeated work without instances: %s", (_name, text) => {
+  const { diagnostics } = analyze(text, { limits: { repeatedInstances: 1_000 } });
+  expect(diagnostics.filter((d) => d.phase === "resource")).toHaveLength(1);
+});
+test("a use of a parameter takes the same time in a long parameter list", () => {
+  const count = 20_000;
+  const parameters = separated(count, (i) => `bit p${i}=1`);
+  const uses = separated(count, () => `p${count - 1}`);
+  const { status } = analyze(
+    `reg R #(${parameters},bit A[]='{${uses}}) {field {} f;};addrmap top {R ctrl;};`,
+  );
+  expect(status).toBe("valid");
+});

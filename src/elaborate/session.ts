@@ -42,6 +42,11 @@ export const COST = {
   value: 0.3,
   parameter: 0.5,
   step: 0.05,
+  /** One outer scope, or one part of a path, in the search for a name. */
+  scope: 0.01,
+  message: 0.5,
+  reference: 0.3,
+  character: 1 / 4000,
   bit: 1 / 4000,
 };
 const endOf = (range: SourceRange): SourceRange => ({ ...range, start: range.end });
@@ -66,7 +71,7 @@ export function parameterScope(
 /** Whether this scope or an outer one has a parameter without a value. */
 export function hasUnknownParameter(s: Scope): boolean {
   for (let current: Scope | undefined = s; current; current = current.parent)
-    for (const v of current.parameters.values()) if (!v) return true;
+    if (current.unknownParameters) return true;
   return false;
 }
 export class Session {
@@ -128,7 +133,7 @@ export class Session {
     if (this.work >= 0 && this.instances >= 0) return true;
     const limit = this.work < 0 ? "repeatedInstances" : "instances";
     const message = `Elaboration limit exceeded. Raise ${limit} to allow more.`;
-    this.report("resource.instances", message, range, true);
+    this.add("resource.instances", message, range, true);
     this.exhausted = true;
     return false;
   }
@@ -142,7 +147,16 @@ export class Session {
     gap = false,
     severity: DiagnosticSeverity = "error",
   ) {
-    if (this.exhausted) return;
+    if (this.spend(COST.message + message.length * COST.character))
+      this.add(code, message, range, gap, severity);
+  }
+  private add(
+    code: string,
+    message: string,
+    range?: SourceRange,
+    gap = false,
+    severity: DiagnosticSeverity = "error",
+  ) {
     const provenance = range && this.provenance(range);
     this.diagnose({
       code,
@@ -161,7 +175,7 @@ export class Session {
     return id;
   }
   reference(name: string, definition: SourceRange, use?: SourceRange) {
-    if (!use) return;
+    if (!use || !this.spend(COST.reference)) return;
     const provenance = this.provenance(use);
     const ref = {
       name,

@@ -10,6 +10,7 @@ import type {
 import { collectExpressionReferences } from "../values/index.js";
 import {
   componentKinds,
+  COST,
   hasUnknownParameter,
   identifier,
   lookup,
@@ -45,11 +46,12 @@ function registerUdp(run: Session, s: Scope, node: PropertyDeclarationNode) {
   for (const c of node.components)
     if (!componentKinds.has(c) && c !== "all" && c !== "constraint")
       run.report("udp.component", "Invalid component '" + c + "'.", node.range);
+  const components = [...componentKinds, "all"].filter((kind) => node.components.includes(kind));
   addUdp(run, {
     typeRange: node.typeRange,
     name: node.name,
     type: node.propertyType,
-    components: node.components,
+    components,
     default: node.defaultExpression?.ast,
     constraint: node.constraint,
     range: identifier(node),
@@ -100,6 +102,7 @@ export function register(run: Session, s: Scope, nodes: readonly SyntaxNode[]) {
           "Duplicate default for '" + node.property + "'.",
           node.range,
         );
+      run.spend(s.defaults.size * COST.scope);
       s.setDefault(node);
     }
     if (node.kind === "constraint")
@@ -141,6 +144,8 @@ export function instancesOf(node: SyntaxNode): readonly InstanceNode[] {
 }
 /** Whether an expression needs a parameter that has no value without an instance. */
 function isUnknown(run: Session, s: Scope, ast: ExpressionNode) {
+  const length = ast.range.end - ast.range.start;
+  if (!run.spend((length * COST.step) / 4)) return true;
   return collectExpressionReferences(ast).some(({ kind, name }) => {
     if (kind === "identifier") {
       const scope = parameterScope(run, s, name, ast.range);
