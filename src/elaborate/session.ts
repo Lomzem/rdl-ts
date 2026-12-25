@@ -12,8 +12,9 @@ import type { Draft, ElaborateInput, Udp, Binding } from "./types.js";
 const isDeclared = (run: Session, { range }: SyntaxNode, use?: SourceRange) =>
   !use || run.before(endOf(range), use);
 /**
- * Finds the nearest declaration of a type that is complete before its use. If there is none, gives
- * the nearest one, so that the caller can report the order.
+ * Finds the nearest type that is declared before its use. The name of an anonymous component counts
+ * only if no type has that name of its own, as `systemrdl-compiler` has only these. If no
+ * declaration is early enough, gives the nearest one, so that the caller can report the order.
  */
 export function lookup(
   run: Session,
@@ -22,14 +23,22 @@ export function lookup(
   use?: SourceRange,
   explicitOnly = false,
 ): Binding | undefined {
-  let nearest: Binding | undefined;
+  let nearest: Binding | undefined, unnamed: Binding | undefined;
   for (let current: Scope | undefined = s; current; current = current.parent) {
-    const found = current.name(name);
-    const binding = found?.type ?? (explicitOnly ? undefined : found?.anonymous);
-    if (binding && isDeclared(run, binding.node, use)) return binding;
-    nearest ??= binding;
+    const { type, anonymous } = current.name(name) ?? {};
+    if (type && isDeclared(run, type.node, use)) return type;
+    if (!explicitOnly && anonymous && isDeclared(run, anonymous.node, use)) unnamed ??= anonymous;
+    nearest ??= type ?? (explicitOnly ? undefined : anonymous);
   }
-  return nearest;
+  return unnamed ?? nearest;
+}
+/** Finds an anonymous component that is nearer to the use of a name than any type of that name. */
+export function nearerAnonymous(run: Session, s: Scope, name: string, use: SourceRange) {
+  for (let current: Scope | undefined = s; current; current = current.parent) {
+    const { type, anonymous } = current.name(name) ?? {};
+    if (type && isDeclared(run, type.node, use)) return;
+    if (anonymous && isDeclared(run, anonymous.node, use)) return anonymous.node;
+  }
 }
 export function identifier(node: SyntaxNode) {
   if (node.kind === "component" && node.anonymous)

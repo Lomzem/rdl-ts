@@ -78,6 +78,28 @@ describe("independent SystemRDL conformance fixtures", () => {
     expect(target(source("", signal))).toBe("top.s");
     expect(target(source(signal, ""))).toBe("top.c.s");
   });
+  test("5.1.1 the name of an anonymous component is a type if no type has that name", () => {
+    const warned = (text: string) => {
+      const report = analyze(text);
+      assert(report.status === "valid");
+      const fields = [...report.map.fields()].map(({ path }) => path);
+      return [fields, report.diagnostics.map(({ code, message }) => `${code}: ${message}`)];
+    };
+    const anonymous = "reg {field {} own;} A;A b;";
+    expect(warned(`addrmap top {${anonymous}};`)).toEqual([
+      ["top.A.own", "top.b.own"],
+      [
+        "type.tool-dependent: systemrdl-compiler refuses 'A' as a type, because its component is anonymous.",
+      ],
+    ]);
+    expect(warned(`reg A {field {} outer;};addrmap top {${anonymous}};`)).toEqual([
+      ["top.A.own", "top.b.outer"],
+      [
+        "type.tool-dependent: 'A' is the declared type. A tool can also take the nearer anonymous component of this name (5.1.1).",
+      ],
+    ]);
+    expect(warned("addrmap top {reg {field {} own;} a;reg A {field {} f;};A b;};")[1]).toEqual([]);
+  });
   test("5.1.4 rejects a UDP assignment before its declaration", () => {
     rejects(
       "reg word { field { custom=1; } data; }; property custom {type=bit;component=field;}; addrmap top {word ctrl;};",

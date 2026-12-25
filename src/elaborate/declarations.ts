@@ -14,6 +14,7 @@ import {
   hasUnknownParameter,
   identifier,
   lookup,
+  nearerAnonymous,
   parameterScope,
   type Session,
 } from "./session.js";
@@ -199,6 +200,14 @@ export function audit(
       if (decl) run.use(node.typeName, identifier(decl.node), node.typeRange);
       if (decl?.node.kind !== "component")
         run.unknown("instance.type", "component", node.typeName, node.typeRange ?? node.range);
+      else if (decl.node.anonymous || nearerAnonymous(run, s, node.typeName, node.range))
+        run.warn(
+          "type.tool-dependent",
+          decl.node.anonymous
+            ? `systemrdl-compiler refuses '${node.typeName}' as a type, because its component is anonymous.`
+            : `'${node.typeName}' is the declared type. A tool can also take the nearer anonymous component of this name (5.1.1).`,
+          { range: node.typeRange ?? node.range },
+        );
       const target = node.alias && s.name(node.alias)?.instance;
       if (target) run.use(target.name, identifier(target), node.aliasRange);
     }

@@ -34,6 +34,8 @@ A partial analysis has a map and coverage gaps. A failed analysis has no map. JS
 
 `structuredClone` can copy `map.roots`, for example to send them from a Worker, and `createMap({ complete, roots })` makes a map of the copy. The copy has no places in the source, so ask the original map for them.
 
+A warning with a code that ends in `.tool-dependent` shows where another tool can give another result. For example, the name of an anonymous component, which is a type in SystemRDL 2.0 (5.1.1), counts only if no type has that name of its own.
+
 ## Analyze a text again after each change
 
 ```ts

@@ -93,10 +93,12 @@ test("configuration requires a declared top parameter and an address map", () =>
   );
 });
 test("longint cast, anonymous reuse, derived widths and unbound properties", () => {
-  const { map } = valid(
+  const report = compile(
     "property tag {type=string;component=reg;};" +
       top("reg {field {} f;} first @ longint'(4); first second;"),
   );
+  if (report.status !== "valid") throw new Error("Expected a valid map");
+  const { map } = report;
   expect(map.find("top.first")).toMatchObject({ address: 4n });
   const second = map.find("top.second");
   expect(second).toMatchObject({
