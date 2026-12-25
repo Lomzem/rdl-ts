@@ -308,8 +308,10 @@ test("a project forgets a configuration that an edit removed, and accepts no oth
   expect(same).toBe(kept);
   expect(other).toEqual(removed);
   expect(other).not.toBe(removed);
-  const wrong: unknown = Reflect.apply(open, undefined, [both, { previous: {} }]);
-  expect(wrong).toMatchObject({ error: { code: "invalid-input" } });
+  for (const previous of [{}, 0, "", false]) {
+    const wrong: unknown = Reflect.apply(open, undefined, [both, { previous }]);
+    expect(wrong).toMatchObject({ error: { code: "invalid-input" } });
+  }
 });
 test("a register that an edit moved stays the same in the next edit", () => {
   const project = opened(design(""));

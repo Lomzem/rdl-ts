@@ -64,7 +64,7 @@ class Project {
   }
   static open(input: ProjectInput, options: OpenOptions): Result<Project, InputError> {
     const previous = options?.previous ?? undefined;
-    if (previous && !Project.inputOf(previous))
+    if (previous !== undefined && !Project.inputOf(previous))
       return invalid("Expected a project created by open.");
     const captured = capture(input);
     return captured.ok ? ok(new Project(captured.value, previous)) : captured;
