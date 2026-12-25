@@ -1,6 +1,6 @@
 import { builtin, flag, pathTo, type Session } from "./session.js";
 import { derivedTrue, setProperty } from "./assignments.js";
-import { NONSTICKY } from "./rivals.js";
+import { settleRivals } from "./rivals.js";
 import type { Draft } from "./types.js";
 
 type Signals = Map<Draft | undefined, Draft>;
@@ -28,6 +28,7 @@ function collect(run: Session, marker: string) {
 export function inherit(run: Session) {
   for (const d of run.paths.values())
     d.present = flag(d, "ispresent") && d.parent?.present !== false;
+  settleRivals(run);
   const signals = collect(run, "field_reset");
   collect(run, "cpuif_reset");
   for (const d of run.paths.values()) {
@@ -45,20 +46,7 @@ export function inherit(run: Session) {
         origin: "default",
         value: { kind: "reference", path: pathTo(run, reset.parent, reset.name) },
       });
-    if (flag(d, "intr")) {
-      d.interruptType ??= "level";
-      const byDefault = d.setters?.get(NONSTICKY)?.origin === "default";
-      if (d.nonsticky && byDefault && (flag(d, "sticky") || flag(d, "stickybit")))
-        run.report(
-          "interrupt.sticky",
-          "nonsticky conflicts with sticky or stickybit.",
-          d.syntax.range,
-        );
-      if (!d.nonsticky && !flag(d, "sticky") && builtin(d, "stickybit"))
-        setProperty(d, "stickybit", derivedTrue);
-    } else {
-      d.interruptType = undefined;
-      d.nonsticky = false;
-    }
+    if (flag(d, "intr") && !d.nonsticky && !flag(d, "sticky") && builtin(d, "stickybit"))
+      setProperty(d, "stickybit", derivedTrue);
   }
 }

@@ -9,7 +9,7 @@ import type {
   ExpressionNode,
   ParsedDocument,
 } from "../syntax/index.js";
-import type { PropertyOrigin, PropertyValue, FieldInstance } from "../map/index.js";
+import type { PropertyValue, FieldInstance } from "../map/index.js";
 import type { Scope } from "./scope.js";
 export interface Configuration {
   readonly id: string;
@@ -49,15 +49,11 @@ export interface Binding {
   node: Declaration;
   scope: Scope;
 }
-export interface Setter {
-  readonly origin: PropertyOrigin;
-  readonly body: Scope;
-}
-/** A default that `systemrdl-compiler` replaces by another one of its exclusive group. */
-export interface Dispute {
-  readonly setter: Setter;
-  readonly node: AssignmentNode;
-  readonly other: AssignmentNode;
+/** What an assignment needs to take effect. The reset of an instance has no node of its own. */
+export type Assignment = Pick<AssignmentNode, "property" | "range" | "expression" | "modifier">;
+export interface Write {
+  readonly node: Assignment;
+  readonly value: PropertyValue & { readonly state: "known" };
 }
 export interface Draft {
   path: string;
@@ -89,9 +85,10 @@ export interface Draft {
   primary?: Draft;
   interruptType?: FieldInstance["interruptType"];
   nonsticky?: boolean;
-  /** Where the latest assignment to each property with rivals is. */
-  setters?: Map<string, Setter>;
-  disputes?: readonly Dispute[];
+  /** The one of `sticky` and `stickybit` that the source sets for `systemrdl-compiler`. */
+  otherStickiness?: string;
+  /** The assignments to properties with rivals, in the order in which they take effect. */
+  writes?: Write[];
   dimensions: readonly bigint[];
   address: bigint;
   size: bigint;

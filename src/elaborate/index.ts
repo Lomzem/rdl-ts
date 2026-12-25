@@ -2,7 +2,7 @@ import { deepFreeze, freezeNew, none, nullRecord } from "../source/index.js";
 import { preprocess, type ExpandedUnit } from "../preprocess/index.js";
 import { readSyntax, type SyntaxNode } from "../syntax/index.js";
 import { adoptMap, type Analysis, type Instance } from "../map/index.js";
-import { Session, identifier, value, int } from "./session.js";
+import { Session, flag, identifier, value, int } from "./session.js";
 import { externalProperties, register, audit, validateUdps } from "./declarations.js";
 import { build } from "./instantiate.js";
 import { inherit } from "./inherit.js";
@@ -71,7 +71,7 @@ function output(run: Session, d: Draft, base = 0n): Instance {
         msb: Number(d.msb),
         width: Number(int(d, "fieldwidth")),
         reset: reset?.kind === "integer" ? reset.value : undefined,
-        interruptType: d.interruptType,
+        interruptType: flag(d, "intr") ? (d.interruptType ?? "level") : undefined,
       });
     }
     case "mem":

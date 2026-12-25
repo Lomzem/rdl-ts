@@ -1,88 +1,134 @@
-import type { AssignmentNode } from "../syntax/index.js";
+import { none } from "../source/index.js";
+import type { SyntaxNode } from "../syntax/index.js";
 import { builtinProperties } from "./properties.js";
-import type { Session } from "./session.js";
-import type { Scope } from "./scope.js";
-import type { Dispute, Draft } from "./types.js";
+import { enabled, stringify, type Session } from "./session.js";
+import { clearProperty, derivedTrue, setProperty } from "./assignments.js";
+import type { Assignment, Draft, Write } from "./types.js";
 
-export const NONSTICKY = "nonsticky";
-/** The other properties of each exclusive group. */
-const rivals = new Map<string, readonly string[]>();
-for (const [name, { group }] of Object.entries(builtinProperties))
-  if (group && group !== "donttest dontcompare")
-    rivals.set(
-      name,
-      group.split(" ").filter((other) => other !== name),
-    );
-const stickiness = ["sticky", "stickybit", NONSTICKY];
-for (const name of stickiness)
-  rivals.set(
-    name,
-    stickiness.filter((other) => other !== name),
-  );
-export const rivalsOf = (name: string) => rivals.get(name);
-/** The name that has the rivals of an assignment. */
-export const rivalName = ({ property, modifier }: Pick<AssignmentNode, "property" | "modifier">) =>
-  modifier === NONSTICKY ? NONSTICKY : property;
-
-export function reportRivals(run: Session, a: string, b: string, range: AssignmentNode["range"]) {
-  const message = `One component body cannot assign both '${a}' and '${b}'.`;
-  run.report("property.exclusive", message, range);
+const NONSTICKY = "nonsticky";
+const groups = new Map<string, readonly string[]>();
+for (const { group } of Object.values(builtinProperties)) {
+  // The values of these two decide whether they exclude each other.
+  if (!group || group === "donttest dontcompare") continue;
+  const names = group.split(" ");
+  for (const name of names) groups.set(name, names);
 }
+/** `nonsticky intr` competes with `counter`, and with `sticky` and `stickybit` as well. */
+const namesOf = ({ property, modifier }: Assignment) =>
+  modifier === NONSTICKY ? [property, NONSTICKY] : [property];
 
-/** An interrupt has `stickybit` unless the source says otherwise. */
-const withoutIt = new Map([
-  ["sticky", "stickybit"],
-  ["stickybit", NONSTICKY],
+/** Reports each assignment that competes with an earlier one for the same component. */
+export function reportRivals(run: Session, body: readonly SyntaxNode[]) {
+  let seen: Set<string> | undefined;
+  for (const node of body) {
+    if (node.kind !== "assignment") continue;
+    const target = node.target ? `${node.target}->` : "",
+      place = node.default ? "default " : target;
+    for (const name of namesOf(node)) {
+      const group = groups.get(name);
+      if (!group) continue;
+      const rival = seen && group.find((other) => other !== name && seen?.has(place + other));
+      if (rival) {
+        const message = `One component body cannot assign both '${name}' and '${rival}'.`;
+        run.report("property.exclusive", message, node.range);
+      }
+      (seen ??= new Set()).add(place + name);
+    }
+  }
+}
+/** One name that an assignment gives a value. */
+interface Setting {
+  readonly name: string;
+  readonly write: Write;
+}
+const settingsOf = (writes: readonly Write[]) =>
+  writes.flatMap((write) => namesOf(write.node).map((name): Setting => ({ name, write })));
+const synonyms = new Map([
+  ["saturate", "incrsaturate"],
+  ["threshold", "incrthreshold"],
+]);
+/** A `false` for one of these says the other one. */
+const opposites = new Map([
+  ["sync", "async"],
+  ["async", "sync"],
+  ["bigendian", "littleendian"],
+  ["littleendian", "bigendian"],
+  ["msb0", "lsb0"],
+  ["lsb0", "msb0"],
 ]);
 /** What an assignment does. Two assignments in one group can do the same. */
-function effectOf(node: AssignmentNode) {
-  const ast = node.expression?.ast,
-    name = rivalName(node);
-  if (ast?.kind === "identifier" && (name === "onread" || name === "onwrite")) return ast.name;
-  return ast?.kind === "boolean" && ast.raw === "false" ? withoutIt.get(name) : name;
+function effectOf({ name, write }: Setting, isInterrupt: boolean) {
+  const { value } = write.value;
+  if (value.kind === "enum") return value.memberName;
+  if (name === NONSTICKY) return "";
+  // An interrupt has `stickybit` unless the source says otherwise.
+  if (!enabled(value))
+    return name === "sticky" && isInterrupt ? "stickybit" : (opposites.get(name) ?? "");
+  const known = synonyms.get(name) ?? name;
+  return value.kind === "boolean" ? known : `${known}=${stringify(value)}`;
+}
+function lastOf(settings: readonly Setting[], group: readonly string[] = []) {
+  let last: Setting | undefined;
+  for (const setting of settings) if (group.includes(setting.name)) last = setting;
+  return last;
+}
+function effectIn(settings: readonly Setting[], group: readonly string[]) {
+  const last = lastOf(settings, group),
+    interrupt = lastOf(settings, groups.get("intr"));
+  const isInterrupt = interrupt?.name === "intr" && enabled(interrupt.write.value.value);
+  return last && effectOf(last, isInterrupt);
 }
 /**
  * `systemrdl-compiler` first merges the defaults of all bodies. A property keeps the place of its
- * outermost default there, and takes the value of the nearest one. The last property of an exclusive
- * group wins, which is not always the nearest default. Expects the outermost scope first.
+ * outermost default there, and takes the value of the nearest one.
  */
-export function disputesOf(d: Draft, scopes: readonly Scope[]) {
-  const nameIn = (own: string) => (own === NONSTICKY ? "stickybit" : own);
-  const merged = new Map<string, AssignmentNode>();
-  for (const { defaults } of scopes)
-    for (const { node } of defaults.values())
-      if (rivalsOf(rivalName(node)) && d.properties[node.property])
-        merged.set(nameIn(rivalName(node)), node);
-  const found: Dispute[] = [];
-  for (const [own, setter] of d.setters ?? []) {
-    const node = merged.get(nameIn(own));
-    const group = new Set([nameIn(own), ...(rivalsOf(own) ?? [])]);
-    let other = node;
-    for (const [name, last] of merged) if (group.has(name)) other = last;
-    if (node && other && effectOf(node) !== effectOf(other)) found.push({ setter, node, other });
+function mergeDefaults(settings: readonly Setting[]) {
+  if (settings.length < 2) return settings;
+  const merged = new Map<string, Setting>();
+  for (const setting of settings) {
+    const name = setting.name === NONSTICKY ? "stickybit" : setting.name;
+    if (setting.write.value.origin !== "default") merged.delete(name);
+    merged.set(name, setting);
   }
-  return found;
+  return [...merged.values()];
+}
+/** Lets the nearest assignment of each exclusive group win. Gives each one that wins only here. */
+function* settle(d: Draft) {
+  if (!d.writes) return;
+  const settings = settingsOf(d.writes),
+    merged = mergeDefaults(settings);
+  for (const group of new Set(settings.map(({ name }) => groups.get(name) ?? none))) {
+    const winner = lastOf(settings, group),
+      other = lastOf(merged, group);
+    if (!winner || !other) continue;
+    for (const name of group) if (name !== winner.name) clearProperty(d, name);
+    const opposite = enabled(winner.write.value.value) ? undefined : opposites.get(winner.name);
+    if (opposite) setProperty(d, opposite, derivedTrue);
+    if (group.includes(NONSTICKY)) {
+      d.nonsticky = winner.name === NONSTICKY;
+      const sticks = other.name !== NONSTICKY && enabled(other.write.value.value);
+      d.otherStickiness = sticks ? other.name : undefined;
+    }
+    if (effectIn(settings, group) !== effectIn(merged, group)) yield { winner, other };
+  }
 }
 /** Gives one warning for each default that decides, with the number of instances after the first. */
-export function warnDisputes(run: Session) {
-  const causes = new Map<AssignmentNode, Dispute & { readonly name: string; later: number }>();
-  for (const d of run.paths.values()) {
-    if (!d.present) continue;
-    for (const dispute of d.disputes ?? []) {
-      const { node, setter } = dispute;
-      if (d.setters?.get(rivalName(node)) !== setter) continue;
-      const cause = causes.get(node);
+export function settleRivals(run: Session) {
+  const causes = new Map<Assignment, { readonly message: string; later: number }>();
+  for (const d of run.paths.values())
+    for (const { winner, other } of settle(d)) {
+      const cause = causes.get(winner.write.node);
+      if (!d.present) continue;
       if (cause) cause.later++;
-      else causes.set(node, { ...dispute, name: d.name, later: 0 });
+      else {
+        const message =
+          `The nearest default of '${d.name}' sets '${winner.name}', but systemrdl-compiler uses ` +
+          `the default of '${other.name}'.`;
+        causes.set(winner.write.node, { message, later: 0 });
+      }
     }
-  }
-  for (const { node, other, name, later } of causes.values()) {
-    const more = `${later} later instance${later > 1 ? "s differ" : " differs"} with it.`;
-    run.warn(
-      "property.tool-dependent",
-      `The nearest default of '${name}' sets '${rivalName(node)}', but systemrdl-compiler uses ` +
-        `the default of '${rivalName(other)}'.${later ? ` ${more}` : ""}`,
-      node,
-    );
+  for (const [node, { message, later }] of causes) {
+    const more = ` ${later} later instance${later > 1 ? "s differ" : " differs"} with it.`;
+    run.warn("property.tool-dependent", later ? message + more : message, node);
   }
 }

@@ -215,6 +215,11 @@ export function value(d: Draft, name: string) {
   const p = d.properties[name];
   return p?.state === "known" ? p.value : undefined;
 }
+export function stringify(v?: RdlValue) {
+  return JSON.stringify(v, (_key, item: unknown) =>
+    typeof item === "bigint" ? String(item) : item,
+  );
+}
 export function builtin(d: Draft, name: string) {
   const p = d.properties[name];
   return p?.state === "known" && p.origin === "builtin";

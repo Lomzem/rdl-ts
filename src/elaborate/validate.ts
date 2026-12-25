@@ -1,7 +1,6 @@
 import { builtinProperties } from "./properties.js";
-import { enabled, flag, int, member, value, writable, type Session } from "./session.js";
+import { enabled, flag, int, member, stringify, value, writable, type Session } from "./session.js";
 import { checkReference } from "./references.js";
-import { warnDisputes } from "./rivals.js";
 import type { Draft } from "./types.js";
 import { none } from "../source/index.js";
 import { bitLength, isSized, type RdlValue } from "../values/index.js";
@@ -38,8 +37,7 @@ function assignedInOrder(run: Session, d: Draft) {
     const p = d.properties[name];
     if (p?.state !== "known") continue;
     const plain = p.value.kind === "integer" || p.value.kind === "enum";
-    if (!plain || name === "reset" || builtinProperties[name]?.group || run.udps.has(name))
-      (checked ??= []).push(name);
+    if (!plain || name === "reset" || run.udps.has(name)) (checked ??= []).push(name);
   }
   return checked && checked.length > 1 ? checked.sort(byOrder) : checked;
 }
@@ -50,23 +48,12 @@ function touches(d: Draft, names: ReadonlySet<string>) {
 const masks = new Set(["donttest", "dontcompare"]);
 function properties(run: Session, d: Draft) {
   if (touches(d, masks)) exclusions(run, d);
-  let groups: Set<string> | undefined;
   for (const name of assignedInOrder(run, d) ?? none) {
     const p = d.properties[name];
     if (p?.state !== "known") continue;
     const rule = builtinProperties[name],
       udp = run.udps.get(name),
-      v = p.value,
-      group = rule?.group;
-    if (group && group !== "donttest dontcompare" && p.origin === "default" && enabled(v)) {
-      if (groups?.has(group))
-        run.report(
-          "property.exclusive",
-          "Mutually exclusive properties " + group + ".",
-          d.declaration.range,
-        );
-      (groups ??= new Set()).add(group);
-    }
+      v = p.value;
     if (udp?.constraint === "componentwidth" && v.kind === "integer") {
       const width = int(d, d.kind + "width");
       if (width > 0n && exceeds(v.value, width))
@@ -90,6 +77,18 @@ const counterLimits = new Set(
 );
 const enables = new Set(["we", "wel", "swwe", "swwel"]);
 const counterWidths = new Set(["incrwidth", "decrwidth"]);
+const edges = new Set(["posedge", "negedge", "bothedge"]);
+/** Warns about combinations that the specification allows. */
+function warnStickiness(run: Session, d: Draft, own: string) {
+  const others = ["we", "wel"].filter((name) => enabled(value(d, name)));
+  if (own === "sticky" && edges.has(d.interruptType ?? "")) others.push(`${d.interruptType} intr`);
+  for (const other of others)
+    run.warn(
+      "property.tool-dependent",
+      `systemrdl-compiler rejects a field with both '${own}' and '${other}'.`,
+      d.syntax,
+    );
+}
 const hasWideMember = (v: RdlValue, width: bigint) =>
   v.kind === "enumType" && v.members.some((m) => exceeds(m.value, width));
 const writeEnables = ["intr", "counter", "sticky", "stickybit", "we", "wel"];
@@ -113,6 +112,7 @@ function field(run: Session, d: Draft) {
     if ((enabled(value(d, "swwe")) || enabled(value(d, "swwel"))) && !canWrite)
       run.report("field.write-access", "swwe and swwel require software write access.", range);
   }
+  if (d.otherStickiness) warnStickiness(run, d, d.otherStickiness);
   if (touches(d, counterLimits))
     for (const name of counterLimits)
       if (exceeds(int(d, name), width))
@@ -136,11 +136,6 @@ function field(run: Session, d: Draft) {
     );
 }
 const differences = new Set("desc name onread onwrite rclr rset sw woclr woset".split(" "));
-function stringify(v?: RdlValue) {
-  return JSON.stringify(v, (_key, item: unknown) =>
-    typeof item === "bigint" ? String(item) : item,
-  );
-}
 function compare(run: Session, d: Draft, primary: Draft) {
   for (const name of Object.keys(builtinProperties)) {
     if (differences.has(name)) continue;
@@ -212,5 +207,4 @@ export function validate(run: Session) {
     if (d.kind === "field") field(run, d);
     if (d.alias) alias(run, d);
   }
-  warnDisputes(run);
 }

@@ -1,20 +1,13 @@
-import {
-  deepFreeze,
-  freezeNew,
-  none,
-  type ComponentKind,
-  type SourceRange,
-} from "../source/index.js";
+import { deepFreeze, freezeNew, none, type ComponentKind } from "../source/index.js";
 import type { PropertyOrigin, PropertyValue, RdlValue } from "../map/index.js";
-import type { AssignmentNode, ExpressionNode, ExpressionSyntax } from "../syntax/index.js";
+import type { AssignmentNode, ExpressionNode } from "../syntax/index.js";
 import { integerValue, reservedEnumValue, smallDecimal } from "../values/index.js";
 import { FieldProperties, unset } from "./field-properties.js";
 import { builtinProperties } from "./properties.js";
 import { builtin, COST, enabled, identifier, value, type Session } from "./session.js";
 import { evaluate, numberOf, toNumber } from "./expressions.js";
 import { convert } from "./structs.js";
-import { disputesOf, NONSTICKY, reportRivals, rivalName, rivalsOf } from "./rivals.js";
-import type { Draft, Setter } from "./types.js";
+import type { Assignment, Draft } from "./types.js";
 import type { Scope } from "./scope.js";
 import { ADDRESS_LIMIT, countOf } from "./allocation.js";
 
@@ -58,42 +51,14 @@ export function setProperty(d: Draft, name: string, value: PropertyValue) {
   if (value.state === "known") freezeNew(value.value);
   d.properties[name] = Object.freeze(value);
 }
-/**
- * Replaces the rivals of a property that another body set, or the same body in another way. Bodies
- * take effect from the outside in for defaults, and then from the inside out.
- */
-function replaceRivals(run: Session, d: Draft, node: Assignment, setter: Setter) {
-  const name = rivalName(node);
-  const others = rivalsOf(name);
-  if (!others) return;
-  const setters = (d.setters ??= new Map<string, Setter>());
-  let conflict: string | undefined;
-  for (const rival of others) {
-    const other = setters.get(rival);
-    if (!other) continue;
-    if (other.body === setter.body && other.origin === setter.origin) {
-      conflict ??= rival;
-      continue;
-    }
-    setters.delete(rival);
-    if (rival === NONSTICKY) {
-      d.nonsticky = false;
-      continue;
-    }
-    d.properties[rival] = initialProperties.get(d.kind)?.[rival] ?? unset;
-    d.assigned = d.assigned.filter((assigned) => assigned !== rival);
-  }
-  setters.set(name, setter);
-  if (conflict && setter.origin !== "default") reportRivals(run, name, conflict, node.range);
+/** Gives a property its builtin value back. */
+export function clearProperty(d: Draft, name: string) {
+  if (!d.assigned.includes(name)) return;
+  d.properties[name] = initialProperties.get(d.kind)?.[name] ?? unset;
+  d.assigned = d.assigned.filter((assigned) => assigned !== name);
 }
-function setAssigned(
-  run: Session,
-  d: Draft,
-  node: Assignment,
-  value: PropertyValue & { state: "known" },
-  body: Scope,
-) {
-  replaceRivals(run, d, node, { origin: value.origin, body });
+function setAssigned(d: Draft, node: Assignment, value: PropertyValue & { state: "known" }) {
+  if (builtinProperties[node.property]?.group) (d.writes ??= []).push({ node, value });
   setProperty(d, node.property, value);
 }
 export const derivedTrue: PropertyValue = deepFreeze({
@@ -103,12 +68,6 @@ export const derivedTrue: PropertyValue = deepFreeze({
 });
 const allows = (components: readonly string[], kind: ComponentKind) =>
   components.includes("all") || components.includes(kind);
-interface Assignment {
-  property: string;
-  range: SourceRange;
-  expression?: ExpressionSyntax;
-  modifier?: AssignmentNode["modifier"];
-}
 const yes: RdlValue = Object.freeze({ kind: "boolean", value: true });
 const no: RdlValue = Object.freeze({ kind: "boolean", value: false });
 /** The value of an expression that is the same in every scope and has the right type. */
@@ -143,7 +102,7 @@ function assignConstant(
     known = { state: "known", origin, value: v, provenance: run.provenance(node.range) };
     if (run.repeated.has(d.declaration)) run.constants.set(expression ?? node, known);
   }
-  setAssigned(run, d, node, known, s);
+  setAssigned(d, node, known);
   return true;
 }
 export function assign(
@@ -173,8 +132,7 @@ export function assign(
       "Property '" + name + "' cannot be assigned dynamically.",
       node.range,
     );
-  const body = s;
-  if (assignConstant(run, d, body, node, origin)) return;
+  if (assignConstant(run, d, s, node, origin)) return;
   // Only a field can have a mask (table 6).
   const type = d.kind !== "field" && rule.type === "boolean|bit" ? "boolean" : rule.type;
   let v: RdlValue | undefined;
@@ -192,17 +150,15 @@ export function assign(
   if (node.modifier) {
     if (name !== "intr" || !enabled(v))
       run.report("interrupt.modifier", "Interrupt modifiers require intr=true.", node.range);
-    else if (node.modifier === NONSTICKY) d.nonsticky = true;
-    else d.interruptType = node.modifier;
+    else if (node.modifier !== "nonsticky") d.interruptType = node.modifier;
   }
   if (v)
-    setAssigned(
-      run,
-      d,
-      node,
-      { state: "known", origin, value: v, provenance: run.provenance(node.range) },
-      body,
-    );
+    setAssigned(d, node, {
+      state: "known",
+      origin,
+      value: v,
+      provenance: run.provenance(node.range),
+    });
   else if (node.expression)
     setProperty(d, name, { state: "unavailable", reason: "Invalid property expression." });
   else setProperty(d, name, { state: "unset" });
@@ -267,7 +223,6 @@ function inheritDefaults(run: Session, d: Draft) {
   outer.reverse();
   for (const { defaults } of outer)
     for (const entry of defaults.values()) assign(run, d, entry.scope, entry.node, "default");
-  if (outer.length > 2 && d.setters) d.disputes = disputesOf(d, outer);
 }
 /** Does the part of `bind` that needs no other instance. */
 export function bindConstants(run: Session, d: Draft) {

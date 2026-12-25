@@ -18,7 +18,7 @@ import {
   typeName,
   type Session,
 } from "./session.js";
-import { reportRivals, rivalName, rivalsOf } from "./rivals.js";
+import { reportRivals } from "./rivals.js";
 import type { Udp } from "./types.js";
 import type { Scope } from "./scope.js";
 import { builtinProperties, isBuiltinPropertyType } from "./properties.js";
@@ -192,8 +192,8 @@ export function audit(
   unused?: ComponentNode,
 ) {
   let done: Set<StructNode> | undefined;
-  const assigned = new Set<string>(),
-    exclusive = new Set<string>();
+  const assigned = new Set<string>();
+  reportRivals(run, nodes);
   for (const node of nodes) {
     if (node.kind === "component") checkParameters(run, s, node);
     if (node.kind === "struct") checkStruct(run, s, node, (done ??= new Set()));
@@ -229,13 +229,6 @@ export function audit(
     if (!builtin && !udp)
       run.report("property.unknown", "Unknown property '" + node.property + "'.", node.range);
     if (udp?.range) run.use(node.property, udp.range, node.nameRange);
-    if (!unused) continue;
-    auditUninstantiated(run, s, unused, node);
-    if (node.default) continue;
-    const place = node.target ? node.target + "->" : "",
-      own = rivalName(node);
-    const rival = rivalsOf(own)?.find((name) => exclusive.has(place + name));
-    if (rival) reportRivals(run, own, rival, node.range);
-    exclusive.add(place + own);
+    if (unused) auditUninstantiated(run, s, unused, node);
   }
 }

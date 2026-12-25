@@ -89,9 +89,13 @@ for (const group of [
   "enable mask",
   "haltenable haltmask",
   "counter intr",
-  "sticky stickybit",
+  // An assignment of `nonsticky intr` is in two groups. It is no property.
+  "nonsticky sticky stickybit",
   "incrvalue incrwidth",
   "decrvalue decrwidth",
+  // Two names of one property (Table 19).
+  "saturate incrsaturate",
+  "threshold incrthreshold",
   "swwe swwel",
   "onread rclr rset",
   "onwrite woclr woset",

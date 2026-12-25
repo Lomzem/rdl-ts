@@ -347,6 +347,15 @@ test.each([
   "reg {field {rclr;rset=false;} f;} r0;",
   "reg {field {rclr;rset;ispresent=false;} f;field {} g;} r0;",
   "reg {field {nonsticky intr;sticky;} f;} r0;",
+  "reg {field {counter;nonsticky intr;} f;} r0;",
+  "reg {field {nonsticky intr;counter;} f;} r0;",
+  "reg {field {counter;saturate=5;incrsaturate=5;} f[4];} r0;",
+  "reg {field {counter;threshold;} f[4];f->threshold;f->incrthreshold;} r0;",
+  "default rclr;default rset=false;reg {field {} f;} r0;",
+  "default we;default wel=false;reg {field {we;} f;} r0;",
+  "default rclr;default rset;regfile {default rclr;reg {field {rclr;} f;} r0;} g;",
+  `field unused {counter;nonsticky intr;};${word}`,
+  `regfile unused {default rclr;default rset;reg {field {rclr;} f;} r0;};${word}`,
   `field unused {rclr;rset=false;};${word}`,
   `reg unused {field {} f;f->rclr;f->rset;};${word}`,
 ])("two exclusive properties in one body are an error: %s", (body) => {
@@ -377,23 +386,75 @@ test.each([
   ["rclr", "rset", "rset", 0],
   ["rclr", "onread=rclr", "rclr", 0],
   ["rset=false", "rclr=false", "rset=false", 0],
+  ["onread=rclr", "rclr=(1==0)", "onread=rclr", 1],
+  ["rclr", "onread=((1==0)?rset:rclr)", "rclr", 0],
+  ["stickybit", "sticky", "nonsticky intr", 1],
+  ["sticky=false", "stickybit=false", "sticky=false", 0],
+  ["saturate", "incrsaturate=false", "saturate", 1],
+  ["saturate", "incrsaturate", "saturate", 0],
 ])("defaults of %s, then %s, then %s give %d warnings", (outer, middle, inner, expected) => {
   const found = compile(nestedDefaults(outer, middle, inner, "hw=w;")).diagnostics;
   expect(found.filter(({ code }) => code === "property.tool-dependent")).toHaveLength(expected);
 });
-test("an own property leaves no difference between alternating defaults", () => {
-  valid(top("default rclr;regfile {default rset;reg {default rclr;field {rset;} f;} r0;} g;"));
+test("only an instance that is present differs between alternating defaults", () => {
+  const { diagnostics } = compile(nestedDefaults("rclr", "rset", "rclr", "ispresent=false;"));
+  expect(diagnostics.map(({ message }) => message)).toEqual([
+    "The nearest default of 'g' sets 'rclr', but systemrdl-compiler uses the default of 'rset'.",
+  ]);
 });
 test.each([
-  ["default stickybit;", "intr;", true],
-  ["default nonsticky intr;", "sticky;", false],
-  ["default stickybit;", "nonsticky intr;", false],
-  ["default stickybit;", "sticky;", false],
-])("%s and then %s make stickybit %p", (initial, own, stickybit) => {
-  const { map } = valid(top(`${initial}reg {field {hw=w;${own}} f;} r0;`));
+  ["sticky;we;", 1],
+  ["stickybit;wel;", 1],
+  ["sticky;posedge intr;", 1],
+  ["stickybit;posedge intr;", 0],
+  ["sticky;intr;", 0],
+  ["intr;we;", 0],
+  ["nonsticky intr;we;", 0],
+])("a field with %s gives %d warnings, because the specification allows it", (own, expected) => {
+  const { status, diagnostics } = compile(top(`reg {field {${own}} f;} r0;`));
+  expect(status).toBe("valid");
+  const codes = Array.from({ length: expected }, () => "property.tool-dependent");
+  expect(diagnostics.map(({ code }) => code)).toEqual(codes);
+});
+test.each(["rclr", "rset"])("an own %s decides after alternating defaults", (own) => {
+  valid(top(`default rclr;regfile {default rset;reg {default rclr;field {${own};} f;} r0;} g;`));
+});
+test("a default does not compete with a property of the body that contains it", () => {
+  valid(top("default msb0;lsb0;" + word));
+});
+const names = "counter intr sticky stickybit we wel saturate incrsaturate".split(" ");
+test.each([
+  ["default stickybit;", "intr;", "intr stickybit"],
+  ["default nonsticky intr;", "sticky;", "intr sticky"],
+  ["default stickybit;", "nonsticky intr;", "intr"],
+  ["default stickybit;", "sticky;", "sticky"],
+  ["default counter;", "nonsticky intr;", "intr"],
+  ["default nonsticky intr;", "counter;", "counter"],
+  ["default nonsticky intr;", "counter=false;", ""],
+  ["default incrsaturate;", "counter;saturate;", "counter saturate"],
+])("%s and then %s make a field with: %s", (initial, own, expected) => {
+  const { map } = valid(top(`${initial}reg {field {${own}} f;} r0;`));
   const { properties } = map.find("top.r0.f") ?? {};
-  expect(properties?.stickybit).toMatchObject({ value: { value: stickybit } });
-  expect(properties?.sticky).toMatchObject({ value: { value: own === "sticky;" } });
+  const set = names.filter((name) => {
+    const property = properties?.[name];
+    return property?.state === "known" && property.value.kind === "boolean" && property.value.value;
+  });
+  expect(set.join(" ")).toBe(expected);
+});
+test("a component that a later one replaces has no more errors in its parts", () => {
+  const twice = "regfile {reg {field {hw=w1;} f;} r0;} g;regfile {reg {field {} f;} r0;} g;";
+  expect(new Set(codes(top(twice)))).toEqual(new Set(["name.duplicate"]));
+});
+test.each([
+  ["sync=false", "async"],
+  ["bigendian=false", "littleendian"],
+  ["lsb0=false", "msb0"],
+])("%s means %s", (assignment, name) => {
+  const isSignal = name === "async";
+  const signal = isSignal ? `signal {${assignment};} s;` : `${assignment};`;
+  const { map } = valid(top(signal + word));
+  const { properties } = map.find(isSignal ? "top.s" : "top") ?? {};
+  expect(properties?.[name]).toMatchObject({ value: { value: true } });
 });
 test.each([
   ["an address overlap", "reg {field {} f;} a @0;reg {ispresent=false;field {} f;} b @0;"],
