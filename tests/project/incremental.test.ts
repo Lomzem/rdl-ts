@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import assert from "node:assert/strict";
-import { editFault } from "../../scripts/edit-comparison.js";
+import { chainFault, editFault } from "../../scripts/edit-comparison.js";
 import { createMap, openSource, type Project } from "../../src/index.js";
 
 // Each of these designs has an edit that shows a dependency which few others show, such as a type
@@ -12,6 +12,51 @@ test("an analysis after an edit is equal to one without an earlier project", () 
     expect({ seed, fault: editFault(seed, 25) }).toEqual({ seed, fault: undefined });
 }, 60_000);
 
+const field = "field {} f;";
+const map = (body: string, name = "top") => `addrmap ${name} {${body}};\n`;
+const plain = `reg {${field}} a;reg {${field}} b;`;
+const typed = `reg C {${field}f->nope=1;default sw=zz;} a;\n`;
+const far = plain.replace("a;", "a @0xfffffffffffffffc;");
+const inside = `reg {${field}regfile {B x;} y;} c;`;
+const deep = `drmap ${"{".repeat(63)}reg { f`;
+test.each<[string, (string | undefined)?, ...string[]]>([
+  [
+    "a root component with a name and an instance loses its use",
+    "top",
+    typed + map(`${plain}C d;`),
+    typed + map(plain),
+  ],
+  [
+    "a component in a register moves with it",
+    "top",
+    `reg B {${field}};\n${map(`B a;B b;${inside}`)}`,
+    `reg B {${field}};\n${map(`B a;${inside}`)}`,
+  ],
+  [
+    "another top comes before a default",
+    undefined,
+    `default regwidth=64;\n${map(plain, "alt")}`,
+    `${map(plain, "alt")}default regwidth=64;\n${map(plain, "alt")}`,
+  ],
+  ["a new address map becomes the top", undefined, map("", "first"), map("", "first") + map(plain)],
+  [
+    "the top is absent",
+    "top",
+    map(`ispresent=false;${far}`),
+    map(`ispresent=false;${far}`) + "// note",
+  ],
+  ["an address needs more than 64 bits", "top", map(plain), map(far), map(plain)],
+  [
+    "a nesting limit applies to an unchanged statement",
+    undefined,
+    deep,
+    `reg { field {addrmap {} f;${deep}`,
+  ],
+])("an analysis is right after an edit if %s", (_, top, ...texts) => {
+  const configurations = [{ id: "default", roots: ["main"], top }];
+  const inputs = texts.map((text) => ({ files: [{ id: "main", text }], configurations }));
+  expect(chainFault(inputs)).toBeUndefined();
+});
 function mapOf(project: Project) {
   const analysis = project.analyze("default");
   assert(analysis.ok && analysis.value.status === "valid");
@@ -36,6 +81,30 @@ test("a map after an edit shares the instances that did not change, and knows th
   expect(old.source(same)?.range.start).toBe(before.indexOf("same"));
   expect(edited.source(same)?.range.start).toBe(after.indexOf("same"));
   expect(old.source(changed)?.range.start).toBe(before.indexOf("changed"));
+});
+test("two edits of one project do not affect each other", () => {
+  const project = opened(design(""));
+  const old = mapOf(project).find("top.same");
+  mapOf(opened(design("reg {field {} f;} more;"), project));
+  const other = design("").replace("field {}", "field {sw=r;}");
+  expect(mapOf(opened(other, project)).find("top.same")).toBe(old);
+});
+test("an edit keeps other registers although many overlap", () => {
+  const many = Array.from({ length: 110 }, (_, i) => `reg {field {} f;} m${i} @0;`).join("");
+  let project = opened(many && `addrmap top {${many}reg {field {} f;} same @8;};`);
+  const same = () => {
+    const analysis = project.analyze("default");
+    assert(analysis.ok && analysis.value.status === "partial");
+    return analysis.value.map.find("top.same");
+  };
+  const first = same();
+  for (let i = 0; i < 3; i++) {
+    project = opened(
+      `addrmap top {${many}reg {field {} f;} same @8;reg {field {} f;} e${i} @16;};`,
+      project,
+    );
+    expect(same()).toBe(first);
+  }
 });
 test("a map answers no question about an instance that is not in it", () => {
   const project = opened(design("reg {field {reset=1;} f;} changed;"));

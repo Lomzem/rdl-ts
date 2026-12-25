@@ -1,4 +1,4 @@
-import { open, type Analysis, type Project } from "../src/index.js";
+import { open, type Analysis, type Project, type ProjectInput } from "../src/index.js";
 import { EditedDesign } from "./edited-designs.js";
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
@@ -43,38 +43,41 @@ export interface EditFault {
   readonly before: string;
   readonly after: string;
 }
+interface Edited {
+  readonly project: Project;
+  readonly content: unknown;
+  readonly text: string;
+}
+const textOf = ({ files }: ProjectInput) => files.map((file) => file.text).join("\n");
 /**
- * Edits a design and analyzes each text twice, with and without the projects before it. Gives the
- * first difference, or the first project that a later edit changed.
+ * Analyzes each input twice, with and without the projects before it. Gives the first difference, or
+ * the first project that a later edit changed. Now and then an edit starts from an older project.
  */
-export function editFault(seed: number, steps: number): EditFault | undefined {
-  const design = new EditedDesign(seed);
-  const known: { readonly project: Project; readonly content: unknown; readonly text: string }[] =
-    [];
-  const configuration = {
-    id: "default",
-    roots: ["main"],
-    top: seed % 3 ? "top" : undefined,
-    parameters: seed % 2 ? undefined : { P: "EA::x" },
-    includes: [{ from: "main", to: "types", request: "types" }],
-  };
-  for (let step = 0; step < steps; step++) {
-    if (step) design.edit();
-    const { files } = design,
-      input = { files, configurations: [configuration] };
-    // Now and then the edit starts from an older project.
+export function chainFault(inputs: Iterable<ProjectInput>): EditFault | undefined {
+  const known: Edited[] = [];
+  let step = 0;
+  for (const input of inputs) {
     const previous = known.at(step % 5 ? -1 : -3) ?? known.at(-1);
     const fresh = open(input),
       project = open(input, previous?.project);
     if (!fresh.ok || !project.ok) throw new Error("Expected a valid input.");
     const content = contentOf(analyze(fresh.value));
     const found = difference(contentOf(analyze(project.value)), content);
-    const text = files.map((file) => file.text).join("\n");
+    const text = textOf(input);
     if (found) return { step, difference: found, before: previous?.text ?? "", after: text };
     known.push({ project: project.value, content, text });
+    step++;
   }
   for (const [step, { project, content, text }] of known.entries()) {
     const found = difference(contentOf(analyze(project)), content);
     if (found) return { step, difference: found, before: text, after: text };
   }
 }
+function* edits(seed: number, steps: number): Generator<ProjectInput> {
+  const design = new EditedDesign(seed);
+  for (let step = 0; step < steps; step++) {
+    if (step) design.edit();
+    yield design.input;
+  }
+}
+export const editFault = (seed: number, steps: number) => chainFault(edits(seed, steps));

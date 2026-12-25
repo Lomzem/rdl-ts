@@ -1,3 +1,4 @@
+import type { Configuration, ProjectInput } from "../src/index.js";
 import { Random } from "./random.js";
 
 interface Line {
@@ -68,8 +69,23 @@ const declarations: Readonly<Record<string, readonly string[]>> = {
     "reg RC {field {sw=rw;} f[4];field {} g[2];};",
     "reg RC {field {sw=r;hw=w;} f[`W];field {} g[2];};",
   ],
+  RD: [
+    "reg RD {field {} f[2];field {} g;};",
+    "reg RD {field {} f;field {} g;f->nope=1;default sw=zz;} a;",
+    "reg RD {field {} f;field {} g;} b;",
+  ],
+  preset: ["", "", "", "default regwidth=16;", "default sw=r;", 'default desc="root";'],
+  other: ["", "", "", "addrmap other {RB a;};", "addrmap top {RC s;reg {field {} f;} t;};"],
   reset: ["signal {activehigh;field_reset;} reset0;", "signal {activelow;} reset0;"],
-  tail: ["", "", 'top.r0->desc="tail";', "top.r1.f->sw=r;", "signal {field_reset;} late;"],
+  tail: [
+    "",
+    "",
+    'top.r0->desc="tail";',
+    "top.r1.f->sw=r;",
+    "signal {field_reset;} late;",
+    "addrmap last {RB a;};",
+    "addrmap top {RC s;};",
+  ],
   top: [
     "addrmap top #(longint P=2) {",
     "addrmap top #(longint P=3) {",
@@ -77,7 +93,7 @@ const declarations: Readonly<Record<string, readonly string[]>> = {
     "addrmap top #(longint P=`W) {",
   ],
 };
-const faulty = /Unknown|x=1;y=1|N\) \{|N=0|before/;
+const faulty = /Unknown|x=1;y=1|N\) \{|N=0|before|\} [ab];|addrmap top \{RC/;
 type Kind = keyof ReturnType<EditedDesign["statements"]>;
 /** Kinds of statement that can change the results of each other. */
 const themes: readonly (readonly Kind[])[] = [
@@ -96,6 +112,25 @@ const themes: readonly (readonly Kind[])[] = [
   ["type", "instance", "register", "used"],
   ["default", "instance", "register", "file"],
   ["property", "map", "memory", "conditional", "comment"],
+  ["far", "instance", "file", "register"],
+  ["again", "instance", "dynamic", "alias"],
+  ["absent", "instance", "far"],
+  ["inside", "deep", "instance"],
+  ["nest", "inside", "register"],
+];
+const LIMITS: readonly ProjectInput["limits"][] = [
+  ...Array.from({ length: 12 }, () => undefined),
+  { instances: 60 },
+  { repeatedInstances: 40 },
+  { syntaxDepth: 5 },
+  { syntaxDepth: 9 },
+];
+const PARAMETERS: readonly Configuration["parameters"][] = [
+  undefined,
+  undefined,
+  undefined,
+  { P: "EA::x" },
+  { P: "1" },
 ];
 const JUNK = ["{", "}", ";", '"', "/*", "*/", "//", "= ", " x ", "`", "0x", "\n"];
 /** A design with a random list of edits. Most of its statements have no error. */
@@ -105,6 +140,9 @@ export class EditedDesign extends Random {
   private readonly root: Line[];
   private readonly included: Line[];
   private readonly top: Line[] = [];
+  private selected?: string;
+  private parameters: Configuration["parameters"];
+  private limits: ProjectInput["limits"];
   private head: Line;
   private tail: Line;
   private readonly broken: { readonly line: Line; readonly text: string }[] = [];
@@ -122,16 +160,26 @@ export class EditedDesign extends Random {
     this.head = this.declaration("top");
     this.tail = this.declaration("tail");
     for (let i = 2 + this.below(6); i > 0; i--) this.top.push(this.statement());
+    this.configure();
   }
-  get files() {
+  get input(): ProjectInput {
+    const { limits, parameters, selected } = this;
     const join = (lines: readonly Line[]) => lines.map(({ text }) => `${text}\n`).join("");
-    return [
-      {
-        id: "main",
-        text: `${join([...this.root, this.head, ...this.top])}};\n${this.tail.text}\n`,
-      },
-      { id: "types", text: join(this.included) },
-    ];
+    const text = `${join([...this.root, this.head, ...this.top])}};\n${this.tail.text}\n`;
+    const includes = [{ from: "main", to: "types", request: "types" }];
+    return {
+      files: [
+        { id: "main", text },
+        { id: "types", text: join(this.included) },
+      ],
+      configurations: [{ id: "default", roots: ["main"], top: selected, parameters, includes }],
+      ...(limits && { limits }),
+    };
+  }
+  private configure() {
+    this.selected = this.pick(["top", "top", undefined]);
+    this.parameters = this.pick(PARAMETERS);
+    this.limits = this.pick(LIMITS);
   }
   /** A small edit. Text that an edit breaks becomes whole again in the next one. */
   edit() {
@@ -141,6 +189,7 @@ export class EditedDesign extends Random {
       back.line.text = back.text;
       return;
     }
+    if (this.chance(40)) return this.configure();
     const kind = this.below(12),
       line = this.statement(),
       place = this.below(top.length + 1);
@@ -218,36 +267,36 @@ export class EditedDesign extends Random {
       line = typeof made === "string" ? { text: made } : made;
     return /\bnone\b/.test(line.text) && !this.chance(8) ? this.statement() : line;
   }
+  /** A register without a name. */
+  private register() {
+    const signal = this.known("signal").name;
+    const [f, g] = ["woclr;", `resetsignal=${signal};`].map((extra) =>
+      this.one([
+        "",
+        "",
+        "sw=r;hw=w;",
+        "rclr;",
+        "intr;",
+        "counter;",
+        'desc="d";',
+        "reset=1;",
+        extra,
+      ]),
+    );
+    return `reg {field {${f}} f[4];field {${g}} g[\`W];}`;
+  }
   private statements() {
     const i = this.serial++,
       name = `r${i}`;
-    const type = this.one(["RA", "RB", "RC"]);
+    const type = this.one(["RA", "RB", "RC", "RA", "RB", "RC", "RD"]);
     const register = () => this.known("RA", "RB", "RC", "reg").name;
     const field = () => `${register()}.${this.one(["f", "g"])}`;
     const make = (type: string, text: string) => ({ name, type, text });
-    const inline = () => {
-      const signal = this.known("signal").name;
-      const own = `resetsignal=${signal};`;
-      const [f, g] = ["woclr;", own].map((extra) =>
-        this.one([
-          "",
-          "",
-          "sw=r;hw=w;",
-          "rclr;",
-          "intr;",
-          "counter;",
-          'desc="d";',
-          "reset=1;",
-          extra,
-        ]),
-      );
-      return `reg {field {${f}} f[4];field {${g}} g[\`W];}`;
-    };
     return {
       instance: () =>
         make(type, `${this.one(["", "", "external "])}${type} ${name}${this.place()};`),
       pair: () => make(type, `${type} ${name}, second${i};`),
-      register: () => make("reg", `${inline()} ${name}${this.place()};`),
+      register: () => make("reg", `${this.register()} ${name}${this.place()};`),
       bits: () => {
         const f = this.one(["f[0:3]", "f[3:0]", "f[2];field {} g"]);
         return make("reg", `reg {field {} ${f};} ${name};`);
@@ -257,6 +306,21 @@ export class EditedDesign extends Random {
       parameter: () => make("RA", `RA #(.N(${this.one(["1", "3", "P", "EA::x"])})) ${name};`),
       outer: () =>
         make("reg", `reg {field {reset=P;} f[4];field {} g[P];} ${name}${this.place()};`),
+      far: () =>
+        make(
+          type,
+          `${type} ${name}${this.one([" @0xfffffffffffffffc", "[2] @0xfffffffffffffff0", " @0xffffffff00000000"])};`,
+        ),
+      again: () => make(type, `${type} ${this.known("RA", "RB", "RC", "reg", "FileA").name};`),
+      absent: () => `ispresent=${this.one(["false", "false", "true", "P==2"])};`,
+      inside: () => make("reg", `reg {field {} f;regfile {RB rb;} rf;field {} g;} ${name};`),
+      nest: () => {
+        const depth = 1 + this.below(6);
+        return make(
+          "FileA",
+          `${"regfile {".repeat(depth)}RB rb;${"} ra;".repeat(depth - 1)}} ${name};`,
+        );
+      },
       file: () => make("FileA", `FileA ${this.one(["", "", "#(.N(P)) "])}${name}${this.place()};`),
       rivals: () => make("FileB", `FileB ${name}${this.place()};`),
       map: () => {
