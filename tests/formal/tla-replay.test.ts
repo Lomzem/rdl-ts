@@ -477,24 +477,35 @@ test("Project: cached and fresh analysis agree after every revision", () => {
 });
 
 type Versions = (typeof reuse)[number]["values"];
-/** Each declaration decides the value of one register or, for the two types, of one field. */
+/**
+ * Each declaration decides the value of one register or, for the two types, of one field. Those that
+ * an edit can change without the others are neighbours, because two edits change all between them.
+ */
 function declarations(v: Versions) {
   const text = `\`define MACRO ${v.macro}
     property owner {component=reg;type=longint unsigned;default=${v.property};};
-    field Inner {reset=${v.inner};};
-    reg Type {Inner inner;field {} own = ${v.type};};
     addrmap top #(longint P=${v.parameter}) {
       default desc="${v.default}";
+      reg {field {} f;} with_sibling;
+      field Inner {reset=${v.inner};};
+      reg Type {Inner inner;field {} own = ${v.type};};
+      with_sibling.f->reset=${v.sibling};
       reg {field {} f;} other;
       reg {field {reset=\`MACRO;} f;} with_macro;
       reg {field {} f;owner;} with_property;
       reg {field {reset=P;} f;} with_parameter;
       Type with_type;
-      reg {field {} f;} with_sibling;
-      with_sibling.f->reset=${v.sibling};
     };`;
   return { files: [{ id: "main", text }], configurations: [configuration] };
 }
+const registers = [
+  ["macro", "with_macro"],
+  ["default", "other"],
+  ["property", "with_property"],
+  ["parameter", "with_parameter"],
+  ["type", "with_type"],
+  ["sibling", "with_sibling"],
+] as const;
 function versionsIn(project: Project): Versions {
   const map = registerMap(unwrap(project.analyze("cfg")));
   const read = (path: string, name: string) => {
@@ -513,7 +524,7 @@ function versionsIn(project: Project): Versions {
     sibling: read("with_sibling.f", "reset"),
   };
 }
-test("Reuse: an analysis sees each declaration that an edit changed", () => {
+test("Reuse: an analysis sees each declaration that an edit changed and keeps the other registers", () => {
   const zero = {
     macro: 0,
     default: 0,
@@ -523,7 +534,7 @@ test("Reuse: an analysis sees each declaration that an edit changed", () => {
     inner: 0,
     sibling: 0,
   };
-  for (const { first, second, analyzed, older, values } of reuse) {
+  for (const { first, second, analyzed, older, values, kept } of reuse) {
     const original = unwrap(open(declarations(zero)));
     expect(versionsIn(original)).toEqual(zero);
     const once = { ...zero, [first]: 1 };
@@ -532,6 +543,11 @@ test("Reuse: an analysis sees each declaration that an edit changed", () => {
     const twice = { ...once, [second]: first === second ? 0 : 1 };
     const last = unwrap(open(declarations(twice), { previous: older ? original : edited }));
     expect(versionsIn(last)).toEqual(values);
+    const [base, map] = [older || !analyzed ? original : edited, last].map((project) =>
+      registerMap(unwrap(project.analyze("cfg"))),
+    );
+    for (const [kind, name] of registers)
+      if (kept[kind]) expect(map?.find(`top.${name}`)).toBe(base?.find(`top.${name}`));
   }
 });
 
