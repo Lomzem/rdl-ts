@@ -61,37 +61,55 @@ export function newline(text: string, pos: number) {
   const near = after < 0 ? text.lastIndexOf("\n", pos - 1) : after;
   return text[near - 1] === "\r" ? "\r\n" : "\n";
 }
+/** Joins removals on one line or on lines that follow. The text of a removal is its comments. */
+function joined(text: string, edits: readonly TextEdit[], removals: ReadonlySet<TextEdit>) {
+  const result: { edit: TextEdit; isRemoval: boolean }[] = [];
+  for (const edit of edits) {
+    const last = result.at(-1),
+      isRemoval = removals.has(edit);
+    const between = last && text.slice(last.edit.end, edit.start);
+    const isNear = last && last.edit.end <= edit.start && !/\S|\n\s*\n/.test(between ?? "");
+    if (isNear && last.isRemoval && isRemoval && !last.edit.text && !edit.text)
+      last.edit = { ...last.edit, end: edit.end };
+    else result.push({ edit, isRemoval });
+  }
+  return result;
+}
 /** Extends removals, so that they leave no empty line and no spaces at an end of a line. */
 function trimmed(text: string, edits: readonly TextEdit[], removals: ReadonlySet<TextEdit>) {
   const result: TextEdit[] = [];
-  for (let i = 0; i < edits.length;) {
-    const group = edits.slice(i, ++i);
-    for (let next = edits[i]; next; next = edits[++i]) {
-      const last = group.at(-1);
-      if (!last || !removals.has(last) || !removals.has(next) || next.start < last.end) break;
-      if (/\S|\n/.test(text.slice(last.end, next.start))) break;
-      group.push(next);
-    }
-    const [first] = group,
-      last = group.at(-1);
-    if (!first || !last) break;
-    if (!removals.has(first)) {
-      result.push(...group);
+  const all = joined(text, edits, removals);
+  for (const [i, { edit, isRemoval }] of all.entries()) {
+    const previous = result.at(-1),
+      next = all[i + 1]?.edit;
+    if (!isRemoval) {
+      result.push(edit);
       continue;
     }
-    const line = Math.max(text.lastIndexOf("\n", first.start - 1) + 1, result.at(-1)?.end ?? 0),
-      feed = text.indexOf("\n", last.end) + 1,
-      stop = Math.min(feed || text.length, edits[i]?.start ?? Infinity);
-    const before = /[ \t]*$/.exec(text.slice(line, first.start))?.[0].length ?? 0,
-      after = /^[ \t]*\r?/.exec(text.slice(last.end, stop))?.[0].length ?? 0;
-    const start = first.start - before,
-      end = last.end + after;
-    const startsLine = start === 0 || text[start - 1] === "\n",
-      endsLine = end === text.length || end + 1 === feed;
-    if (startsLine && endsLine && stop >= feed) result.push({ ...first, start, end: feed || end });
-    else if (startsLine) result.push({ ...first, end });
-    else if (endsLine) result.push({ ...first, start, end: last.end });
-    else result.push(...group);
+    const first = Math.max(text.lastIndexOf("\n", edit.start - 1) + 1, previous?.end ?? 0),
+      feed = text.indexOf("\n", edit.end) + 1 || text.length,
+      stop = Math.min(feed, next?.start ?? feed);
+    const start = edit.start - (/[ \t]*$/.exec(text.slice(first, edit.start))?.[0].length ?? 0),
+      end = edit.end + (/^[ \t]*/.exec(text.slice(edit.end, stop))?.[0].length ?? 0);
+    const endsLine = !text.slice(edit.end, feed).trim(),
+      isBeforeLine = next?.start === edit.end && /^\r?\n/.test(next.text);
+    const isAfterLine = previous?.end === edit.start && /\n[ \t]*$/.test(previous.text),
+      startsLine = isAfterLine || start === 0 || text[start - 1] === "\n";
+    if (edit.text) {
+      // Another edit at the end of a line comment needs the line end.
+      const isLast = endsLine && (isBeforeLine || next?.start !== edit.end);
+      result.push(isLast ? { ...edit, end, text: edit.text.trimEnd() } : edit);
+    } else if (startsLine && endsLine) {
+      // The line goes with the line end before or after it, whichever no other edit has.
+      if (isAfterLine) result[result.length - 1] = { ...previous, text: previous.text.trimEnd() };
+      const before =
+        start - (/\r?\n$/.exec(text.slice(Math.max(0, start - 2), start))?.[0].length ?? 0);
+      if (isAfterLine) result.push({ ...edit, end });
+      else if (isBeforeLine && before >= (previous?.end ?? 0))
+        result.push({ ...edit, start: before });
+      else result.push({ ...edit, start, end: stop === feed ? feed : end });
+    } else if (startsLine) result.push({ ...edit, end });
+    else result.push(endsLine ? { ...edit, start } : edit);
   }
   return result;
 }
@@ -210,7 +228,7 @@ export class Changes {
   removeStatement(range: SourceRange): Outcome {
     const removed = this.add(range, "", true),
       edit = this.edits.at(-1);
-    if (removed.ok && edit?.text === "") this.removals.add(edit);
+    if (removed.ok && edit) this.removals.add(edit);
     return removed;
   }
   finish(): Outcome<TextEdit[]> {

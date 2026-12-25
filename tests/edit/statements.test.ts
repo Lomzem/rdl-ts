@@ -304,3 +304,31 @@ test.each([
   }));
   expect(edit(project, commands)).toBe(source(after));
 });
+
+test.each([
+  ["T", "\n"],
+  ["T", "\r\n"],
+  ["reg /* old */ {field {} f;}", "\n"],
+  ["reg // old\n    {field {} f;}", "\n"],
+  ["reg // old\n    {field {} f;}", "\r\n"],
+])("deletions of %j beside a new statement leave no blanks", (type, feed) => {
+  const names = ["a", "b", "c"],
+    body = names.map((name) => `  ${type} ${name};${name === "b" ? " " : ""}\n`).join("");
+  const source = `reg T {field {} f;};\naddrmap top {\n${body}};\n`.replaceAll("\n", feed);
+  const project = opened(source);
+  const [, parent] = project.documents[0]?.nodes ?? [];
+  assert(parent?.kind === "component");
+  for (let bits = 0; bits < 8; bits++)
+    for (const anchor of parent.body)
+      for (const side of ["before", "after"]) {
+        const deleted = parent.body.filter((_, i) => (bits >> i) % 2);
+        const text = edit(project, [
+          ...deleted.map((target) => ({ kind: "delete", target }) as const),
+          { kind: "insertInstance", documentId, parent, instance: instance("n"), [side]: anchor },
+        ]);
+        assert(text);
+        expect(text).toMatch(/^ {2}T n;/m);
+        expect(text.replace(/( [bn];) (?=\r?\n)/, "$1")).not.toMatch(/[ \t]\r?\n|\n\s*\n/);
+        expect(text.replaceAll(feed, "")).not.toMatch(/[\r\n]/);
+      }
+});
