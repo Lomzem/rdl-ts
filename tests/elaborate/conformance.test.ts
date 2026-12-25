@@ -421,6 +421,15 @@ describe("independent SystemRDL conformance fixtures", () => {
       place("address", "offset of 'b'", "0x14", "0x20", " 3 later components shift with it."),
       place("address", "offset of 'f'", "0x2c", "0x3c", " 1 later component shifts with it."),
     ]);
+    expect(warnings("T a[2] += 16;T b @0x14;")).toEqual([
+      [
+        "address.tool-dependent",
+        "warning",
+        "systemrdl-compiler refuses 'b' at 0x14, because it ends 'a' at 0x20.",
+      ],
+    ]);
+    const both = analyze("addrmap top {reg {field {} f;} a[2] += 16;reg {field {} f;} b @0x10;};");
+    expect(both.diagnostics.map(({ code }) => code)).toEqual(["address.overlap"]);
     const absent = "reg {ispresent=false;field {} f;} x;";
     expect(warnings(`T a[2] += 16;T b;${absent}T c;`)).toEqual([
       place("address", "offset of 'b'", "0x14", "0x20", " 1 later component shifts with it."),

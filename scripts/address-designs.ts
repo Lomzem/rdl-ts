@@ -66,7 +66,15 @@ class Design extends Random {
     if (this.chance(2)) parts.push(`${this.pick(["msb0", "lsb0", "msb0=false", "lsb0=false"])};`);
     return parts.join("");
   }
+  /** The size of the last component if it is a register. */
+  private registerSize = 0;
   private component(parent: Group, depth: number) {
+    const text = this.definition(parent, depth);
+    const [, width] = /^reg \{regwidth=(\d+)/.exec(text) ?? [];
+    this.registerSize = Number(width ?? 0) / 8;
+    return text;
+  }
+  private definition(parent: Group, depth: number) {
     const kinds = {
       mem: ["reg"],
       regfile: ["reg", "reg", "regfile"],
@@ -88,11 +96,17 @@ class Design extends Random {
     const registers = this.group("mem", 0);
     return `external mem {${entries} ${this.chance(2) ? "" : width} sw=r;${registers}}`;
   }
+  /** From a stride without a gap to one that moves everything after the array. */
+  private stride(depth: number) {
+    const gap = this.pick([0, 0, 1, 4, 12, 16]) ?? 0;
+    if (this.registerSize && this.chance(2)) return ` += ${this.registerSize + gap}`;
+    return depth && this.chance(2) ? ` += ${room(depth) / 8}` : "";
+  }
   private placement(kind: Group, depth: number, places: number[]) {
     const array = this.chance(3);
     const size = array ? this.pick(["[1]", "[3]", "[6]", "[2][3]", "[4][1]"]) : "";
     const at = kind !== "mem" && this.chance(3) ? places.shift() : undefined;
-    const stride = array && depth && this.chance(3) ? ` += ${room(depth) / 8}` : "";
+    const stride = array ? this.stride(depth) : "";
     if (at !== undefined) return `${size} @${at}${stride};`;
     const alignment = this.chance(3) ? ` %= ${this.pick([1, 2, 4, 8, 16, 128])}` : "";
     return `${size}${stride}${alignment};`;
@@ -124,4 +138,25 @@ class Design extends Random {
     }
     return text;
   }
+}
+/** Puts a component with an address of its own at each place around an array with gaps. */
+export function* gapDesigns() {
+  const register = "reg {field {} f[32];}",
+    readOnly = "reg {field {sw=r;} f[32];}",
+    writeOnly = "reg {field {sw=w;} f[32];}",
+    map = `addrmap {${register} x;}`;
+  const bodies = [
+    ["", `${register} a[2] += 16;`, register],
+    ["", `${register} a[3] += 8;`, register],
+    ["", `${readOnly} a[2] += 16;`, register],
+    ["", `${readOnly} a[2] += 16;`, writeOnly],
+    ["", `regfile {${register} x[2] += 16;} a;`, register],
+    ["", `regfile {${register} x[2] += 12;} a[2] += 32;`, register],
+    // The components of a bridge can overlap.
+    ["bridge;", `${map} a[2] += 16;`, map],
+  ];
+  for (const [bridge, array, kind] of bodies)
+    for (const middle of ["", `${kind} m;`])
+      for (let at = 0; at < 72; at += 4)
+        yield `addrmap top {${bridge}${array}${middle}${kind} b @${at};${kind} c;};`;
 }

@@ -84,16 +84,17 @@ function registerAccess(item: Item) {
   }
   return access;
 }
-export function checkAddresses(run: Session, parent: Draft, items: readonly Item[]) {
-  const memory = parent.kind === "mem";
-  if (run.addressOverlaps > MAX_ADDRESS_OVERLAPS) return;
-  if (areInOrder(items)) return;
+interface Range {
+  readonly start: bigint;
+  readonly end: bigint;
+}
+/** The pairs of present items that share an address and that software cannot tell apart. */
+function* conflicts(items: readonly Item[], memory: boolean, rangeOf: (item: Item) => Range) {
   const primaries = primariesOf(items);
   const intervals = items.filter(isPresent).map((item) => ({
     item,
     access: memory ? undefined : registerAccess(item),
-    start: item.address,
-    end: item.address + item.occupiedSize,
+    ...rangeOf(item),
   }));
   const active = new Set<(typeof intervals)[number]>();
   for (const current of intervals.sort(compare)) {
@@ -107,17 +108,38 @@ export function checkAddresses(run: Session, parent: Draft, items: readonly Item
         other = prior.item;
       if (!memory && (primaries.get(item) === other || primaries.get(other) === item)) continue;
       if (current.access && prior.access && current.access !== prior.access) continue;
-      if (++run.addressOverlaps > MAX_ADDRESS_OVERLAPS) {
-        run.report(
-          "resource.overlaps",
-          "Address overlap diagnostic limit exceeded.",
-          current.item.syntax.range,
-          true,
-        );
-        return;
-      }
-      report(run, memory ? "memory.overlap" : "address.overlap", current, prior);
+      yield { current, prior };
     }
     active.add(current);
   }
+}
+const ownRange = ({ address, occupiedSize }: Item) => ({
+  start: address,
+  end: address + occupiedSize,
+});
+/** Reports the conflicts. Returns true if there are none. */
+export function checkAddresses(run: Session, parent: Draft, items: readonly Item[]) {
+  const memory = parent.kind === "mem";
+  if (run.addressOverlaps > MAX_ADDRESS_OVERLAPS) return false;
+  if (areInOrder(items)) return true;
+  let isFree = true;
+  for (const { current, prior } of conflicts(items, memory, ownRange)) {
+    isFree = false;
+    if (++run.addressOverlaps > MAX_ADDRESS_OVERLAPS) {
+      run.report(
+        "resource.overlaps",
+        "Address overlap diagnostic limit exceeded.",
+        current.item.syntax.range,
+        true,
+      );
+      break;
+    }
+    report(run, memory ? "memory.overlap" : "address.overlap", current, prior);
+  }
+  return isFree;
+}
+/** The first conflict if `systemrdl-compiler` gives some items other ranges. */
+export function conflictIn(items: readonly Item[], ranges: ReadonlyMap<Item, Range>) {
+  for (const conflict of conflicts(items, false, (item) => ranges.get(item) ?? ownRange(item)))
+    return conflict;
 }

@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
-import { addressDesigns, edgeDesigns } from "./address-designs.js";
+import { addressDesigns, edgeDesigns, gapDesigns } from "./address-designs.js";
 import { parameterDesigns } from "./parameter-designs.js";
 import { rivalDesigns } from "./rival-designs.js";
-import { mapDifference, rivalFault, runReference } from "./comparison.js";
+import { gapFault, mapDifference, rivalFault, runReference } from "./comparison.js";
 import { apply, compile, literal, openSource, prepare } from "../src/index.js";
 function edited(text: string) {
   const opened = openSource(text);
@@ -139,6 +139,12 @@ for (const [i, { name, text }] of all.entries()) {
   assert.equal(mapDifference(report, expected.records, text), undefined, `${name}\n${text}`);
   console.log(`Compiler comparison passed: ${name}`);
 }
+const gaps = [...gapDesigns()];
+for (const [i, reference] of runReference(gaps).entries()) {
+  const text = gaps[i] ?? "";
+  assert.equal(gapFault(compile(text, { top: "top" }), reference, text), undefined, text);
+}
+console.log(`Compiler comparison passed: ${gaps.length} designs with an address in a gap`);
 let crashes = 0;
 for (const [i, { text, exclusive }] of rivals.entries()) {
   const expected = results[all.length + i];
