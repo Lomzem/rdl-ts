@@ -651,3 +651,16 @@ test.each([
   expect(tooWide.status).toBe("partial");
   expect(tooWide.diagnostics.map(({ code }) => code)).toContain("component.bits");
 });
+test.each([
+  ["reg T {reg {field {} f;} a;field {} g;};", "component.nesting"],
+  ["reg R {field {} f;};reg T {R a;field {} g;};", "component.nesting"],
+  ["reg T {reg R {field {} f;};field {} g;};", "component.nesting"],
+  ["mem T {mementries=1;memwidth=32;signal {} s;};", "component.nesting"],
+  ["reg T {T a;};", "instance.cycle"],
+  ["regfile T {regfile {T a;} b;};", "instance.cycle"],
+  ["regfile T {field F {};reg {F f;} a;signal {} s;};", undefined],
+  ["mem T {field F {};reg R {F f;};mementries=1;memwidth=32;R a;};", undefined],
+])("what a component can contain does not depend on an instance of it: %s", (type, code) => {
+  const { diagnostics } = compile(type + top("reg {field {} f;} ctrl;"));
+  expect(diagnostics.map((d) => d.code)).toEqual(code ? [code] : []);
+});

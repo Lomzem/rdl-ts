@@ -106,7 +106,7 @@ export interface Context {
 }
 export const nothing: Spent = { instances: 0, work: 0 };
 const UNIT = COST.instance;
-const endOf = (range: SourceRange): SourceRange => ({ ...range, start: range.end });
+export const endOf = (range: SourceRange): SourceRange => ({ ...range, start: range.end });
 /**
  * Finds the scope of the parameter that a name stands for at one place. An earlier local instance or
  * an earlier outer signal of the same name hides an outer parameter. No other instance does.

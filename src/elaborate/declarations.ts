@@ -19,6 +19,7 @@ import {
   type Session,
 } from "./session.js";
 import { typeName } from "./parts.js";
+import { checkContent } from "./nesting.js";
 import { reportRivals } from "./rivals.js";
 import type { Udp } from "./types.js";
 import { slotOf, type Scope } from "./scope.js";
@@ -194,6 +195,7 @@ export function audit(
   reportRivals(run, nodes);
   run.each(nodes, (node) => {
     if (node.kind === "component") checkParameters(run, s, node);
+    if (node.kind === "component" || node.kind === "instance") checkContent(run, s, node, unused);
     if (node.kind === "struct") checkStruct(run, s, node, (done ??= new Set()));
     if (node.kind === "enum" && (!unused || !hasUnknownParameter(s))) enumeration(run, s, node);
     if (node.kind === "instance") {
