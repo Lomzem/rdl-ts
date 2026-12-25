@@ -166,6 +166,13 @@ describe("independent SystemRDL conformance fixtures", () => {
     expect(find(report, "ram")).toMatchObject({ size: 16n });
     expect(find(report, "entry")).toMatchObject({ address: 0x108n });
   });
+  test("11.2 a memory entry holds the next power of two bytes", () => {
+    const report = analyze(
+      "addrmap top {external mem {memwidth=24;mementries=4;reg {field {} data[24];} entry[4];} ram;};",
+    );
+    expect(errors(report)).toEqual([]);
+    expect(find(report, "ram")).toMatchObject({ size: 16n });
+  });
   test("11.2 rejects virtual fields extending beyond memory width", () => {
     rejects(
       "addrmap top {external mem {memwidth=24;mementries=4;reg {field {} data[32];} entry;} ram;};",

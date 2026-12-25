@@ -112,11 +112,12 @@ function memory(run: Session, d: Draft, registers: Draft[]) {
     entries = int(d, "mementries");
   if (width < 1n || entries < 1n)
     run.report("memory.size", "Memory size must be positive.", d.declaration.range);
-  d.size = ((width + 7n) / 8n) * entries;
+  const entry = ceiling((width + 7n) / 8n);
+  d.size = entry * entries;
   if (!d.external) run.report("memory.external", "Memories must be external.", d.syntax.range);
   for (const r of registers) {
-    if (int(r, "regwidth") > width)
-      run.report("memory.regwidth", "Virtual register exceeds memory width.", r.syntax.range);
+    if (r.size > entry)
+      run.report("memory.regwidth", "Virtual register exceeds a memory entry.", r.syntax.range);
     if (r.address + r.occupiedSize > d.size)
       run.report("memory.bounds", "Virtual register exceeds memory capacity.", r.syntax.range);
     for (const f of r.children) {
@@ -166,8 +167,8 @@ function container(run: Session, d: Draft, mode: string, alignment: bigint) {
       );
     if (child.dimensions.length) child.stride = stride;
     child.occupiedSize = (count - 1n) * stride + child.size;
-    let align = virtual ? 1n : boundary(child, mode);
-    if (!virtual && alignment > align) align = alignment;
+    let align = boundary(child, mode);
+    if (alignment > align) align = alignment;
     const requested = numberOf(run, d.scope, syntax.alignment);
     if (requested !== undefined) {
       if (!power(requested))
