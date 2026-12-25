@@ -143,10 +143,10 @@ export function instancesOf(node: SyntaxNode): readonly InstanceNode[] {
   return node.kind === "component" ? node.instances : [];
 }
 /** Whether an expression needs a parameter that has no value without an instance. */
-function isUnknown(s: Scope, ast: ExpressionNode) {
+function isUnknown(run: Session, s: Scope, ast: ExpressionNode) {
   return collectExpressionReferences(ast).some(({ kind, name }) => {
     if (kind === "identifier") {
-      const scope = parameterScope(s, name);
+      const scope = parameterScope(run, s, name, ast.range);
       if (scope) return scope.parameters.get(name) === undefined;
     }
     const type = kind === "identifier" || kind === "type" ? lookup(s, name) : undefined;
@@ -177,7 +177,7 @@ function auditUninstantiated(
   if (!node.default && !rule.components.some((c) => c === "all" || c === component.componentKind))
     run.report("property.component", "Invalid property '" + node.property + "'.", node.range);
   const ast = node.expression?.ast;
-  if (!ast || isUnknown(s, ast)) return;
+  if (!ast || isUnknown(run, s, ast)) return;
   const v = evaluate(run, s, ast, true, rule.type);
   if (v) convert(run, udp?.scope ?? s, rule.type, v, node.range, s);
 }

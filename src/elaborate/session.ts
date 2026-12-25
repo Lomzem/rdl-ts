@@ -44,15 +44,21 @@ export const COST = {
   step: 0.05,
   bit: 1 / 4000,
 };
+const endOf = (range: SourceRange): SourceRange => ({ ...range, start: range.end });
 /**
- * Finds the scope of the parameter that a name stands for. A local instance or an outer signal of the
- * same name hides an outer parameter, but another outer instance does not.
+ * Finds the scope of the parameter that a name stands for at one place. An earlier local instance or
+ * an earlier outer signal of the same name hides an outer parameter. No other instance does.
  */
-export function parameterScope(s: Scope, name: string): Scope | undefined {
+export function parameterScope(
+  run: Session,
+  s: Scope,
+  name: string,
+  use: SourceRange,
+): Scope | undefined {
   for (let current: Scope | undefined = s; current; current = current.parent) {
     if (current.parameters.has(name)) return current;
     const { instance, inline } = current.name(name) ?? {};
-    if (!instance) continue;
+    if (!instance || !run.before(endOf(instance.range), use)) continue;
     const type = inline ?? lookup(current, instance.typeName)?.node;
     if (current === s || (type?.kind === "component" && type.componentKind === "signal")) return;
   }

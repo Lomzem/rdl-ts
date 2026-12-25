@@ -262,6 +262,14 @@ describe("independent SystemRDL conformance fixtures", () => {
       "addrmap top #(longint unsigned P=3) {regfile {reg {field {} f;} P;reg {count=P;field {} f;} a;} b;};",
     ],
     [
+      "a statement before a field of the same name, and in the size of that field",
+      "addrmap top #(longint unsigned P=3) {reg {count=P;field {} P[P];} a;};",
+    ],
+    [
+      "a statement before a signal of the same name",
+      "addrmap top #(longint unsigned P=3) {regfile {reg {count=P;field {} f;} a;signal {} P;} b;};",
+    ],
+    [
       "a member of a structure",
       "struct S {longint unsigned n;};addrmap top #(S P=S'{n:3}) {reg {count=P.n;field {} f;} a;};",
     ],
@@ -289,6 +297,17 @@ describe("independent SystemRDL conformance fixtures", () => {
       [[1n], 4],
       [[3n], 8],
     ]);
+  });
+  test.each([
+    ["without a value", "T a;", "parameter.value"],
+    ["with a component as its value", "T #(.P(b)) a;", "parameter.reference"],
+  ])("5.1.1.2 a parameter %s does not read the outer parameter it hides", (_, instance, code) => {
+    const report = analyze(
+      `${countProperty}addrmap top #(longint unsigned P=2) {reg {field {} f;} b;reg T #(longint unsigned P) {count=P;field {} f;};${instance}};`,
+    );
+    expect(errors(report)).toContain(code);
+    assert(report.status === "partial");
+    expect(report.map.find("top.a")?.properties.count?.state).toBe("unavailable");
   });
   test("5.1.1.2 a definition does not see the parameters around its instance", () => {
     rejects(
