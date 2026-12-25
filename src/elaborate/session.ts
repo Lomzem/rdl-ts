@@ -2,7 +2,9 @@ import { DEFAULT_LIMITS, type DiagnosticSeverity, type SourceRange } from "../so
 import type { Assigned, RdlValue } from "../map/index.js";
 import type { SyntaxNode, ComponentNode } from "../syntax/index.js";
 import { Drafts } from "./drafts.js";
-import { Findings, type Finding } from "./findings.js";
+import type { Finding } from "./findings.js";
+import type { Item } from "./allocation.js";
+import type { Level, Part } from "./parts.js";
 import type { Places } from "./places.js";
 import { Scope } from "./scope.js";
 import type { Draft, ElaborateInput, Udp, Binding } from "./types.js";
@@ -12,9 +14,6 @@ export function lookup(s: Scope, name: string, explicitOnly = false): Binding | 
     const binding = found?.type ?? (explicitOnly ? undefined : found?.anonymous);
     if (binding) return binding;
   }
-}
-export function typeName(node: ComponentNode) {
-  return node.name ?? node.instances[0]?.name;
 }
 export function identifier(node: SyntaxNode) {
   if (node.kind === "component" && node.anonymous)
@@ -55,6 +54,21 @@ export const COST = {
   /** One bit of a number, or one character of a name or a message. */
   character: 1,
 };
+/** What a compilation has used of its limits. */
+export interface Spent {
+  readonly instances: number;
+  readonly work: number;
+  readonly overlaps: number;
+}
+/** What the top gives to the layout of each instance in it. */
+export interface Context {
+  readonly msb0: boolean;
+  readonly inferred: boolean;
+  readonly mode: string;
+  readonly alignment: bigint;
+  readonly present: boolean;
+}
+export const nothing: Spent = { instances: 0, work: 0, overlaps: 0 };
 const UNIT = COST.instance;
 const endOf = (range: SourceRange): SourceRange => ({ ...range, start: range.end });
 /**
@@ -90,21 +104,82 @@ export class Session {
   /** The value of each assignment that is the same for all instances of a repeated component. */
   readonly constants = new Map<object, Assigned>();
   readonly evaluating = new Set<SyntaxNode>();
-  readonly findings = new Findings();
+  /** What the current work belongs to. */
+  part: Part;
+  /** The draft of the top. */
+  top?: Draft;
+  /** True if a statement can change the results of others in a way that no name shows. */
+  crosses = false;
   failed = false;
   exhausted = false;
   private instances: number;
   private work: number;
-  addressOverlaps = 0;
+  addressOverlaps: number;
+  private byId?: ReadonlyMap<string, Part>;
   constructor(
+    /** Whether this elaborates only some statements, because the others did not change. */
+    readonly isPartial: boolean,
     readonly input: ElaborateInput,
     readonly places: Places,
     /** Whether to keep the references, which take more memory than the map. */
     private readonly indexed: boolean,
+    private readonly levels: readonly Level[],
+    /** What belongs to no statement but the top. */
+    readonly self: Part,
+    spent: Spent,
   ) {
     const { instances, repeatedInstances } = { ...DEFAULT_LIMITS, ...input.limits };
-    this.instances = instances;
+    this.instances = instances - spent.instances;
     this.work = input.files.reduce((sum, { text }) => sum + text.length, repeatedInstances) * UNIT;
+    this.available = { instances, work: this.work };
+    this.work -= spent.work;
+    this.addressOverlaps = spent.overlaps;
+    this.part = self;
+    this.mergeTop = ({ children }) => children;
+  }
+  private readonly available: Omit<Spent, "overlaps">;
+  get spent(): Spent {
+    const { available, instances, work } = this;
+    return {
+      instances: available.instances - instances,
+      work: available.work - work,
+      overlaps: this.addressOverlaps,
+    };
+  }
+  /** Visits statements. What a visit finds belongs to its statement. */
+  each(nodes: readonly SyntaxNode[], visit: (node: SyntaxNode) => void): void {
+    let parts: readonly Part[] | undefined;
+    for (const level of this.levels) if (level.nodes === nodes) parts = level.parts;
+    if (!parts) return nodes.forEach(visit);
+    const outer = this.part;
+    for (const [i, node] of nodes.entries()) {
+      this.part = parts[i] ?? outer;
+      visit(node);
+    }
+    this.part = outer;
+  }
+  /** Gives all instances of the top, also those of statements that did not change. */
+  mergeTop: (d: Draft, context: Context) => readonly Item[];
+  /** Whether a scope belongs to the source or to the top, so that several statements share it. */
+  isShared({ owner, parent }: Scope) {
+    return owner ? owner === this.top : !parent;
+  }
+  /** Notes that all instances depend on a statement. */
+  fix(part: Part) {
+    part.role = "fixed";
+    if (this.isPartial && !part.kept) this.crosses = true;
+  }
+  /** Runs work that belongs to a declaration, whichever statement needs it first. */
+  within<T>(s: Scope, { range }: SyntaxNode, work: () => T): T {
+    const outer = this.part;
+    if (this.isShared(s)) this.part = this.partById(range.documentId) ?? outer;
+    const result = work();
+    this.part = outer;
+    return result;
+  }
+  private partById(id: string) {
+    this.byId ??= new Map(this.levels.flatMap(({ parts }) => parts.map((part) => [part.id, part])));
+    return this.byId.get(id);
   }
   before(def: SourceRange, use: SourceRange) {
     return this.places.position(def) <= this.places.position(use);
@@ -140,12 +215,12 @@ export class Session {
   }
   private add(finding: Omit<Finding, "phase">) {
     const phase = finding.code.startsWith("resource.") ? "resource" : "semantic";
-    this.findings.add({ ...finding, phase });
+    this.part.findings.add({ ...finding, phase });
     if (finding.severity === "error") this.failed = true;
   }
   reference(name: string, definition: SourceRange, use?: SourceRange) {
     if (use && this.spend(COST.reference) && this.indexed)
-      this.findings.reference({ name, definition, range: use });
+      this.part.findings.reference({ name, definition, range: use });
   }
   use(name: string, definition: SourceRange, use?: SourceRange) {
     this.reference(name, definition, use);
@@ -157,7 +232,8 @@ export class Session {
       );
   }
 }
-export function value(d: Draft, name: string) {
+type Valued = Pick<Draft, "properties">;
+export function value(d: Valued, name: string) {
   const p = d.properties[name];
   return p?.state === "known" ? p.value : undefined;
 }
@@ -166,22 +242,22 @@ export function stringify(v?: RdlValue) {
     typeof item === "bigint" ? String(item) : item,
   );
 }
-export function builtin(d: Draft, name: string) {
+export function builtin(d: Valued, name: string) {
   const p = d.properties[name];
   return p?.state === "known" && p.origin === "builtin";
 }
-export function int(d: Draft, name: string, fallback = 0n) {
+export function int(d: Valued, name: string, fallback = 0n) {
   const v = value(d, name);
   return v?.kind === "integer" ? v.value : fallback;
 }
-export function flag(d: Draft, name: string) {
+export function flag(d: Valued, name: string) {
   const v = value(d, name);
   return v?.kind === "boolean" && v.value;
 }
 export function enabled(v?: RdlValue) {
   return v !== undefined && (v.kind !== "boolean" || v.value);
 }
-export function member(d: Draft, name: string) {
+export function member(d: Valued, name: string) {
   const v = value(d, name);
   return v?.kind === "enum" ? v.memberName : "";
 }

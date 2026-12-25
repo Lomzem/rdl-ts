@@ -1,29 +1,37 @@
 import { member, type Session } from "./session.js";
+import type { Item } from "./allocation.js";
 import type { Draft } from "./types.js";
 const MAX_ADDRESS_OVERLAPS = 10_000;
 interface Interval {
   start: bigint;
   end: bigint;
-  item: Draft;
+  item: Pick<Item, "name" | "syntax">;
 }
 function compare(a: Interval, b: Interval) {
   return Number(a.start - b.start);
 }
-const isPresent = (item: Draft) => item.present;
+export const hasManyOverlaps = (run: Session) => run.addressOverlaps > MAX_ADDRESS_OVERLAPS;
+const isPresent = (item: { readonly present: boolean }) => item.present;
 /** What software can do with a field that it can only read or only write. */
-function directionOf(field: Draft) {
+function directionOf(field: Pick<Item["children"][number], "properties">) {
   const sw = member(field, "sw"),
     direction = sw === "w1" ? "w" : sw;
   return direction === "r" || direction === "w" ? direction : undefined;
 }
 /** True if each item starts after the one before it. Such items need no search for overlaps. */
-function ascending(items: readonly Draft[], fields: boolean) {
+function areAscending(fields: readonly Draft[]) {
   let last: Draft | undefined;
-  for (const item of items) {
-    if (fields && item.lsb > item.msb) return false;
-    if (last && (fields ? item.lsb <= last.msb : item.address < last.address + last.occupiedSize))
-      return false;
-    last = item;
+  for (const field of fields) {
+    if (field.lsb > field.msb || (last && field.lsb <= last.msb)) return false;
+    last = field;
+  }
+  return true;
+}
+function areInOrder(items: readonly Item[]) {
+  let end = 0n;
+  for (const { address, occupiedSize } of items) {
+    if (address < end) return false;
+    end = address + occupiedSize;
   }
   return true;
 }
@@ -35,7 +43,7 @@ function report(run: Session, code: string, current: Interval, other: Interval) 
   );
 }
 export function checkFields(run: Session, fields: readonly Draft[]) {
-  if (ascending(fields, true)) return;
+  if (areAscending(fields)) return;
   const intervals = fields.filter(isPresent).map((item) => ({
     item,
     start: item.lsb < item.msb ? item.lsb : item.msb,
@@ -54,25 +62,33 @@ export function checkFields(run: Session, fields: readonly Draft[]) {
     if ((longest.get(group)?.end ?? -1n) < current.end) longest.set(group, current);
   }
 }
-function primary(item: Draft) {
-  const target = item.primary;
-  if (item.kind === "reg" && target?.kind === "reg" && !target.alias) return target;
+/** The primary register of each alias. A later instance hides an earlier one of the same name. */
+function primariesOf(items: readonly Item[]) {
+  const named = new Map<string, Item>(),
+    primaries = new Map<Item, Item>();
+  for (const item of items) {
+    const target = item.alias === undefined ? undefined : named.get(item.alias);
+    if (item.kind === "reg" && target?.kind === "reg" && !target.alias) primaries.set(item, target);
+    named.set(item.name, item);
+  }
+  return primaries;
 }
-function registerAccess(item: Draft) {
+function registerAccess(item: Item) {
   if (item.kind !== "reg") return;
   let access: "r" | "w" | undefined;
   for (const field of item.children) {
-    if (field.kind !== "field" || !field.present) continue;
+    if (field.kind !== "field" || field.present === false) continue;
     const direction = directionOf(field);
     if (!direction || (access && access !== direction)) return;
     access = direction;
   }
   return access;
 }
-export function checkAddresses(run: Session, parent: Draft, items: Draft[]) {
+export function checkAddresses(run: Session, parent: Draft, items: readonly Item[]) {
   const memory = parent.kind === "mem";
   if (run.addressOverlaps > MAX_ADDRESS_OVERLAPS) return;
-  if (ascending(items, false)) return;
+  if (areInOrder(items)) return;
+  const primaries = primariesOf(items);
   const intervals = items.filter(isPresent).map((item) => ({
     item,
     access: memory ? undefined : registerAccess(item),
@@ -87,8 +103,9 @@ export function checkAddresses(run: Session, parent: Draft, items: Draft[]) {
         active.delete(prior);
         continue;
       }
-      if (!memory && (primary(current.item) === prior.item || primary(prior.item) === current.item))
-        continue;
+      const { item } = current,
+        other = prior.item;
+      if (!memory && (primaries.get(item) === other || primaries.get(other) === item)) continue;
       if (current.access && prior.access && current.access !== prior.access) continue;
       if (++run.addressOverlaps > MAX_ADDRESS_OVERLAPS) {
         run.report(

@@ -15,9 +15,9 @@ import {
   identifier,
   lookup,
   parameterScope,
-  typeName,
   type Session,
 } from "./session.js";
+import { typeName } from "./parts.js";
 import { reportRivals } from "./rivals.js";
 import type { Udp } from "./types.js";
 import { slotOf, type Scope } from "./scope.js";
@@ -86,7 +86,7 @@ function addInstance(run: Session, s: Scope, node: InstanceNode, inline?: Compon
   run.report("name.duplicate", "Duplicate instance '" + node.name + "'.", identifier(node));
 }
 export function register(run: Session, s: Scope, nodes: readonly SyntaxNode[]) {
-  for (const node of nodes) {
+  run.each(nodes, (node) => {
     if (node.kind === "component" || node.kind === "struct" || node.kind === "enum") {
       const name = node.kind === "component" ? typeName(node) : node.name;
       const anonymous = node.kind === "component" && node.anonymous;
@@ -115,7 +115,7 @@ export function register(run: Session, s: Scope, nodes: readonly SyntaxNode[]) {
     if (node.kind === "unknown" || node.recovered)
       run.gap("syntax.recovery", "Uncertain source structure.", node.range);
     if (node.kind === "property") registerUdp(run, s, node);
-  }
+  });
 }
 function checkParameters(run: Session, s: Scope, node: ComponentNode) {
   if (!node.parameters.length) return;
@@ -189,7 +189,7 @@ export function audit(
   let done: Set<StructNode> | undefined;
   const assigned = new Set<string>();
   reportRivals(run, nodes);
-  for (const node of nodes) {
+  run.each(nodes, (node) => {
     if (node.kind === "component") checkParameters(run, s, node);
     if (node.kind === "struct") checkStruct(run, s, node, (done ??= new Set()));
     if (node.kind === "enum" && (!unused || !hasUnknownParameter(s))) enumeration(run, s, node);
@@ -205,7 +205,7 @@ export function audit(
       const target = node.alias && s.name(node.alias)?.instance;
       if (target) run.use(target.name, identifier(target), node.aliasRange);
     }
-    if (node.kind !== "assignment") continue;
+    if (node.kind !== "assignment") return;
     if (!node.default) {
       const key = (node.target ? node.target + "->" : "") + slotOf(node);
       if (assigned.has(key))
@@ -222,5 +222,5 @@ export function audit(
       run.report("property.unknown", "Unknown property '" + node.property + "'.", node.range);
     if (udp?.range) run.use(node.property, udp.range, node.nameRange);
     if (unused) auditUninstantiated(run, s, unused, node);
-  }
+  });
 }

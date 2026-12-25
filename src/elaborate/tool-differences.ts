@@ -1,10 +1,10 @@
 import { int, type Session } from "./session.js";
-import { ADDRESS_LIMIT, align, countOf, type Allocation } from "./allocation.js";
+import { ADDRESS_LIMIT, align, countOf, type Allocation, type Item } from "./allocation.js";
 import type { Draft } from "./types.js";
 
 /** The first component that a cause moves, and the number of later ones that it also moves. */
 interface Shift {
-  readonly child: Draft;
+  readonly child: Pick<Item, "name" | "kind" | "syntax">;
   readonly what: "offset" | "stride" | "position";
   readonly own: string;
   readonly other: string;
@@ -84,5 +84,8 @@ export function comparePositions(run: Session, map: Draft) {
       first ??= { child, what: "position", own, other, later: 0 };
     }
   }
-  if (first) warn(run, first);
+  if (!first) return;
+  // One warning speaks for the registers of several statements.
+  if (map === run.top) run.crosses = true;
+  warn(run, first);
 }

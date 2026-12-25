@@ -20,6 +20,8 @@ function collect(run: Session, marker: string) {
   const signals: Signals = new Map();
   for (const d of run.paths.values()) {
     if (d.kind !== "signal" || !flag(d, marker) || !d.present) continue;
+    run.part = d.part;
+    if (!d.parent || d.parent === run.top) run.fix(d.part);
     if (signals.has(d.parent))
       run.report("signal.reset-duplicate", `Duplicate ${marker} in one body.`, d.syntax.range);
     signals.set(d.parent, d);
@@ -33,6 +35,7 @@ export function inherit(run: Session) {
   const signals = collect(run, "field_reset");
   collect(run, "cpuif_reset");
   for (const d of run.paths.values()) {
+    run.part = d.part;
     if (d.kind === "signal" && !flag(d, "async") && !flag(d, "sync"))
       setProperty(d, "sync", derivedTrue);
     if (d.kind !== "field") continue;

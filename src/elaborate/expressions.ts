@@ -53,7 +53,9 @@ function enumProperties(run: Session, s: Scope, node: EnumNode) {
 }
 export function enumeration(run: Session, s: Scope, node: EnumNode) {
   const cached = s.enums.get(node.name);
-  if (cached) return cached;
+  return cached ?? run.within(s, node, () => enumerate(run, s, node));
+}
+function enumerate(run: Session, s: Scope, node: EnumNode) {
   if (run.evaluating.has(node) || run.evaluating.size >= 128) {
     run.report("expression.cycle", "Circular or deeply nested enumeration.", node.range);
     return;
@@ -87,6 +89,7 @@ export function enumeration(run: Session, s: Scope, node: EnumNode) {
   }
   const result = { name: node.name, members: items };
   s.setEnum(result);
+  if (run.isShared(s)) (run.part.enums ??= []).push(result);
   enumProperties(run, s, node);
   run.evaluating.delete(node);
   return result;

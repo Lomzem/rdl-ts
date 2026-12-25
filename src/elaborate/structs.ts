@@ -70,7 +70,16 @@ export function checkStruct(
   done: Set<StructNode>,
   chain = new Set<StructNode>(),
 ) {
-  if (done.has(node) || !run.spend(node.members.length * COST.value)) return;
+  if (!done.has(node)) run.within(s, node, () => checkMembers(run, s, node, done, chain));
+}
+function checkMembers(
+  run: Session,
+  s: Scope,
+  node: StructNode,
+  done: Set<StructNode>,
+  chain: Set<StructNode>,
+) {
+  if (!run.spend(node.members.length * COST.value)) return;
   if (chain.has(node))
     return run.report("struct.cycle", "Circular struct composition or inheritance.", node.range);
   if (chain.size >= 256)

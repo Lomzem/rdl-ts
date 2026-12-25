@@ -1,5 +1,5 @@
 import { countLeading, type Limits } from "../source/index.js";
-import type { ComponentNode } from "./types.js";
+
 import { Kind, findClose, tokenize, type Open, type TokenList } from "./lexer.js";
 import { marksOf } from "./marks.js";
 import {

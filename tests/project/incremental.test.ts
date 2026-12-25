@@ -1,0 +1,77 @@
+import { expect, test } from "bun:test";
+import assert from "node:assert/strict";
+import { editFault } from "../../scripts/edit-comparison.js";
+import { createMap, openSource, type Project } from "../../src/index.js";
+
+// Each of these designs has an edit that shows a dependency which few others show, such as a type
+// that loses its last instance, or the removal of the property that sets the bit order.
+const rare = [51, 70, 73, 76, 108, 132, 154, 3263];
+const seeds = [...Array.from({ length: 50 }, (_, i) => i + 1), ...rare];
+test("an analysis after an edit is equal to one without an earlier project", () => {
+  for (const seed of seeds)
+    expect({ seed, fault: editFault(seed, 25) }).toEqual({ seed, fault: undefined });
+}, 60_000);
+
+function mapOf(project: Project) {
+  const analysis = project.analyze("default");
+  assert(analysis.ok && analysis.value.status === "valid");
+  return analysis.value.map;
+}
+function opened(text: string, previous?: Project) {
+  const project = openSource(text, {}, previous);
+  assert(project.ok);
+  return project.value;
+}
+const design = (first: string) =>
+  `addrmap top {reg {field {} f;} r0;${first} reg {field {} f;} same;};`;
+test("a map after an edit shares the instances that did not change, and knows their new places", () => {
+  const before = design("reg {field {} f;} changed;"),
+    after = design("reg {field {sw=r;} f;} changed;");
+  const project = opened(before);
+  const [old, edited] = [mapOf(project), mapOf(opened(after, project))];
+  const same = old.find("top.same"),
+    changed = old.find("top.changed");
+  assert(same && changed);
+  expect(edited.find("top.same")).toBe(same);
+  expect(old.source(same)?.range.start).toBe(before.indexOf("same"));
+  expect(edited.source(same)?.range.start).toBe(after.indexOf("same"));
+  expect(old.source(changed)?.range.start).toBe(before.indexOf("changed"));
+});
+test("a map answers no question about an instance that is not in it", () => {
+  const project = opened(design("reg {field {reset=1;} f;} changed;"));
+  const [old, edited] = [
+    mapOf(project),
+    mapOf(opened(design("reg {field {reset=0;} f;} changed;"), project)),
+  ];
+  const field = old.find("top.changed.f");
+  assert(field);
+  for (const foreign of [field, structuredClone(field)]) {
+    expect(edited.source(foreign)).toBeUndefined();
+    expect(edited.definition(foreign)).toBeUndefined();
+    expect(edited.propertySource(foreign, "reset")).toBeUndefined();
+    expect(edited.effectiveProperty(foreign, "reset")).toBeUndefined();
+    expect(edited.parentOf(foreign)).toBeUndefined();
+  }
+});
+test("a map can be made again from a copy of its instances", () => {
+  const map = mapOf(opened(design("reg {field {reset=1;} f;} other;")));
+  const { complete, roots } = map;
+  const copy = createMap(structuredClone({ complete, roots }));
+  expect(copy.find("top.other")).toEqual(structuredClone(map.find("top.other")));
+  expect(copy.at(4n).map(({ instance }) => instance.path)).toEqual(["top", "top.other"]);
+});
+
+test("a project keeps no earlier project alive", async () => {
+  let project = opened(design(""));
+  const earlier: WeakRef<object>[] = [];
+  for (let i = 0; i < 100; i++) {
+    earlier.push(new WeakRef(project), new WeakRef(mapOf(project)));
+    project = opened(design(`reg {field {reset=${i % 2};} f;} edit${i};`), project);
+  }
+  // A reference that was read in this turn stays alive until the next one.
+  await new Promise((resolve) => setTimeout(resolve));
+  Bun.gc(true);
+  expect(mapOf(project).find("top.edit99")).toBeDefined();
+  // The collector can take a few stale pointers on the stack for references.
+  expect(earlier.filter((item) => item.deref()).length).toBeLessThan(5);
+});

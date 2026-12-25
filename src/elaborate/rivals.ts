@@ -20,8 +20,8 @@ const namesOf = ({ property, modifier }: Assignment) =>
 /** Reports each assignment that competes with an earlier one for the same component. */
 export function reportRivals(run: Session, body: readonly SyntaxNode[]) {
   let seen: Set<string> | undefined;
-  for (const node of body) {
-    if (node.kind !== "assignment") continue;
+  run.each(body, (node) => {
+    if (node.kind !== "assignment") return;
     const target = node.target ? `${node.target}->` : "",
       place = node.default ? "default " : target;
     for (const name of namesOf(node)) {
@@ -34,7 +34,7 @@ export function reportRivals(run: Session, body: readonly SyntaxNode[]) {
       }
       (seen ??= new Set()).add(place + name);
     }
-  }
+  });
 }
 /** One name that an assignment gives a value. */
 interface Setting {
@@ -125,6 +125,7 @@ export function settleRivals(run: Session) {
         causes.set(winner.write.node, { message, later: 0 });
       }
     }
+  if (causes.size) run.crosses = true;
   for (const [node, { message, later }] of causes) {
     const more = ` ${later} later instance${later > 1 ? "s differ" : " differs"} with it.`;
     run.warn("property.tool-dependent", later ? message + more : message, node);

@@ -1,13 +1,15 @@
 import { none } from "../source/index.js";
 import type { ComponentNode, InstanceNode, SyntaxNode, ExpressionSyntax } from "../syntax/index.js";
 import { smallDecimal, type RdlValue } from "../values/index.js";
-import { COST, lookup, typeName, type Session } from "./session.js";
+import { COST, lookup, type Session } from "./session.js";
+import { typeName } from "./parts.js";
 import { audit, register, instancesOf } from "./declarations.js";
 import { defaults, bind, bindConstants, dynamic } from "./assignments.js";
 import { evaluate, parseOption, indexExpression, toNumber } from "./expressions.js";
 import { convert } from "./structs.js";
 import type { Draft } from "./types.js";
 import { Scope } from "./scope.js";
+import { unplaced } from "./allocation.js";
 
 /** Values can share parts, so the search in a small value can take long. */
 function containsReference(run: Session, v: RdlValue): boolean {
@@ -54,15 +56,15 @@ function parameters(run: Session, d: Draft, caller: Scope) {
 const workOf = ({ parameters, body }: ComponentNode) =>
   COST.instance + parameters.length * COST.parameter + body.length * COST.statement;
 function auditUnused(run: Session, s: Scope, nodes: readonly SyntaxNode[]) {
-  for (const node of nodes) {
-    if (node.kind !== "component" || run.instantiated.has(node)) continue;
+  run.each(nodes, (node) => {
+    if (node.kind !== "component" || run.instantiated.has(node)) return;
     if (!run.spend(workOf(node) + node.instances.length * COST.statement, node.range)) return;
     const inner = new Scope(s);
     for (const { name } of node.parameters) inner.setParameter(name);
     register(run, inner, node.body);
     audit(run, inner, node.body, node);
     auditUnused(run, inner, node.body);
-  }
+  });
 }
 function plainRange(run: Session, syntax: InstanceNode | ComponentNode) {
   const range = syntax.kind === "instance" ? syntax.bitRange : undefined;
@@ -108,6 +110,7 @@ function instantiate(
     nameOfType = declared ?? "";
   const definition =
     (decl.anonymous && caller.name(nameOfType)?.anonymous) || lookup(caller, nameOfType);
+  if (definition && run.isShared(definition.scope)) run.part.use(decl.range.documentId);
   const local = new Scope(definition?.scope ?? caller),
     path = parent ? parent.path + "." + name : name;
   const storage = syntax.storage ?? decl.storage;
@@ -119,6 +122,7 @@ function instantiate(
     path,
     kind,
     parent,
+    part: run.part,
     scope: local,
     declaration: decl,
     syntax,
@@ -133,6 +137,8 @@ function instantiate(
     assigned: [],
     children: none,
     dimensions: none,
+    placement: unplaced,
+    accessWidth: 0n,
     address: 0n,
     size: 0n,
     occupiedSize: 0n,
@@ -140,6 +146,7 @@ function instantiate(
     lsb: 0n,
   };
   local.owner = d;
+  if (!parent && kind === "addrmap") run.top = d;
   run.paths.add(d);
   if (syntax.kind === "instance" && syntax.alias) {
     d.alias = syntax.alias;
@@ -157,7 +164,7 @@ function instantiate(
 }
 function children(run: Session, s: Scope, nodes: readonly SyntaxNode[]) {
   let result: Draft[] | undefined;
-  for (const node of nodes) {
+  run.each(nodes, (node) => {
     for (const inst of instancesOf(node)) {
       const decl = node.kind === "component" ? node : lookup(s, inst.typeName)?.node;
       if (decl?.kind !== "component") continue;
@@ -168,15 +175,20 @@ function children(run: Session, s: Scope, nodes: readonly SyntaxNode[]) {
       const d = instantiate(run, decl, inst, s);
       if (d) (result ??= []).push(d);
     }
-  }
+  });
   return result ?? none;
 }
 function properties(run: Session, d: Draft, caller: Scope) {
+  run.part = d.part;
   if (!d.settled) bind(run, d, caller);
   for (const child of d.children) properties(run, child, d.scope);
-  if (d.settled) return;
-  for (const node of d.declaration.body)
-    if (node.kind === "assignment" && node.dynamic) dynamic(run, d.scope, node);
+  run.part = d.part;
+  if (!d.settled) assignTargets(run, d.scope, d.declaration.body);
+}
+function assignTargets(run: Session, s: Scope, nodes: readonly SyntaxNode[]) {
+  run.each(nodes, (node) => {
+    if (node.kind === "assignment" && node.dynamic) dynamic(run, s, node);
+  });
 }
 export function build(run: Session, nodes: readonly SyntaxNode[]) {
   const roots = [...children(run, run.root, nodes)];
@@ -200,7 +212,6 @@ export function build(run: Session, nodes: readonly SyntaxNode[]) {
   }
   auditUnused(run, run.root, nodes);
   for (const d of roots) properties(run, d, run.root);
-  for (const node of nodes)
-    if (node.kind === "assignment" && node.dynamic) dynamic(run, run.root, node);
+  assignTargets(run, run.root, nodes);
   return { roots, selected };
 }

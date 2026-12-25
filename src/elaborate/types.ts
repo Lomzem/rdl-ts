@@ -10,6 +10,8 @@ import type {
 } from "../syntax/index.js";
 import type { PropertyValue, FieldInstance } from "../map/index.js";
 import type { Scope } from "./scope.js";
+import type { Item, Placement } from "./allocation.js";
+import type { Part } from "./parts.js";
 export interface Configuration {
   readonly id: string;
   readonly roots: readonly string[];
@@ -53,7 +55,8 @@ export interface Write {
   readonly node: Assignment;
   readonly value: PropertyValue & { readonly state: "known" };
 }
-export interface Draft {
+export interface Draft extends Item {
+  readonly part: Part;
   path: string;
   name: string;
   kind: ComponentKind;
@@ -86,10 +89,11 @@ export interface Draft {
   /** The assignments to properties with rivals, in the order in which they take effect. */
   writes?: Write[];
   dimensions: readonly bigint[];
+  placement: Placement;
+  accessWidth: bigint;
   address: bigint;
   size: bigint;
   occupiedSize: bigint;
-  /** The size that `systemrdl-compiler` gives, if it differs. */
   otherSize?: bigint;
   stride?: bigint;
   lsb: bigint;

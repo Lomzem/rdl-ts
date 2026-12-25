@@ -235,8 +235,11 @@ class Frame {
       return;
     }
     const { repeating } = this.run;
-    if (!this.generatedSource) this.enterFile();
-    for (let i = this.copyPlain(); i < this.text.length && !this.run.budget.exhausted;) {
+    const hasPerl = this.generatedSource || this.enterFile();
+    for (
+      let i = hasPerl ? 0 : this.copyPlain();
+      i < this.text.length && !this.run.budget.exhausted;
+    ) {
       const active = this.active(),
         character = active ? 1 : COST.skipped;
       const command = this.text[i] === "`",
@@ -266,9 +269,9 @@ class Frame {
   private copyPlain() {
     const { text, run } = this,
       { remaining, repeated } = run.budget;
-    if (this.generatedSource || !text || text.length > remaining) return 0;
+    if (!text || text.length > remaining) return 0;
     if (run.repeating && text.length > repeated) return 0;
-    if (text.includes("`") || text.includes("<%")) return 0;
+    if (text.includes("`")) return 0;
     const comment = text.lastIndexOf("/*");
     if (comment >= 0 && !text.includes("*/", comment + 2)) return 0;
     const position = run.length;
@@ -346,6 +349,7 @@ class Frame {
         start: perl,
         end: Math.min(this.text.length, perl + 2),
       });
+    return perl >= 0;
   }
   private appendDirectiveSeparator(location: SourceRange) {
     if (this.active()) this.run.append(" ", location, true, this.chain);
