@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -21,7 +21,13 @@ function run(command: string, args: readonly string[], env: Record<string, strin
 }
 const tarballs = join(folder, "tarball");
 run("bun", ["pm", "pack", "--destination", tarballs]);
-const tarball = join(tarballs, readdirSync(tarballs)[0] ?? "");
+const name = readdirSync(tarballs)[0] ?? "";
+const tarball = join(tarballs, name);
+const version = /-(?<version>\d.*)\.tgz$/u.exec(name)?.groups?.version ?? "";
+assert(
+  readFileSync("README.md", "utf8").includes(`/releases/download/v${version}/${name}`),
+  `README.md must install ${name}.`,
+);
 const [npm, bun] = [join(folder, "npm"), join(folder, "bun")];
 mkdirSync(npm);
 run("npm", ["install", "--global", "--prefix", npm, tarball]);
@@ -32,4 +38,19 @@ writeFileSync(before, "addrmap top { reg { field {} f; } a; };");
 writeFileSync(after, "addrmap top { reg { field {} f; } b; };");
 for (const program of [npm, bun].map((prefix) => join(prefix, "bin/rdl-diff")))
   assert.match(run(program, ["--registers", before, after]), /top\.b ≈ +name a → b/u);
-console.log("npm and Bun install a working rdl-diff command from the package tarball.");
+
+const script = `import { compile } from "@lomzem/rdl";
+console.log(compile("addrmap top { reg { field {} f; } a; };").status);`;
+for (const [manager, runtime, add] of [
+  ["npm", "node", ["install", "--prefix"]],
+  ["bun", "bun", ["add", "--cwd"]],
+] as const) {
+  const project = join(folder, `${manager}-project`);
+  mkdirSync(project);
+  writeFileSync(join(project, "package.json"), "{}");
+  run(manager, [...add, project, tarball]);
+  const file = join(project, "main.mjs");
+  writeFileSync(file, script);
+  assert.equal(run(runtime, [file]).trim(), "valid");
+}
+console.log("npm and Bun install a working library and rdl-diff command from the package tarball.");
