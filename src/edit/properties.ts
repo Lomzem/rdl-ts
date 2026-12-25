@@ -1,11 +1,5 @@
 import { ok } from "../source/index.js";
-import {
-  walkSyntax,
-  tokenizeExpression,
-  type AssignmentNode,
-  type ComponentNode,
-  type SyntaxNode,
-} from "../syntax/index.js";
+import { tokenizeExpression, type AssignmentNode, type SyntaxNode } from "../syntax/index.js";
 import { mapOfInstance, type Instance } from "../map/index.js";
 import { readProjectState, type SourceDocument } from "../project/index.js";
 import {
@@ -16,7 +10,7 @@ import {
 import type { EditCommand } from "./types.js";
 import { checkDeclared } from "./declare.js";
 import { attributes } from "./render.js";
-import { failure, sameRange, type Changes, type Outcome } from "./changes.js";
+import { failure, type Changes, type Outcome } from "./changes.js";
 
 function valueRange(doc: SourceDocument, node: AssignmentNode) {
   if (node.expression) return node.expression.range;
@@ -72,10 +66,7 @@ export function assign(
   if (node.kind !== "component" || !node.bodyRange)
     return failure("invalid-target", "Select a component body.");
   const { property } = command;
-  const matches = node.body.filter(
-    (a): a is AssignmentNode =>
-      a.kind === "assignment" && a.property === property && !a.default && a.target === target,
-  );
+  const matches = changes.assignments(node, property, target);
   if (matches.length > 1) return failure("ambiguous-target", "Multiple assignments match.");
   const a = matches[0];
   if (a?.recovered) return failure("uncertain-target", "Unreliable assignment boundaries.");
@@ -99,16 +90,7 @@ function dynamic(changes: Changes, i: Instance, property: string) {
   const external = readProjectState(changes.project)?.input.externalProperties ?? [];
   const declared = Array.from(changes.declared.values(), (d) => d.property);
   if (isDynamicallyAssignable(property, i.kind, [...external, ...declared])) return true;
-  if (builtinProperties[property]) return false;
-  for (const doc of changes.documents.values())
-    for (const n of walkSyntax(doc))
-      if (
-        n.kind === "property" &&
-        n.name === property &&
-        (n.components.includes("all") || n.components.includes(i.kind))
-      )
-        return true;
-  return false;
+  return !builtinProperties[property] && changes.isDeclared(property, i.kind);
 }
 export function override(
   changes: Changes,
@@ -125,24 +107,12 @@ export function override(
   );
   const assignable = command.kind === "removeInstanceProperty" || dynamic(changes, i, property);
   if (!assignable || i.path.includes("[") || !i.source || i.source.generated) return unsupported;
-  const source = changes.documents.get(i.source.range.documentId);
-  const range = i.source.range;
-  if (
-    !source ||
-    ![...walkSyntax(source)].some(
-      (n) => n.kind === "instance" && !n.recovered && sameRange(n.range, range),
-    )
-  )
-    return unsupported;
+  if (!changes.nodeAt("instance", i.source.range)) return unsupported;
   const root = map.roots.find((r) => i.path.startsWith(r.path + "."));
   const definition = root?.definition;
   if (!root || !definition || definition.generated) return unsupported;
   const doc = changes.documents.get(definition.range.documentId);
-  const owner =
-    doc &&
-    [...walkSyntax(doc)].find(
-      (n): n is ComponentNode => n.kind === "component" && sameRange(n.range, definition.range),
-    );
-  if (!doc || !owner || owner.recovered) return unsupported;
+  const owner = changes.nodeAt("component", definition.range);
+  if (!doc || !owner) return unsupported;
   return assign(changes, doc, owner, command, i.path.slice(root.path.length + 1));
 }

@@ -1,5 +1,19 @@
-import { err, ok, type SourceRange, type Result, type Diagnostic } from "../source/index.js";
-import { hasNode, type SyntaxNode } from "../syntax/index.js";
+import {
+  countLeading,
+  err,
+  ok,
+  type ComponentKind,
+  type Diagnostic,
+  type Result,
+  type SourceRange,
+} from "../source/index.js";
+import {
+  hasNode,
+  walkSyntax,
+  type AssignmentNode,
+  type ComponentNode,
+  type SyntaxNode,
+} from "../syntax/index.js";
 import type { Place, Project, ReadingOrder, SourceDocument } from "../project/index.js";
 import type { Analysis } from "../map/index.js";
 import type { ExternalProperty } from "../elaborate/index.js";
@@ -34,13 +48,12 @@ function newline(text: string, pos: number) {
 function wholeLines(text: string, edits: readonly TextEdit[], removals: ReadonlySet<TextEdit>) {
   const result: TextEdit[] = [];
   for (let i = 0; i < edits.length;) {
-    const group = edits.slice(i, i + 1);
-    for (const next of edits.slice(++i)) {
+    const group = edits.slice(i, ++i);
+    for (let next = edits[i]; next; next = edits[++i]) {
       const last = group.at(-1);
       if (!last || !removals.has(last) || !removals.has(next) || next.start < last.end) break;
       if (/\S|\n/.test(text.slice(last.end, next.start))) break;
       group.push(next);
-      i++;
     }
     const [first] = group,
       last = group.at(-1);
@@ -58,7 +71,21 @@ function wholeLines(text: string, edits: readonly TextEdit[], removals: Readonly
   }
   return result;
 }
+const assignmentKey = (property: string, target = "") => target + "->" + property;
+function declaredComponents(documents: Iterable<SourceDocument>) {
+  const declared = new Map<string, Set<string>>();
+  for (const document of documents)
+    for (const node of walkSyntax(document)) {
+      if (node.kind !== "property") continue;
+      const known = declared.get(node.name) ?? new Set();
+      for (const component of node.components) known.add(component);
+      declared.set(node.name, known);
+    }
+  return declared;
+}
 export class Changes {
+  private readonly assigned = new Map<readonly SyntaxNode[], Map<string, AssignmentNode[]>>();
+  private components?: ReadonlyMap<string, ReadonlySet<string>>;
   readonly edits: TextEdit[] = [];
   private readonly removals = new Set<TextEdit>();
   readonly diagnostics: Diagnostic[] = [];
@@ -83,14 +110,46 @@ export class Changes {
       return failure("uncertain-target", "Recovered syntax has unreliable edit boundaries.");
     return ok(doc);
   }
+  /** Finds a node in the current source by its kind and range. */
+  nodeAt<K extends SyntaxNode["kind"]>(kind: K, range: SourceRange) {
+    const isMatch = (node: SyntaxNode): node is Extract<SyntaxNode, { kind: K }> =>
+      node.kind === kind && !node.recovered && sameRange(node.range, range);
+    let level = this.documents.get(range.documentId)?.nodes ?? [];
+    while (level.length) {
+      const found = level[countLeading(level, (node) => node.range.start <= range.start) - 1];
+      if (found && isMatch(found)) return found;
+      level = found?.children ?? [];
+    }
+  }
+  /** The assignments of a component body to one property, or to one property of a target. */
+  assignments({ body }: ComponentNode, property: string, target?: string) {
+    let known = this.assigned.get(body);
+    if (!known) {
+      known = new Map<string, AssignmentNode[]>();
+      for (const node of body) {
+        if (node.kind !== "assignment" || node.default) continue;
+        const key = assignmentKey(node.property, node.target);
+        known.set(key, [...(known.get(key) ?? []), node]);
+      }
+      this.assigned.set(body, known);
+    }
+    return known.get(assignmentKey(property, target)) ?? [];
+  }
+  /** Whether the source declares a property for a kind of component. */
+  isDeclared(property: string, kind: ComponentKind) {
+    this.components ??= declaredComponents(this.documents.values());
+    const components = this.components.get(property);
+    return components?.has("all") === true || components?.has(kind) === true;
+  }
   add(range: SourceRange, text: string, retain = false): Outcome {
     const doc = this.documents.get(range.documentId);
     if (!doc) return failure("missing-document", "Missing document: " + range.documentId);
     if (!doc.writable) return failure("read-only", "Read-only document: " + doc.id);
     if (range.start < 0 || range.end < range.start || range.end > doc.text.length)
       return failure("invalid-range", "Invalid source range.");
-    const comments = doc.comments.filter(
-      (c) => c.range.start < range.end && c.range.end > range.start,
+    const comments = doc.comments.slice(
+      countLeading(doc.comments, (c) => c.range.end <= range.start),
+      countLeading(doc.comments, (c) => c.range.start < range.end),
     );
     if (comments.length && !retain)
       return failure("comment-intersection", "Replacement would remove a comment.");

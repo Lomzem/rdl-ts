@@ -804,6 +804,13 @@ test.each(
   );
   expect(text(next)).toBe(file([after]));
 });
+test("a comment that touches a replaced value stays", () => {
+  const source = 'addrmap top { name = /* kept */"x"/* too */; reg { field {} f; } a; };';
+  const p = project(source);
+  const command = { kind: "setProperty", target: target(p, "top"), property: "name" } as const;
+  const next = save(p, [{ ...command, expression: '"y"' }]);
+  expect(text(next)).toBe(source.replace('"x"', '"y"'));
+});
 test.each(['addrmap top {\n    name = "x";\n};\n', 'addrmap top { name = "x"; };\n'])(
   "two removals of one assignment conflict in %s",
   (source) => {

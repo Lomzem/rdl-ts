@@ -1,4 +1,5 @@
 import {
+  countLeading,
   DEFAULT_LIMITS,
   freezeNew,
   ok,
@@ -20,13 +21,11 @@ import { recoverDocument, recoverExpression } from "./recovery.js";
 export function hasNode(document: ParsedDocument, node: SyntaxNode): boolean {
   const target: SourceRange | null | undefined = node.range;
   if (!target) return false;
-  const { start, end } = target;
   let level: readonly SyntaxNode[] = document.nodes;
   while (level.length) {
-    if (level.includes(node)) return true;
-    level = level
-      .filter(({ range }) => range.start <= start && end <= range.end)
-      .flatMap((parent) => parent.children);
+    const found = level[countLeading(level, ({ range }) => range.start <= target.start) - 1];
+    if (found === node) return true;
+    level = found?.children ?? [];
   }
   return false;
 }
