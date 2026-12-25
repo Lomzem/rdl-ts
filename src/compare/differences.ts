@@ -8,7 +8,15 @@ import type {
   SignalInstance,
 } from "../map/index.js";
 import type { Difference, Impact } from "./types.js";
-import { sameValue, seenFrom, unresolved, valueText, type Resolve } from "./content.js";
+import {
+  canonical,
+  namesOf,
+  sameValue,
+  seenFrom,
+  unresolved,
+  valueText,
+  type Resolve,
+} from "./content.js";
 import { dimensionsImpact, isGrown, newBitsImpact, propertyImpact } from "./impact.js";
 import { pairUnique, alignNames } from "./align.js";
 import type { Matches } from "./match.js";
@@ -157,6 +165,41 @@ function memberDifferences(
       out.push({ kind: "enumMember", before: a, after: b, impact: memberImpact(slot) });
   }
 }
+/** The name under which an instance has a property, if it uses one of these names and no other. */
+function usedName({ properties }: Instance, names: readonly string[]) {
+  const [used, ...others] = names.filter((name) => {
+    const property = properties[name];
+    if (property?.state !== "known") return property?.state === "unavailable";
+    return property.value.kind !== "boolean" || property.value.value;
+  });
+  return others.length ? undefined : used;
+}
+function canonicalProperty(name: string, { properties }: Instance): PropertyValue | undefined {
+  const property = properties[name];
+  if (property?.state !== "known") return property;
+  return Object.freeze({ ...property, value: canonical(name, property.value)[1] });
+}
+/** One property can have another name on each side. It is one difference then, not two. */
+function namedDifference(
+  name: string,
+  before: PropertyValue | undefined,
+  after: PropertyValue | undefined,
+  rules: Rules,
+  pair: InstancePair,
+  out: Difference[],
+) {
+  const names = namesOf(name);
+  if (names.length > 1) {
+    const [a, b] = [usedName(pair.before, names), usedName(pair.after, names)];
+    if (a && b && a !== b) {
+      if (name !== b) return;
+      before = canonicalProperty(a, pair.before);
+      after = canonicalProperty(b, pair.after);
+      name = names[0] ?? name;
+    }
+  }
+  propertyDifference(name, before, after, rules, pair, out);
+}
 function propertyDifference(
   name: string,
   before: PropertyValue | undefined,
@@ -200,15 +243,14 @@ function propertyDifferences(before: Instance, after: Instance, rules: Rules, ou
   for (const name in a) {
     const x = a[name];
     const y = b[name];
-    if (x !== y) propertyDifference(name, x, y, rules, pair, out);
+    if (x !== y) namedDifference(name, x, y, rules, pair, out);
     else if (rules.partial && x?.state === "unavailable")
       out.push({ kind: "property", name, before: x, after: y, impact: "unknown" });
     if (y) onlyAfter--;
   }
   for (const name in b) if (name) onlyAfter++;
   if (onlyAfter)
-    for (const name in b)
-      if (!a[name]) propertyDifference(name, undefined, b[name], rules, pair, out);
+    for (const name in b) if (!a[name]) namedDifference(name, undefined, b[name], rules, pair, out);
 }
 /** A caller can create a map that has a reset value but no property for it. */
 function resetDifference(

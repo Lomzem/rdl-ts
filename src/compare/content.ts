@@ -1,4 +1,4 @@
-import { builtinProperties } from "../elaborate/index.js";
+import { builtinProperties, sideEffectOf, synonymsOf } from "../elaborate/index.js";
 import type {
   FieldInstance,
   Instance,
@@ -14,7 +14,8 @@ export const unresolved: Resolve = (path) => path;
 const pathOf = (value: ReferenceValue) => value.path.map((segment) => segment.name).join(".");
 function referenceText(value: ReferenceValue, resolve: Resolve) {
   const indices = value.path.flatMap((segment) => segment.indices ?? []).join(",");
-  return `>${resolve(pathOf(value))}[${indices}]${value.property ?? ""}`;
+  const output = value.property && synonymsOf(value.property)[0];
+  return `>${resolve(pathOf(value))}[${indices}]${output ?? ""}`;
 }
 /**
  * A path in two parts: the innermost container that also holds `reader`, and the way from there. Two
@@ -74,6 +75,19 @@ export function sameValue(before: RdlValue, after: RdlValue) {
     );
   return valueText(before, unresolved) === valueText(after, unresolved);
 }
+/** Each of the short names is one value of the first property. */
+export const readEffects = ["onread", "rclr", "rset"];
+export const writeEffects = ["onwrite", "woclr", "woset"];
+const effectNames = new Map(
+  [readEffects, writeEffects].flatMap((names) => names.map((name) => [name, names])),
+);
+/** All names that the source can use for a property. `canonical` turns each one into the first. */
+export const namesOf = (name: string) => effectNames.get(name) ?? synonymsOf(name);
+export function canonical(name: string, value: RdlValue): [name: string, value: RdlValue] {
+  const [first = name] = namesOf(name);
+  const effect = value.kind === "boolean" && value.value ? sideEffectOf(name) : undefined;
+  return [first, effect ?? value];
+}
 /** Text explains the hardware. A user can attach any other value to change it. */
 export function isDocumentation(name: string, value: RdlValue) {
   if (name === "name" || name === "desc") return true;
@@ -96,7 +110,8 @@ function propertyText(
   if (!documentation && isDocumentation(name, property.value)) return;
   const initial = builtinProperties[name]?.default;
   if (initial && sameValue(property.value, initial)) return;
-  return `${name}=${valueText(property.value, resolve)}`;
+  const [first, value] = canonical(name, property.value);
+  return `${first}=${valueText(value, resolve)}`;
 }
 export interface ContentRules {
   readonly documentation: boolean;

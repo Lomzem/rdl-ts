@@ -411,6 +411,75 @@ test("the class of a register is the strictest one, and the counts include each 
   expect(compareMaps(before, shifted).counts).toEqual({ ...none, breaking: 5 });
 });
 
+const counter = (body: string) => field(`counter; ${body}`);
+const wire = (body: string) => `signal {${body}} s; ` + top(reg("q"));
+const reader = (output: string) =>
+  top(reg("q", `field {counter; saturate; threshold;} a[3:0]; field {} b; b->next=a->${output};`));
+/** Sources that mean the same, although they use other names or say what is true without them. */
+const equals: [string, string][] = [
+  ...["saturate", "threshold"].flatMap((name): [string, string][] => [
+    ...["", "=5", "=4'h5"].map((value): [string, string] => [
+      counter(`${name}${value};`),
+      counter(`incr${name}${value};`),
+    ]),
+    [reader(name), reader(`incr${name}`)],
+    [
+      counter(`${name}=5;`),
+      top(`default incr${name}=3; ` + reg("q", `field {counter; ${name}=5;} f[3:0];`)),
+    ],
+  ]),
+  ...["rclr", "rset"].map((name): [string, string] => [
+    field(`${name};`),
+    field(`onread=${name};`),
+  ]),
+  ...["woclr", "woset"].map((name): [string, string] => [
+    field(`${name};`),
+    field(`onwrite=${name};`),
+  ]),
+  [wire("sync=false;"), wire("async;")],
+  [wire("async=false;"), wire("")],
+  [top("msb0=false; " + reg("q")), top(reg("q"))],
+  [top("bigendian=false; " + reg("q")), top("littleendian; " + reg("q"))],
+  [
+    field("nonsticky intr;"),
+    top("default stickybit; " + reg("q", "field {nonsticky intr;} f[3:0];")),
+  ],
+  [field("intr;"), field("level intr; sticky=false;")],
+];
+test.each(equals)("sources that mean the same have no change: %s = %s", (one, other) => {
+  expect(compareTexts(one, other)).toEqual([]);
+  expect(compareTexts(other, one)).toEqual([]);
+  // Equal content is also what a pair of two names needs.
+  const renamed = other.replace("} q;", "} x;");
+  const facts = compareTexts(one, renamed).filter((fact) => !fact.startsWith("top.x? name q > x"));
+  expect(facts).toEqual([]);
+});
+const otherNames: Row[] = [
+  ["limit", counter("saturate=5;"), counter("incrsaturate=6;"), "incrsaturate 5 > 6 behaviour"],
+  [
+    "limit that is gone",
+    counter("saturate;"),
+    counter("incrsaturate=false;"),
+    "saturate true > false behaviour",
+  ],
+  [
+    "output",
+    counter("incrthreshold=5;"),
+    counter("threshold;"),
+    "incrthreshold 5 > true behaviour",
+  ],
+  ["read effect", field("rclr;"), field("onread=rset;"), "onread rclr > rset breaking"],
+  ["short read effect", field("rclr;"), field("rset;"), "onread rclr > rset breaking"],
+  ["write effect", field("onwrite=wot;"), field("woclr;"), "onwrite wot > woclr breaking"],
+  ["first effect", field(""), field("woclr;"), "woclr false > true breaking"],
+];
+test.each(otherNames)(
+  "one change of a property with another name: %s",
+  (_name, before, after, fact) => {
+    expect(compareTexts(before, after)).toEqual([`top.q.f ${fact}`]);
+  },
+);
+
 const word = "field {sw=rw;} f[31:0];";
 const byte = "field {sw=rw;} f[7:0];";
 const bit = "field {sw=r;} f;";
