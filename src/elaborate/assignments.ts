@@ -289,6 +289,7 @@ export function bind(run: Session, d: Draft, caller: Scope) {
     );
   for (const dim of syntax.dimensions) {
     const n = numberOf(run, caller, dim);
+    if (n === undefined) continue;
     if (!n) run.report("array.dimension", "Dimensions must be positive integers.", dim.range);
     else d.dimensions = [...d.dimensions, n];
   }

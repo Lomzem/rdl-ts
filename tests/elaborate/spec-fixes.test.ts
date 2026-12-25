@@ -283,3 +283,13 @@ test("11.3.1 a memory without memwidth is as wide as its widest register", () =>
   expect(next("memwidth=64;" + register(16))).toBe(32n);
   expect(codes(top("external mem {mementries=4;} ram;"))).toEqual(["memory.size"]);
 });
+test("a parameter without a value is an error only where the source reads it", () => {
+  const { map } = valid(`reg T #(longint unsigned W, boolean B) {field {} f;};${top("T ctrl;")}`);
+  expect(map.find("top.ctrl")?.parameters).toEqual({});
+  expect(codes(`reg T #(longint unsigned W) {field {} f[W];};${top("T ctrl;")}`)).toEqual([
+    "parameter.value",
+  ]);
+  expect(codes(`reg T #(longint W, longint V=W+1) {field {} f;};${top("T ctrl;")}`)).toEqual([
+    "parameter.value",
+  ]);
+});

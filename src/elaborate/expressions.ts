@@ -73,16 +73,8 @@ export function enumeration(run: Session, s: Scope, node: EnumNode) {
   run.evaluating.delete(node);
   return result;
 }
-function resolve(
-  run: Session,
-  s: Scope,
-  name: string,
-  use: SourceRange,
-  typeOnly: boolean,
-): RdlValue | undefined {
+function resolve(run: Session, s: Scope, name: string, typeOnly: boolean): RdlValue | undefined {
   if (!typeOnly) {
-    const owner = parameterScope(run, s, name, use);
-    if (owner) return owner.parameters.get(name);
     const path = instancePath(s, name);
     if (path) return { kind: "reference", path: path.split(".").map((key) => ({ name: key })) };
   }
@@ -118,12 +110,15 @@ function evaluateInScope(
 ) {
   const typeOnly = expected === "enumtype" && ast.kind === "identifier";
   if (physical) indexExpression(run, s, ast, 0, typeOnly);
-  let runtime = false;
+  let runtime = false,
+    unset: string | undefined;
   const result = evaluateExpression(ast, {
     limits: run.input.limits,
     spend: (steps, bits) => run.spend(steps * COST.step + bits * COST.bit),
     resolve: (name, qualifier = false) => {
-      const v = resolve(run, s, name, ast.range, qualifier || typeOnly);
+      const owner = qualifier || typeOnly ? undefined : parameterScope(run, s, name, ast.range);
+      const v = owner ? owner.parameters.get(name) : resolve(run, s, name, qualifier || typeOnly);
+      if (owner && !v) unset = name;
       runtime ||= v?.kind === "reference";
       return v;
     },
@@ -132,6 +127,10 @@ function evaluateInScope(
   });
   if (result.ok) return result.value;
   const { message, range } = result.error;
+  if (unset !== undefined) {
+    run.report("parameter.value", `Parameter '${unset}' has no value.`, range);
+    return;
+  }
   const code =
     runtime && result.error.code === "expression.type"
       ? "expression.nonconstant"

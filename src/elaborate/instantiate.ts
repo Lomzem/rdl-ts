@@ -40,18 +40,10 @@ function parameters(run: Session, d: Draft, caller: Scope) {
     if ((arg || override !== undefined) && p.value?.ast) indexExpression(run, d.scope, p.value.ast);
     const ast = override === undefined ? (arg ?? p.value)?.ast : parseOption(run, override);
     const v = evaluate(run, origin, ast, override === undefined);
-    if (!v) {
-      if (!ast && override === undefined)
-        run.report("parameter.value", "Parameter '" + p.name + "' requires a value.", range);
-      d.scope.setParameter(p.name);
-      continue;
-    }
-    if (containsReference(v)) {
+    if (v && containsReference(v))
       run.report("parameter.reference", "Parameters cannot contain component references.", range);
-      d.scope.setParameter(p.name);
-      continue;
-    }
-    d.scope.setParameter(p.name, convert(run, d.scope, p.type, v, range, origin));
+    const known = v && !containsReference(v) ? v : undefined;
+    d.scope.setParameter(p.name, known && convert(run, d.scope, p.type, known, range, origin));
   }
 }
 function auditUnused(run: Session, s: Scope, nodes: readonly SyntaxNode[]) {
