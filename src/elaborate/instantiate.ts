@@ -4,7 +4,7 @@ import { smallDecimal, type RdlValue } from "../values/index.js";
 import { COST, lookup, typeName, type Session } from "./session.js";
 import { audit, register, instancesOf } from "./declarations.js";
 import { defaults, bind, bindConstants, dynamic } from "./assignments.js";
-import { evaluate, parseOption, indexExpression } from "./expressions.js";
+import { evaluate, parseOption, indexExpression, toNumber } from "./expressions.js";
 import { convert } from "./structs.js";
 import type { Draft } from "./types.js";
 import { Scope } from "./scope.js";
@@ -42,7 +42,7 @@ function parameters(run: Session, d: Draft, caller: Scope) {
     const v = evaluate(run, origin, ast, override === undefined);
     if (v && containsReference(v))
       run.report("parameter.reference", "Parameters cannot contain component references.", range);
-    const known = v && !containsReference(v) ? v : undefined;
+    const known = v && !containsReference(v) ? toNumber(run, p.type, v, range) : undefined;
     d.scope.setParameter(p.name, known && convert(run, d.scope, p.type, known, range, origin));
   }
 }

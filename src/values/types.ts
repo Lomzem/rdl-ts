@@ -72,6 +72,8 @@ export interface ExpressionContext {
   ) => StructValue | undefined;
   readonly hasMember?: (type: string, member: string) => boolean;
   readonly isSubtype?: (derived: string, base: string) => boolean;
+  /** Receives each enumerator that an operator reads as a number without a cast. */
+  readonly readsNumber?: (value: EnumValue) => void;
   readonly limits?: Partial<Limits>;
   /** Receives the number of steps of an evaluation and of the bits that they read. */
   readonly spend?: (steps: number, bits: number) => void;

@@ -7,12 +7,7 @@ import {
 } from "../source/index.js";
 import type { PropertyOrigin, PropertyValue, RdlValue } from "../map/index.js";
 import type { AssignmentNode, ExpressionNode, ExpressionSyntax } from "../syntax/index.js";
-import {
-  integerValue,
-  isReservedEnumType,
-  reservedEnumValue,
-  smallDecimal,
-} from "../values/index.js";
+import { integerValue, reservedEnumValue, smallDecimal } from "../values/index.js";
 import { FieldProperties, unset } from "./field-properties.js";
 import { builtinProperties } from "./properties.js";
 import {
@@ -24,7 +19,7 @@ import {
   value,
   type Session,
 } from "./session.js";
-import { evaluate, numberOf } from "./expressions.js";
+import { evaluate, numberOf, toNumber } from "./expressions.js";
 import { convert } from "./structs.js";
 import type { Draft, Setter } from "./types.js";
 import type { Scope } from "./scope.js";
@@ -203,11 +198,7 @@ export function assign(
     s = udp.scope;
     v = evaluate(run, s, udp.default, !!udp.range);
   }
-  const numeric = /^(?:boolean|bit|longint)\b/u.test(rule.type);
-  if (v?.kind === "enum" && numeric && node.expression && !isReservedEnumType(v.enumName)) {
-    run.warn("property.enum", `'${v.memberName}' needs a cast to a number.`, node.expression);
-    v = integerValue(v.value, v.width);
-  }
+  if (v && node.expression) v = toNumber(run, rule.type, v, node.expression.range);
   if (v) v = convert(run, udp?.scope ?? s, rule.type, v, node.expression?.range ?? node.range, s);
   if (node.modifier) {
     if (name !== "intr" || !enabled(v))

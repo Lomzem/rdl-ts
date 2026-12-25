@@ -41,6 +41,11 @@ class Evaluator {
   constructor(readonly ctx: ExpressionContext) {
     this.budget = new Budget(ctx.limits);
   }
+  /** Reads a value as a number, which an enumerator is only after a cast. */
+  private number(v: RdlValue) {
+    if (v.kind === "enum") this.ctx.readsNumber?.(v);
+    return numeric(v);
+  }
   evaluate(node: ExpressionNode, width = 0, depth = 0, typeOnly = false): Evaluation {
     if (depth > 256 || !this.budget.spend(1)) return resource();
     if (
@@ -172,37 +177,36 @@ class Evaluator {
           if (!value.ok) return value;
           elements.push(value.value);
         }
-        return node.kind === "array"
-          ? ok({ kind: "array", elements })
-          : concatenate(elements, 1n, this.budget);
+        return node.kind === "array" ? ok({ kind: "array", elements }) : this.join(elements, 1n);
       }
       case "replication": {
         const count = this.evaluate(node.count, 0, depth);
         if (!count.ok) return count;
-        const n = numeric(count.value);
+        const n = this.number(count.value);
         if (n === undefined) return invalidType();
         const value = this.evaluate(node.value, 0, depth);
-        return value.ok ? concatenate([value.value], n, this.budget) : value;
+        return value.ok ? this.join([value.value], n) : value;
       }
       case "cast":
         return this.cast(node, depth);
       case "conditional": {
         const condition = this.evaluate(node.condition, 0, depth);
         if (!condition.ok) return condition;
-        const n = numeric(condition.value);
+        const n = this.number(condition.value);
         if (n === undefined) return invalidType();
         const shape = this.shape(node, depth);
         if ("error" in shape) return shape;
         const size = Math.max(width, shape.width);
         const selected = this.evaluate(n === 0n ? node.alternate : node.consequent, size, depth);
         if (!selected.ok || shape.kind !== "integer") return selected;
-        const value = numeric(selected.value);
+        const value = this.number(selected.value);
         return value === undefined ? invalidType() : ok(integerValue(value, size));
       }
       case "unary": {
         const size = ["+", "-", "~"].includes(node.operator) ? width : 0;
         const operand = this.evaluate(node.operand, size, depth);
         if (!operand.ok) return operand;
+        this.number(operand.value);
         return unary(
           node.operator,
           operand.value,
@@ -219,7 +223,7 @@ class Evaluator {
     if (op === "&&" || op === "||") {
       const lhs = this.evaluate(node.left, 0, depth);
       if (!lhs.ok) return lhs;
-      const n = numeric(lhs.value);
+      const n = this.number(lhs.value);
       if (n === undefined) return invalidType();
       if ((op === "&&") === (n === 0n)) return ok(bool(n !== 0n));
     }
@@ -236,7 +240,12 @@ class Evaluator {
     if (!left.ok) return left;
     const right = this.evaluate(node.right, leftSized.includes(op) ? 0 : size, depth);
     if (!right.ok) return right;
+    if (op !== "==" && op !== "!=") for (const v of [left.value, right.value]) this.number(v);
     return binary(op, left.value, right.value, size, this.budget);
+  }
+  private join(parts: readonly RdlValue[], count: bigint) {
+    for (const part of parts) this.number(part);
+    return concatenate(parts, count, this.budget);
   }
   private cast(node: NodeOf<"cast">, depth: number): Evaluation {
     const value = this.evaluate(node.operand, 0, depth);
@@ -255,7 +264,7 @@ class Evaluator {
     const size = this.evaluate(target, 0, depth);
     if (!size.ok) return size;
     const n = numeric(value.value),
-      bits = numeric(size.value);
+      bits = this.number(size.value);
     if (n === undefined || bits === undefined) return invalidType();
     const width = Number(bits);
     if (!this.budget.fits(width) || !this.budget.spend(width)) return resource();
@@ -266,7 +275,7 @@ class Evaluator {
     if (!base.ok) return base;
     const key = this.evaluate(node.index, 0, depth);
     if (!key.ok) return key;
-    const index = numeric(key.value),
+    const index = this.number(key.value),
       v = base.value;
     if (index === undefined || index < 0n || node.endIndex) return invalidType();
     if (v.kind === "array") {

@@ -8,6 +8,7 @@ import {
 import {
   evaluateExpression,
   integerValue,
+  isReservedEnumType,
   smallDecimal,
   reservedEnumValue,
   type RdlValue,
@@ -56,7 +57,7 @@ export function enumeration(run: Session, s: Scope, node: EnumNode) {
     if (names.has(m.name))
       run.report("enum.duplicate-name", "Duplicate enumerator '" + m.name + "'.", m.range);
     names.add(m.name);
-    const v = m.value ? evaluate(run, s, m.value.ast) : integerValue(next);
+    const v = m.value ? numberValue(run, s, m.value) : integerValue(next);
     if (v?.kind !== "integer") {
       if (v) run.report("enum.type", "Expected an integer.", m.range);
       continue;
@@ -123,6 +124,7 @@ function evaluateInScope(
       return v;
     },
     struct: (name, fields) => literal(run, s, name, fields, physical ? ast.range : undefined),
+    readsNumber: (v) => void toNumber(run, "longint", v, physical ? ast.range : undefined),
     hasMember: (name, key) => members(run, s, name).has(key),
   });
   if (result.ok) return result.value;
@@ -143,8 +145,25 @@ function evaluateInScope(
     runtimeReference || code === "expression.resource",
   );
 }
-export function numberOf(run: Session, s: Scope, e?: ExpressionSyntax) {
+/** Replaces an enumerator by its number if the type needs a number. */
+export function toNumber(run: Session, type: string, v: RdlValue, range?: SourceRange) {
+  if (v.kind !== "enum" || isReservedEnumType(v.enumName)) return v;
+  if (!/^(?:boolean|bit|longint)\b/u.test(type)) return v;
+  run.report(
+    "property.enum",
+    `'${v.memberName}' needs a cast to a number.`,
+    range,
+    false,
+    "warning",
+  );
+  return integerValue(v.value, v.width);
+}
+function numberValue(run: Session, s: Scope, e?: ExpressionSyntax) {
   const v = evaluate(run, s, e?.ast);
+  return v && toNumber(run, "longint", v, e?.range);
+}
+export function numberOf(run: Session, s: Scope, e?: ExpressionSyntax) {
+  const v = numberValue(run, s, e);
   if (v?.kind === "integer") return v.value;
   if (v) run.report("layout.integer", "Expected an integer.", e?.range);
 }

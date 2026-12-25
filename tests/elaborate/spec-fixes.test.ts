@@ -332,3 +332,20 @@ test.each([
   expect(properties?.stickybit).toMatchObject({ value: { value: stickybit } });
   expect(properties?.sticky).toMatchObject({ value: { value: own === "sticky;" } });
 });
+test.each([
+  ["an address", "reg {field {} f;} c @E::B;"],
+  ["a sum in an address", "reg {field {} f;} c @(E::B+4);"],
+  ["a dimension", "reg {field {} f;} c[E::B];"],
+  ["a stride", "reg {field {} f;} c[2]+=E::B;"],
+  ["an alignment", "reg {field {} f;} c %=E::B;"],
+  ["a bit range", "reg {field {} f[E::B:0];} c;"],
+  ["a parameter", "reg T #(longint unsigned N=E::B) {field {} f[N];};T c;"],
+  ["an argument", "reg T #(longint unsigned N=1) {field {} f[N];};T #(.N(E::B)) c;"],
+  ["an enumerator", "enum G {C=E::B;};reg {field {encode=G;} f[4];} c;"],
+  ["a condition", "reg {field {} f[E::B ? 2 : 1];} c;"],
+  ["a repetition", "reg {field {reset={E::B{1'b0}};} f[8];} c;"],
+])("an enumerator as %s is a number, with a warning", (_, body) => {
+  const report = compile("enum E {A=0;B=8;};" + top(body));
+  expect(report.status).toBe("valid");
+  expect(report.diagnostics).toMatchObject([{ code: "property.enum", severity: "warning" }]);
+});
