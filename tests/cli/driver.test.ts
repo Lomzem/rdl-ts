@@ -226,11 +226,15 @@ test.each([
     expect(shown.errors).toMatch(message);
   }
 });
-test("works in a repository with a line break in its path", () => {
-  const odd = new Repository("bun", {}, "a\nb \\n");
+/** Bun 1.4.2 cannot read a folder with a backslash in its path. */
+test.each([
+  ["bun", "a\nb"],
+  ["node", "a\nb \\n"],
+] as const)("%s works in a repository with the path %j", (runtime, path) => {
+  const odd = new Repository(runtime, {}, path);
   odd.write("a.rdl", text(0));
   odd.commit();
   odd.write("a.rdl", text(1));
-  odd.tool("setup");
+  expect(odd.tool("setup").status).toBe(0);
   expect(odd.git("diff")).toBe(report + plain);
 });
