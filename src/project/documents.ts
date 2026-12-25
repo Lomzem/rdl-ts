@@ -7,6 +7,7 @@ import {
 } from "../source/index.js";
 import {
   documentOf as read,
+  dropNodes,
   readOutline,
   updateOutline,
   type Outline,
@@ -40,6 +41,7 @@ export class Source {
       const { outline, text, limits } = this;
       this.outline = outline ? updateOutline(outline, text, limits) : readOutline(text, limits);
       this.known = read(this.outline, this.id);
+      dropNodes(this.outline.items);
     }
     return this.known;
   }
