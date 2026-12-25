@@ -14,6 +14,7 @@ const specs = [
   "Values",
   "Map",
   "Elaborate",
+  "Address",
   "Layout",
   "Project",
   "Edit",

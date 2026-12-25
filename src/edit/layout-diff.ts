@@ -1,3 +1,4 @@
+import { countLeading, type SourceRange } from "../source/index.js";
 import type { Instance, Analysis } from "../map/index.js";
 import type { Layout, LayoutChange, TextEdit } from "./types.js";
 function layout(i: Instance): Layout {
@@ -19,16 +20,28 @@ function equal(a: Layout, b: Layout) {
     a.dimensions.every((v, i) => b.dimensions[i] === v)
   );
 }
-function identity(instance: Instance, edits: readonly TextEdit[]) {
-  const range = instance.source?.range;
-  if (!range) return;
-  let start = range.start;
-  for (const e of edits) {
-    if (e.documentId !== range.documentId || e.start > range.start) continue;
-    if (e.end <= range.start) start += e.text.length - (e.end - e.start);
-    else if (e.start !== range.start || !/^\w+$/.test(e.text)) return;
+const locate = ({ kind }: Instance, { documentId, start }: SourceRange) =>
+  JSON.stringify([kind, documentId, start]);
+/** Finds where an instance starts after the edits, which are sorted and do not overlap. */
+function relocate(edits: readonly TextEdit[]) {
+  const moves = new Map<string, { edit: TextEdit; shift: number }[]>();
+  for (const edit of edits) {
+    const known = moves.get(edit.documentId) ?? [];
+    const shift = (known.at(-1)?.shift ?? 0) + edit.text.length - (edit.end - edit.start);
+    known.push({ edit, shift });
+    moves.set(edit.documentId, known);
   }
-  return JSON.stringify([instance.kind, range.documentId, start]);
+  return (instance: Instance) => {
+    const range = instance.source?.range;
+    if (!range) return;
+    const known = moves.get(range.documentId) ?? [];
+    const next = countLeading(known, ({ edit }) => edit.end <= range.start);
+    const start = range.start + (known[next - 1]?.shift ?? 0),
+      edit = known[next]?.edit;
+    const kept = !edit || edit.start > range.start;
+    const renamed = edit?.start === range.start && /^\w+$/.test(edit.text);
+    if (kept || renamed) return locate(instance, { ...range, start });
+  };
 }
 export function compare(
   configurationId: string,
@@ -38,23 +51,23 @@ export function compare(
 ) {
   const changes: LayoutChange[] = [];
   if (old.status === "failed" || next.status === "failed") return changes;
+  const moved = relocate(edits);
   function subtree(node: Instance, action: "before" | "after") {
     changes.push({ configurationId, path: node.path, [action]: layout(node) });
     for (const child of node.children) subtree(child, action);
   }
   function siblings(previous: readonly Instance[], current: readonly Instance[]) {
     const unmatched = new Set(current);
-    const byLocation = new Map<string, Instance[]>();
+    const byLocation = new Map<string, Map<string, Instance>>();
     for (const i of current) {
-      const key = identity(i, []);
-      if (key) byLocation.set(key, [...(byLocation.get(key) ?? []), i]);
+      if (!i.source) continue;
+      const key = locate(i, i.source.range);
+      const names = byLocation.get(key) ?? new Map<string, Instance>();
+      byLocation.set(key, names.set(i.name, i));
     }
     for (const a of previous) {
-      const matches = byLocation.get(identity(a, edits) ?? "") ?? [];
-      const b =
-        matches.length === 1
-          ? matches[0]
-          : matches.find((i) => i.name === a.name && unmatched.has(i));
+      const matches = byLocation.get(moved(a) ?? "");
+      const b = matches?.size === 1 ? [...matches.values()][0] : matches?.get(a.name);
       if (!b || !unmatched.delete(b)) {
         subtree(a, "before");
         continue;

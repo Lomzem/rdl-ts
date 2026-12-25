@@ -34,7 +34,9 @@ export class Budget {
 const small: readonly IntegerValue[] = Array.from({ length: 1024 }, (_, i) =>
   Object.freeze({ kind: "integer", value: BigInt(i), width: 64 }),
 );
-export function integerValue(value: bigint, width = 64): IntegerValue {
+export function integerValue(value: bigint, width = 64, sized = false): IntegerValue {
+  if (width === 64 && sized)
+    return { kind: "integer", value: BigInt.asUintN(width, value), width, sized };
   const shared = width === 64 && value >= 0n && value < 1024n ? small[Number(value)] : undefined;
   if (shared) return shared;
   if (!Number.isSafeInteger(width) || width < 1 || width > DEFAULT_LIMITS.bitWidth)
@@ -72,6 +74,9 @@ export function numeric(v: RdlValue): bigint | undefined {
   if (v.kind === "boolean") return BigInt(v.value);
   if (v.kind === "integer" || (v.kind === "enum" && !enums.has(v.enumName))) return v.value;
 }
+/** Whether a value has the width of 64 bits because the source asks for it. */
+export const isSized = (v: RdlValue) =>
+  (v.kind === "integer" || v.kind === "enum") && v.sized === true;
 export function widthOf(v: RdlValue) {
   if (v.kind === "integer" || v.kind === "enum") return v.width ?? 64;
   return 1;
@@ -83,6 +88,7 @@ const sizedLiteral = /^([0-9]+)'([bBdDhH])([\da-fA-F][\da-fA-F_]*)$/u,
 /** Reads a small decimal without the objects that a full evaluation allocates. */
 export function smallDecimal(raw: string, limits?: Partial<Limits>): IntegerValue | undefined {
   if (limits?.expressionWork !== undefined || limits?.bitWidth !== undefined) return;
+  if (raw.length > 4) return;
   let value = 0;
   for (let i = 0; i < raw.length; i++) {
     const digit = raw.charCodeAt(i) - 48;
@@ -108,7 +114,7 @@ export function literal(raw: string, budget: Budget): Evaluation {
   const value = BigInt(normalized);
   if (bitLength(value) > width)
     return fail("literal-overflow", `Literal does not fit in ${width} bits.`);
-  return ok(integerValue(value, width));
+  return ok(integerValue(value, width, sized !== null));
 }
 export function coerceValue(
   type: string,
@@ -150,6 +156,7 @@ export function coerceValue(
   const n = BigInt(value.value);
   if (type === "boolean") return ok(bool(n !== 0n));
   if (type === "longint" || type === "longint unsigned") return ok(integerValue(n));
-  if (["bit", "bit unsigned", "number"].includes(type)) return ok(integerValue(n, widthOf(value)));
+  if (["bit", "bit unsigned", "number"].includes(type))
+    return ok(integerValue(n, widthOf(value), isSized(value)));
   return invalidType();
 }

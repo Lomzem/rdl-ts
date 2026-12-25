@@ -281,9 +281,10 @@ const classes: Row[] = [
   ],
   ...["swwe", "swwel"].flatMap((gate): Row[] => [
     [
-      `${gate} on a field that software cannot write`,
+      `${gate} on a field that software could not write`,
       field("sw=r;"),
-      field(`sw=r; ${gate}=true;`),
+      field(`sw=rw; ${gate}=true;`),
+      "top.q.f sw r > rw behaviour",
       `top.q.f ${gate} false > true behaviour`,
     ],
     [
@@ -497,16 +498,16 @@ const matches: Row[] = [
   ],
   [
     "references that follow a rename",
-    top(reg("a", "field {} on; field {next=on;} f;") + reg("b", "field {next=a.on;} f;")),
-    top(reg("x", "field {} en; field {next=en;} f;") + reg("b", "field {next=x.en;} f;")),
+    top(reg("a", "field {} on; field {} f; f->next=on;") + reg("b") + "b.f->next=a.on;"),
+    top(reg("x", "field {} en; field {} f; f->next=en;") + reg("b") + "b.f->next=x.en;"),
     "added top.x additive",
     "removed top.a breaking",
     "top.b.f next top.a.on > top.x.en behaviour",
   ],
   [
     "references that follow a rename of the only difference",
-    top(reg("a", "field {} on; field {next=on;} f;") + reg("b", "field {next=a.on;} f;")),
-    top(reg("x", "field {} on; field {next=on;} f;") + reg("b", "field {next=x.on;} f;")),
+    top(reg("a", "field {} on; field {} f; f->next=on;") + reg("b") + "b.f->next=a.on;"),
+    top(reg("x", "field {} on; field {} f; f->next=on;") + reg("b") + "b.f->next=x.on;"),
     "top.x? name a > x renamed",
     "top.b.f next top.a.on > top.x.on renamed",
   ],
@@ -531,8 +532,8 @@ const matches: Row[] = [
   ],
   [
     "renames of two registers with a reference between them",
-    top(reg("a") + reg("b", "field {next=a.f;} g;")),
-    top(reg("x") + reg("y", "field {next=x.f;} g;")),
+    top(reg("a") + reg("b", "field {} g;") + "b.g->next=a.f;"),
+    top(reg("x") + reg("y", "field {} g;") + "y.g->next=x.f;"),
     "top.x? name a > x renamed",
     "top.y? name b > y renamed",
     "top.y.g next top.a.f > top.x.f renamed",
@@ -549,8 +550,12 @@ const matches: Row[] = [
   ],
   [
     "renames of two fields with a reference between them, and of a field that reads one",
-    top(reg("q", "field {} a; field {next=a;} b;") + reg("p", "field {next=q.b;} c;")),
-    top(reg("q", "field {} x; field {next=x;} y;") + reg("p", "field {next=q.y;} z;")),
+    top(
+      reg("q", "field {} a; field {} b; b->next=a;") + reg("p", "field {} c;") + "p.c->next=q.b;",
+    ),
+    top(
+      reg("q", "field {} x; field {} y; y->next=x;") + reg("p", "field {} z;") + "p.z->next=q.y;",
+    ),
     "top.q.x? name a > x renamed",
     "top.q.y? name b > y renamed",
     "top.p.z? name c > z renamed",
@@ -567,8 +572,8 @@ const matches: Row[] = [
   ],
   [
     "a register file that reads a register, both with a new name and place",
-    top(reg("a @ 0") + `regfile {${reg("q", word) + reg("p", "field {next=a.f;} f;")}} old @ 8;`),
-    top(reg("x @ 4") + `regfile {${reg("q", word) + reg("p", "field {next=x.f;} f;")}} new @ 16;`),
+    top(reg("a @ 0") + `regfile {${reg("q", word) + reg("p")}} old @ 8; old.p.f->next=a.f;`),
+    top(reg("x @ 4") + `regfile {${reg("q", word) + reg("p")}} new @ 16; new.p.f->next=x.f;`),
     "top.x? name a > x renamed",
     "top.x? address 0 > 4 breaking",
     "top.new? name old > new renamed",
@@ -581,11 +586,11 @@ const matches: Row[] = [
     "a register file that is equal only after its register and the target have pairs",
     top(
       `regfile {${reg("v") + reg("s", word)}} g @ 0;` +
-        `regfile {${reg("q", byte) + reg("p", "field {next=g.v.f;} f;")}} a @ 0x10;`,
+        `regfile {${reg("q", byte) + reg("p")}} a @ 0x10; a.p.f->next=g.v.f;`,
     ),
     top(
       `regfile {${reg("v") + reg("s", bit)}} h @ 0x20;` +
-        `regfile {${reg("q", byte) + reg("p", "field {next=h.v.f;} f;")}} x @ 0x40;`,
+        `regfile {${reg("q", byte) + reg("p")}} x @ 0x40; x.p.f->next=h.v.f;`,
     ),
     "added top.h additive",
     "added top.h.s additive",
@@ -607,8 +612,8 @@ const matches: Row[] = [
   ],
   [
     "a field that reads another register than before is not a rename",
-    top(reg("a") + reg("c") + reg("q", "field {next=a.f;} b;")),
-    top(reg("a") + reg("c") + reg("q", "field {next=c.f;} y;")),
+    top(reg("a") + reg("c") + reg("q", "field {} b;") + "q.b->next=a.f;"),
+    top(reg("a") + reg("c") + reg("q", "field {} y;") + "q.y->next=c.f;"),
     "added top.q.y breaking",
     "removed top.q.b breaking",
   ],
@@ -635,19 +640,19 @@ const matches: Row[] = [
   ],
   [
     "references inside a register file with a new name and address map",
-    top(`regfile {signal {} on; ${reg("a") + reg("b", "field {next=a.f; swwe=on;} f;")}} old;`),
+    top(
+      `regfile {signal {} on; ${reg("a") + reg("b", "field {swwe=on;} f;")} b.f->next=a.f;} old;`,
+    ),
     `addrmap other {regfile {signal {} on; ${
-      reg("a") + reg("b", "field {next=a.f; swwe=on;} f;")
-    }} new;};`,
+      reg("a") + reg("b", "field {swwe=on;} f;")
+    } b.f->next=a.f;} new;};`,
     "other? name top > other renamed",
     "other.new? name old > new renamed",
   ],
   [
     "a gate that reads a field with a new name and width",
-    top(
-      reg("a", "field {ored;} on[1:0]; field {} f[2:2];") + reg("q", "field {swwe=a.on->ored;} f;"),
-    ),
-    top(reg("a", "field {ored;} en[3:0];") + reg("q", "field {swwe=a.en->ored;} f;")),
+    top(reg("a", "field {ored;} on[1:0]; field {} f[2:2];") + reg("q") + "q.f->swwe=a.on->ored;"),
+    top(reg("a", "field {ored;} en[3:0];") + reg("q") + "q.f->swwe=a.en->ored;"),
     "added top.a.en breaking",
     "removed top.a.on breaking",
     "removed top.a.f breaking",
@@ -696,11 +701,11 @@ const matches: Row[] = [
     "a register file with an inner one, and a reference to a register with a new name and place",
     top(
       `${reg("a @ 0")} regfile {regfile {${reg("leaf", word)}} in @ 0; ` +
-        `${reg("user @ 4", "field {next=a.f;} g;")}} old @ 0x100;`,
+        `${reg("user @ 4", "field {} g;")}} old @ 0x100; old.user.g->next=a.f;`,
     ),
     top(
       `${reg("x @ 0x40")} regfile {regfile {${reg("leaf", word)}} in @ 0; ` +
-        `${reg("user @ 4", "field {next=x.f;} g;")}} new @ 0x200;`,
+        `${reg("user @ 4", "field {} g;")}} new @ 0x200; new.user.g->next=x.f;`,
     ),
     "top.x? name a > x renamed",
     "top.x? address 0 > 64 breaking",
@@ -717,9 +722,10 @@ const matches: Row[] = [
     const file = (name: string, place: string, text: string, body: string) =>
       `regfile {${reg("q @ 0", `desc="${text}"; ${word}`)} ${reg("p @ 4", body)}} ${name} @ ${place};`;
     const texts = [
-      reg("a @ 0") + file("old", "0x100", "one", "field {next=a.f;} g;"),
+      reg("a @ 0") + file("old", "0x100", "one", "field {} g;") + "old.p.g->next=a.f;",
       reg("b @ 0x40") +
-        file("new", "0x100", "two", "field {next=b.f;} g;") +
+        file("new", "0x100", "two", "field {} g;") +
+        "new.p.g->next=b.f;" +
         file("z", "0x200", "one", "field {sw=r;} g;"),
     ];
     const [before = "", after = ""] = sides.map((side) => top(texts[side] ?? ""));
@@ -757,10 +763,10 @@ const matches: Row[] = [
     [0, 1],
     [1, 0],
   ].map((sides): Row => {
-    const reader = reg("b @ 0", "field {next=x.f;} g;");
+    const reader = reg("b @ 0", "field {} g;");
     const texts = [
-      top(`${reg("x @ 0")} regfile {${reader}} a @ 0x100;`),
-      top(`regfile {${reg("x @ 4")} ${reader}} a @ 0x100;`),
+      top(`${reg("x @ 0")} regfile {${reader}} a @ 0x100; a.b.g->next=x.f;`),
+      top(`regfile {${reg("x @ 4")} ${reader} b.g->next=x.f;} a @ 0x100;`),
     ];
     const paths = ["top.x", "top.a.x"];
     const [from = "", to = ""] = sides.map((side) => paths[side]);
@@ -778,8 +784,8 @@ const matches: Row[] = [
   }),
   [
     "references to a field with a new name",
-    top(reg("a", "field {} on; field {} f;") + reg("b", "field {next=a.on;} f;")),
-    top(reg("a", "field {} en; field {} f;") + reg("b", "field {next=a.en;} f;")),
+    top(reg("a", "field {} on; field {} f;") + reg("b") + "b.f->next=a.on;"),
+    top(reg("a", "field {} en; field {} f;") + reg("b") + "b.f->next=a.en;"),
     "top.a.en? name on > en renamed",
     "top.b.f next top.a.on > top.a.en renamed",
   ],
@@ -835,7 +841,7 @@ test("a reference in an incomplete map can still lead to the same instance", () 
     "top.q.f swwe top.a > top.b breaking",
   ]);
   const source = (name: string, on: string) =>
-    top(reg(name, `field {} ${on}; field {} g;`) + reg("q", `field {next=${name}.${on};} f;`));
+    top(reg(name, `field {} ${on}; field {} g;`) + reg("q") + `q.f->next=${name}.${on};`);
   expect(compare(source("a", "on"), source("a", "en"))).toContain(
     "top.q.f next top.a.on > top.a.en unknown",
   );

@@ -76,13 +76,13 @@ function source(name: string, value: string) {
     components.some((component) => component === kind),
   );
   const at = (kind: string) => (kind === place ? `${name}=${value};` : "");
-  const opposite = name === "sync" ? `async=${value === "false"};` : "";
   const reset = name === "singlepulse" ? "reset=0;" : "";
+  const size = ["mementries=4;", "memwidth=32;"].filter((text) => !text.startsWith(name)).join("");
   const others = `regfile {${at("regfile")} reg {field {} f;} q;} file @ 0x200;
-    external mem {${at("mem")}} memory @ 0x300;`;
+    external mem {${size} ${at("mem")}} memory @ 0x300;`;
   const isBridge = name === "shared" || name === "bridge";
   return `enum enum_a {A=0;}; enum enum_b {A=0;}; signal {} pin_a; signal {} pin_b;
-    signal {${at("signal")} ${opposite}} pin_c;
+    signal {${at("signal")}} pin_c;
     addrmap view {reg {${at("reg")} field {${reset}${at("field")}} f${wide.has(name) ? "[3:0]" : ""};} q;};
     addrmap top {
       ${name === "shared" ? "bridge;" : at("addrmap")}

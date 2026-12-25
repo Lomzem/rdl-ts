@@ -29,6 +29,7 @@ import syntax from "../../spec/tla/vectors/Syntax.json" with { type: "json" };
 import values from "../../spec/tla/vectors/Values.json" with { type: "json" };
 import maps from "../../spec/tla/vectors/Map.json" with { type: "json" };
 import elaboration from "../../spec/tla/vectors/Elaborate.json" with { type: "json" };
+import addresses from "../../spec/tla/vectors/Address.json" with { type: "json" };
 import layouts from "../../spec/tla/vectors/Layout.json" with { type: "json" };
 import projects from "../../spec/tla/vectors/Project.json" with { type: "json" };
 import edits from "../../spec/tla/vectors/Edit.json" with { type: "json" };
@@ -365,26 +366,36 @@ function checkPairs(v: (typeof layouts)[number]) {
     });
   expect(pairs.sort()).toEqual(["ab", "ac", "bc"].filter((_, i) => [v.ab, v.ac, v.bc][i]));
 }
-test("Layout: alignment, subword boundaries, virtual spans and exact overlap pairs", () => {
+test("Address: an array follows the previous register at the largest alignment that applies", () => {
+  const register = "reg {regwidth=8;field {} f;} ";
+  const heads = {
+    mem: "external mem {mementries=64;",
+    regfile: "regfile {",
+    addrmap: "addrmap {",
+  };
+  for (const v of addresses) {
+    const addressing = "addressing=" + v.mode + ";";
+    const head =
+      v.kind === "mem" || v.kind === "regfile" ? heads[v.kind] : heads.addrmap + addressing;
+    const body =
+      (v.first ? register + "first @64;" : "") +
+      (register + "pre @" + (v.cursor - 1) + ";") +
+      ("reg {accesswidth=8;field {} f;} data[2]" + (v.request > 1 ? " %=" + v.request : "") + ";");
+    const a = analyze(
+      top(addressing + "alignment=" + v.alignment + ";" + head + body + "} block @0;"),
+    );
+    // The registers around the array have fixed addresses, which the inherited alignment can forbid.
+    expect(issues(a).filter((code) => code !== "address.alignment")).toEqual([]);
+    expect(registerMap(a).find("top.block.data")).toMatchObject({ address: BigInt(v.address) });
+  }
+});
+test("Layout: subword boundaries, virtual spans and exact overlap pairs", () => {
   for (const v of layouts) {
-    if (v.kind === "align") {
-      assert(v.cursor !== undefined && v.address !== undefined);
-      const a = analyze(
-        top(
-          "addressing=" +
-            v.mode +
-            ";reg {regwidth=8;field{} f;} pre @" +
-            (v.cursor - 1) +
-            ";reg {accesswidth=8;field{} f;} data[2];",
-        ),
-      );
-      expect(issues(a)).toEqual([]);
-      expect(registerMap(a).find("top.data")).toMatchObject({ address: BigInt(v.address) });
-    } else if (v.kind === "field") {
+    if (v.kind === "field") {
       const a = analyze(
         top("reg {accesswidth=8;field {sw=rw;} f[" + v.high + ":" + v.lo + "];} ctrl;"),
       );
-      expect(issues(a)).toEqual(v.error ? ["field.accesswidth"] : []);
+      expect(a.diagnostics.map(({ code }) => code)).toEqual(v.error ? ["field.accesswidth"] : []);
     } else if (v.kind === "memory") {
       assert(v.occupied !== undefined);
       const a = analyze(

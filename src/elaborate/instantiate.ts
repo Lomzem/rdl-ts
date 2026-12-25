@@ -4,14 +4,17 @@ import { smallDecimal, type RdlValue } from "../values/index.js";
 import { COST, lookup, typeName, type Session } from "./session.js";
 import { audit, register, instancesOf } from "./declarations.js";
 import { defaults, bind, bindConstants, dynamic } from "./assignments.js";
-import { evaluate, parseOption, indexExpression } from "./expressions.js";
+import { evaluate, parseOption, indexExpression, toNumber } from "./expressions.js";
 import { convert } from "./structs.js";
 import type { Draft } from "./types.js";
 import { Scope } from "./scope.js";
 
-function containsReference(v: RdlValue): boolean {
-  if (v.kind === "array") return v.elements.some(containsReference);
-  if (v.kind === "struct") return Object.values(v.fields).some(containsReference);
+/** Values can share parts, so the search in a small value can take long. */
+function containsReference(run: Session, v: RdlValue): boolean {
+  if (!run.spend(COST.scope)) return false;
+  if (v.kind === "array") return v.elements.some((item) => containsReference(run, item));
+  if (v.kind === "struct")
+    return Object.values(v.fields).some((item) => containsReference(run, item));
   return v.kind === "reference";
 }
 function parameters(run: Session, d: Draft, caller: Scope) {
@@ -33,33 +36,29 @@ function parameters(run: Session, d: Draft, caller: Scope) {
     args.set(a.name, a.value);
   }
   for (const p of params) {
-    run.declare(p.name);
     const arg = args.get(p.name);
     const override = overrides && Object.hasOwn(overrides, p.name) ? overrides[p.name] : undefined;
     const range = override === undefined ? (arg ?? p).range : undefined;
     const origin = arg || override !== undefined ? caller : d.scope;
     if ((arg || override !== undefined) && p.value?.ast) indexExpression(run, d.scope, p.value.ast);
     const ast = override === undefined ? (arg ?? p.value)?.ast : parseOption(run, override);
-    const v = evaluate(run, origin, ast, override === undefined);
-    if (!v) {
-      if (!ast && override === undefined)
-        run.report("parameter.value", "Parameter '" + p.name + "' requires a value.", range);
-      continue;
-    }
-    if (containsReference(v)) {
+    let v = evaluate(run, origin, ast, override === undefined);
+    if (v && containsReference(run, v)) {
       run.report("parameter.reference", "Parameters cannot contain component references.", range);
-      continue;
+      v = undefined;
     }
-    const converted = convert(run, d.scope, p.type, v, range, origin);
-    if (converted) {
-      d.scope.setParameter(p.name, converted);
-    }
+    const known = v && toNumber(run, p.type, v, range);
+    d.scope.setParameter(p.name, known && convert(run, d.scope, p.type, known, range, origin));
   }
 }
+const workOf = ({ parameters, body }: ComponentNode) =>
+  COST.instance + parameters.length * COST.parameter + body.length * COST.statement;
 function auditUnused(run: Session, s: Scope, nodes: readonly SyntaxNode[]) {
   for (const node of nodes) {
     if (node.kind !== "component" || run.instantiated.has(node)) continue;
+    if (!run.spend(workOf(node) + node.instances.length * COST.statement, node.range)) return;
     const inner = new Scope(s);
+    for (const { name } of node.parameters) inner.setParameter(name);
     register(run, inner, node.body);
     audit(run, inner, node.body, node);
     auditUnused(run, inner, node.body);
@@ -74,6 +73,10 @@ function plainRange(run: Session, syntax: InstanceNode | ComponentNode) {
     right = smallDecimal(lsb.raw, run.input.limits)?.value;
   if (left !== undefined && right !== undefined) return { left, right };
 }
+const workOfUse = (use: InstanceNode | ComponentNode) =>
+  use.kind === "instance"
+    ? use.arguments.length * COST.parameter + use.dimensions.length * COST.value
+    : 0;
 function instantiate(
   run: Session,
   decl: ComponentNode,
@@ -81,9 +84,7 @@ function instantiate(
   caller: Scope,
 ): Draft | undefined {
   const { body } = decl;
-  const cost =
-    COST.instance + decl.parameters.length * COST.parameter + body.length * COST.statement;
-  if (!run.spend(cost, syntax.range, 1)) return;
+  if (!run.spend(workOf(decl) + workOfUse(syntax), syntax.range, 1)) return;
   if (run.building.size >= 128) {
     run.report(
       "resource.instantiation-depth",
@@ -100,7 +101,6 @@ function instantiate(
   run.building.add(decl);
   const known = run.instantiated.size;
   if (run.instantiated.add(decl).size === known) run.repeated.add(decl);
-  if (!syntax.name) run.declare("top");
   const parent = caller.owner,
     kind = decl.componentKind,
     name = syntax.name ?? "top";
@@ -111,9 +111,9 @@ function instantiate(
   const local = new Scope(definition?.scope ?? caller),
     path = parent ? parent.path + "." + name : name;
   const storage = syntax.storage ?? decl.storage;
-  const external = storage
-    ? storage === "external"
-    : !!parent && parent.external && ["reg", "mem", "regfile"].includes(parent.kind);
+  const own = storage ? storage === "external" : undefined,
+    imposed = ["reg", "regfile"].includes(kind) ? parent?.imposed : undefined;
+  const inherited = !!parent && parent.external && ["reg", "mem", "regfile"].includes(parent.kind);
   const d: Draft = {
     name,
     path,
@@ -128,7 +128,9 @@ function instantiate(
     bound: 0,
     settled: false,
     plainRange: plainRange(run, syntax),
-    external,
+    present: true,
+    external: imposed ?? own ?? inherited,
+    imposed: kind === "regfile" ? (imposed ?? own) : undefined,
     properties: defaults(kind, name),
     assigned: [],
     children: none,
@@ -143,8 +145,8 @@ function instantiate(
   run.paths.add(d);
   if (syntax.kind === "instance" && syntax.alias) {
     d.alias = syntax.alias;
-    d.primary = run.paths.get((parent ? parent.path + "." : "") + syntax.alias);
-    if (!storage && d.primary) d.external = d.primary.external;
+    d.primary = run.paths.child(parent, syntax.alias);
+    if ((imposed ?? own) === undefined && d.primary) d.external = d.primary.external;
   }
   parameters(run, d, caller);
   register(run, local, body);

@@ -7,13 +7,6 @@ Finished == s.phase = "done"
 Result(v) == [phase |-> "done", vector |-> v]
 
 Init == s = [phase |-> "start"]
-\* A one-byte register precedes two 32-bit registers with 8-bit access.
-Container ==
-    /\ s.phase = "start"
-    /\ \E mode \in {"compact","regalign","fullalign"}, cursor \in 1..9:
-        LET align == CASE mode = "compact" -> 1 [] mode = "fullalign" -> 8 [] OTHER -> 4
-            addr == IF Mutant = "Alignment" THEN cursor ELSE ((cursor+align-1) \div align)*align
-        IN s' = Result([kind |-> "align", mode |-> mode, cursor |-> cursor, address |-> addr])
 Position ==
     /\ s.phase = "start"
     /\ \E lo \in 5..9, width \in 1..5:
@@ -56,11 +49,8 @@ V == s.vector
 Overlap(a,b) == a < b+4 /\ b < a+4
 
 Done == Finished /\ UNCHANGED s
-Next == Container \/ Position \/ Memory \/ CheckAddresses \/ Sweep \/ Report \/ Done
+Next == Position \/ Memory \/ CheckAddresses \/ Sweep \/ Report \/ Done
 
-Alignment == Finished /\ V.kind = "align" =>
-    LET unit == CASE V.mode="compact" -> 1 [] V.mode="regalign" -> 4 [] OTHER -> 8
-    IN V.address % unit = 0 /\ V.address >= V.cursor /\ V.address < V.cursor+unit
 Subword == Finished /\ V.kind = "field" => V.error = (V.lo < 8 /\ V.high >= 8)
 MemoryBounds == Finished /\ V.kind = "memory" => V.error = (V.base+V.stride+4 > 12)
 Clash(x,y) == x = y \/ x = "rw" \/ y = "rw"

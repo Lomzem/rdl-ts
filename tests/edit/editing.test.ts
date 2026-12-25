@@ -13,6 +13,7 @@ import {
   type SyntaxNode,
   type EditCommand,
   type ComponentSpec,
+  type ExternalProperty,
   type Instance,
 } from "../../src/index.js";
 function unwrap<T>(r: Result<T, unknown>) {
@@ -55,17 +56,17 @@ function save(p: Project, commands: readonly EditCommand[], sourceOnly = false) 
   expect(next.documents[0]?.diagnostics).toEqual([]);
   return next;
 }
-test("literal escapes controls, quotes, backslashes, and Unicode", () => {
-  for (const value of [
+test("literals round-trip and use only the escapes that SystemRDL defines", () => {
+  const strings = [
     Array.from({ length: 32 }, (_, code) => String.fromCharCode(code)).join(""),
     '\\n\\t\\r\\b\\f\\u0001 "quoted" C:\\x \\',
     "😀\ud800\udfff",
-  ]) {
-    expect(unwrap(evaluateExpression(unwrap(parseExpression(literal(value)))))).toEqual({
-      kind: "string",
-      value,
-    });
-  }
+  ];
+  const evaluated = (source: string) => unwrap(evaluateExpression(unwrap(parseExpression(source))));
+  const elements = strings.map((value) => ({ kind: "string", value }) as const);
+  for (const element of elements) expect(evaluated(literal(element.value))).toEqual(element);
+  expect(evaluated(literal(strings))).toMatchObject({ kind: "array", elements });
+  expect(literal(['a\n\t\r"\\', ""])).toBe(`'{"a\n\t\r\\"\\\\", ""}`);
   expect(literal(false)).toBe("false");
   expect(literal(255n)).toBe("0xff");
   expect(literal(-5n)).toBe("(-5)");
@@ -661,6 +662,163 @@ test("declaring a property preserves the existing file and emits a parsed declar
     kind: "property",
     name: "note",
     components: ["reg", "field"],
+  });
+});
+const group = (type: string, extra: Partial<ExternalProperty> = {}): ExternalProperty => ({
+  name: "group",
+  type,
+  components: ["reg"],
+  origin: "editor",
+  ...extra,
+});
+test("one edit replaces a property and sets the new one on bodies and instances", () => {
+  const p = project(
+    "property old { type = string; component = reg; };\n" +
+      register +
+      'addrmap top {\n    reg { old = "x"; field {} f; } a;\n    Word b, c;\n};\n',
+  );
+  const top = target(p, "top");
+  assert(top.kind === "component" && top.body[0]);
+  const names = ["SDI", 'line\n  "two"'];
+  const next = save(p, [
+    { kind: "delete", target: target(p, "old", "property") },
+    { kind: "declareProperty", documentId: "main", property: group("string[]") },
+    { kind: "removeProperty", target: top.body[0], property: "old" },
+    { kind: "setProperty", target: top.body[0], property: "group", expression: literal(names) },
+    {
+      kind: "setInstanceProperty",
+      target: instance(p, "top.b"),
+      property: "group",
+      expression: literal(names),
+    },
+  ]);
+  const elements = names.map((value) => ({ kind: "string", value }));
+  for (const path of ["top.a", "top.b"])
+    expect(instance(next, path).properties.group).toMatchObject({ value: { elements } });
+  expect(instance(next, "top.c").properties.group).toBeUndefined();
+});
+test("an inserted component keeps line breaks inside its strings", () => {
+  const p = project("addrmap top {\r\n    reg { field {} f; } a;\r\n};\r\n");
+  const desc = "one\ntwo\r\n three";
+  const child: ComponentSpec = {
+    kind: "field",
+    instance: "f",
+    properties: { desc: literal(desc) },
+  };
+  const next = save(p, [
+    {
+      kind: "insertComponent",
+      documentId: "main",
+      parent: target(p, "top"),
+      component: { kind: "reg", instance: "b", children: [child] },
+    },
+  ]);
+  expect(instance(next, "top.b.f").properties.desc).toMatchObject({ value: { value: desc } });
+});
+test("removing an instance property affects only the assignment to that instance", () => {
+  const p = project(
+    register +
+      'addrmap top { regfile { Word inner; } rf; Word a; rf.inner->desc = "x"; a->desc = "y"; };',
+  );
+  const remove = (from: Project, path: string) =>
+    ({ kind: "removeInstanceProperty", target: instance(from, path), property: "desc" }) as const;
+  const next = save(p, [remove(p, "top.rf.inner")]);
+  expect(text(next)).toBe(text(p)?.replace('rf.inner->desc = "x";', ""));
+  expect(prepare(next, [remove(next, "top.rf.inner")])).toMatchObject({
+    error: { code: "missing-target" },
+  });
+});
+test.each(
+  ["\n", "\r\n"].flatMap((eol) =>
+    [
+      ['    name = "x";', []],
+      ['\t  name = "x"; \t', []],
+      ['    name = "x"; desc = "y";', []],
+      ['    name = "x"; // keep', ["     // keep"]],
+      ['    /* keep */ name = "x";', ["    /* keep */ "]],
+      ['    name = "x"; reg { field {} f; } b;', ["     reg { field {} f; } b;"]],
+      ["    name =", '        "x";', []],
+    ].map((lines) => ({ eol, before: lines.slice(0, -1), after: lines.at(-1) ?? [] })),
+  ),
+)("removing assignments removes only the lines that they leave empty: %j", (row) => {
+  const { eol, before, after } = row;
+  const file = (lines: readonly (string | readonly string[])[]) =>
+    ["addrmap top {", ...lines.flat(), "    reg { field {} f; } a;", "};", ""].join(eol);
+  const p = project(file(before));
+  const component = target(p, "top");
+  assert(component.kind === "component");
+  const names = component.body.flatMap((node) =>
+    node.kind === "assignment" ? [node.property] : [],
+  );
+  const next = save(
+    p,
+    names.map((property) => ({ kind: "removeProperty", target: component, property })),
+  );
+  expect(text(next)).toBe(file([after]));
+});
+test("a comment that touches a replaced value stays", () => {
+  const source = 'addrmap top { name = /* kept */"x"/* too */; reg { field {} f; } a; };';
+  const p = project(source);
+  const command = { kind: "setProperty", target: target(p, "top"), property: "name" } as const;
+  const next = save(p, [{ ...command, expression: '"y"' }]);
+  expect(text(next)).toBe(source.replace('"x"', '"y"'));
+});
+test.each(['addrmap top {\n    name = "x";\n};\n', 'addrmap top { name = "x"; };\n'])(
+  "two removals of one assignment conflict in %s",
+  (source) => {
+    const p = project(source);
+    const command = { kind: "removeProperty", target: target(p, "top"), property: "name" } as const;
+    expect(prepare(p, [command, command])).toMatchObject({ error: { code: "conflicting-edits" } });
+  },
+);
+test("a component can replace the assignment that it is inserted before", () => {
+  const p = project('addrmap top {\n    name = "x";\n    reg { field {} f; } a;\n};\n');
+  const top = target(p, "top");
+  assert(top.kind === "component");
+  const component: ComponentSpec = {
+    kind: "reg",
+    instance: "b",
+    children: [{ kind: "field", instance: "f" }],
+  };
+  const next = save(p, [
+    { kind: "insertComponent", documentId: "main", parent: top, before: top.body[0], component },
+    { kind: "removeProperty", target: top, property: "name" },
+  ]);
+  expect(instance(next, "top").children.map(({ name }) => name)).toEqual(["b", "a"]);
+});
+test("one edit changes a property type and all of its values", () => {
+  const p = project(
+    'property group { type = string; component = reg; default = "none"; };\n' +
+      register +
+      'addrmap top { default group = "D"; reg { group = "X"; field {} f; } a; Word b; reg { field {} f; } c; b->group = "Y"; };',
+  );
+  const top = target(p, "top");
+  assert(top.kind === "component" && top.body[0] && top.body[1]);
+  const next = save(p, [
+    {
+      kind: "editPropertyDeclaration",
+      target: target(p, "group", "property"),
+      property: group("string[]", { default: literal(["none"]) }),
+    },
+    { kind: "replaceExpression", target: top.body[0], expression: literal(["D"]) },
+    { kind: "setProperty", target: top.body[1], property: "group", expression: literal(["X"]) },
+    {
+      kind: "setInstanceProperty",
+      target: instance(p, "top.b"),
+      property: "group",
+      expression: literal(["Y"]),
+    },
+  ]);
+  for (const [path, value] of [
+    ["top.a", "X"],
+    ["top.b", "Y"],
+    ["top.c", "D"],
+  ] as const)
+    expect(instance(next, path).properties.group).toMatchObject({
+      value: { kind: "array", elements: [{ value }] },
+    });
+  expect(target(next, "group", "property")).toMatchObject({
+    attributes: [{}, {}, { expression: { text: `'{"none"}` } }],
   });
 });
 test("a nested instance with the selected top name can be renamed independently", () => {

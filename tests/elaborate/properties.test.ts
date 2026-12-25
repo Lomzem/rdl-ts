@@ -25,6 +25,7 @@ function design(items: Spec[], valid: boolean) {
   const elements: { path: string; start: number; end: number }[] = [];
   let declarations = "",
     body = "",
+    previous = 0,
     end = 0;
   for (const [i, item] of items.entries()) {
     const { size, count, padding, alignment, alias, sw } = item;
@@ -34,14 +35,16 @@ function design(items: Spec[], valid: boolean) {
     declarations += `reg ${type} {regwidth=${size * 8};field {sw=${sw};} data;};\n`;
     const array = count === 1 ? "" : `[${count}]`;
     const aligned = item.offset === null;
+    const boundary = Math.max(size, alignment);
     const start = aligned
-      ? Math.ceil(end / alignment) * alignment
+      ? Math.ceil(previous / boundary) * boundary
       : (item.offset ?? 0) + (valid ? end : 0);
     const step = count === 1 ? "" : " += " + stride;
     const placement = aligned ? step + " %= " + alignment : "@ " + start + step;
     body += `${type} ${name}${array} ${placement};\n`;
     const last = start + stride * (count - 1) + size;
     regions.push({ name, sw, start, end: last });
+    previous = last;
     end = Math.max(end, last);
     for (let j = 0; j < count; j++) {
       const address = start + j * stride;
@@ -59,7 +62,8 @@ function design(items: Spec[], valid: boolean) {
     body += `alias ${primary} ${type} ${mirror} @${address};\n`;
     regions.push({ name: mirror, sw, primary, start: address, end: address + size });
     elements.push({ path: "top." + mirror, start: address, end: address + size });
-    end = Math.max(end, address + size);
+    previous = address + size;
+    end = Math.max(end, previous);
   }
   return { text: declarations + "addrmap top {" + body + "};", regions, elements, end };
 }
@@ -82,8 +86,9 @@ test("address diagnostics identify every illegal pair, excluding aliases and com
       const { text, regions } = design(inputs, valid);
       const report = compile(text);
       if (valid) assert(report.status === "valid", text);
+      const known = new Set(["address.overlap", "alias.target", "address.tool-dependent"]);
       assert(
-        report.diagnostics.every((d) => d.code === "address.overlap" || d.code === "alias.target"),
+        report.diagnostics.every((d) => known.has(d.code)),
         text,
       );
       const actual: string[] = [];

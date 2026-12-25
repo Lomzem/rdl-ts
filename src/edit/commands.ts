@@ -4,7 +4,8 @@ import type { SourceDocument } from "../project/index.js";
 import { failure, sameRange, type Changes, type Outcome } from "./changes.js";
 import { assign, override, editDeclaration } from "./properties.js";
 import { rename } from "./rename.js";
-import { render, declaration } from "./render.js";
+import { render } from "./render.js";
+import { declare, use } from "./declare.js";
 import type { EditCommand } from "./types.js";
 type Command<K extends EditCommand["kind"]> = Extract<EditCommand, { kind: K }>;
 
@@ -16,8 +17,9 @@ function create(changes: Changes, c: Command<"createDocument">): Outcome {
     if (!config) return failure("unknown-configuration", "Unknown root configuration: " + id);
     config.roots.push(c.documentId);
   }
-  const text = (c.components ?? []).map((item) => render(item)).join("\n\n");
+  const text = (c.components ?? []).map((item) => render(item).join("\n")).join("\n\n");
   changes.updatedText.set(c.documentId, text ? text + "\n" : "");
+  for (const component of c.components ?? []) use(changes, c.documentId, 0, component);
   return ok(undefined);
 }
 function insert(
@@ -26,7 +28,7 @@ function insert(
 ): Outcome {
   const doc = changes.documents.get(c.documentId);
   if (!doc) return failure("missing-document", "Select an existing document.");
-  if (c.kind === "declareProperty") return changes.insert(doc, declaration(c.property));
+  if (c.kind === "declareProperty") return declare(changes, doc, c.property);
   const { parent, before } = c;
   for (const node of [parent, before]) {
     if (node === undefined) continue;
@@ -46,11 +48,13 @@ function insert(
       return failure("invalid-anchor", "Select a direct statement in this body.");
   }
   const spec = c.kind === "insertComponent" ? c.component : c.instance;
-  const text = render(spec);
-  const parsed = parseDocument(text);
+  const lines = render(spec);
+  const parsed = parseDocument(lines.join("\n"));
   if (parsed.diagnostics.length || parsed.nodes.length !== 1)
     return failure("invalid-component", "Invalid component or instance.");
-  return changes.insert(doc, text, parent, before);
+  const offset = (parent ?? before)?.range.start ?? doc.text.length;
+  use(changes, doc.id, offset, spec);
+  return changes.insert(doc, lines, parent, before?.range.start);
 }
 function slot(node: SyntaxNode, key: Command<"replaceExpression">["slot"]) {
   if (!key || key === "expression") {
@@ -118,7 +122,8 @@ export function execute(changes: Changes, c: EditCommand): Outcome {
   if (c.kind === "createDocument") return create(changes, c);
   if (c.kind === "insertComponent" || c.kind === "insertInstance" || c.kind === "declareProperty")
     return insert(changes, c);
-  if (c.kind === "setInstanceProperty") return override(changes, c);
+  if (c.kind === "setInstanceProperty" || c.kind === "removeInstanceProperty")
+    return override(changes, c);
   const node = c.target;
   const found = changes.lookup(node);
   if (!found.ok) return found;

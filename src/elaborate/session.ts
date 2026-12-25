@@ -3,14 +3,14 @@ import {
   freezeNew,
   provenanceForRange,
   type Diagnostic,
+  type DiagnosticSeverity,
   type CoverageGap,
   type SourceRange,
   type SourceProvenance,
 } from "../source/index.js";
 import type { PreprocessResult, ExpandedUnit } from "../preprocess/index.js";
-import type { PropertyValue, SymbolReference } from "../map/index.js";
+import type { PropertyValue, RdlValue, SymbolReference } from "../map/index.js";
 import type { SyntaxNode, ComponentNode } from "../syntax/index.js";
-import { reservedEnumValue } from "../values/index.js";
 import { Drafts } from "./drafts.js";
 import { Scope } from "./scope.js";
 import type { Draft, ElaborateInput, Udp, Binding } from "./types.js";
@@ -29,11 +29,22 @@ export function identifier(node: SyntaxNode) {
     return node.instances[0]?.nameRange ?? node.range;
   return node.nameRange ?? node.range;
 }
-export function instancePath(s: Scope, name: string): string | undefined {
+/** Finds what a name stands for as an instance, which can come later in the source (5.1.4). */
+export function placeOf(s: Scope, name: string) {
   for (let current: Scope | undefined = s; current; current = current.parent) {
-    if (current.name(name)?.instance) return current.owner ? current.owner.path + "." + name : name;
-    if (current.owner?.name === name) return current.owner.path;
+    const isVisible = current === s ? current.name(name)?.instance : isSignal(current, name);
+    if (isVisible) return { outer: current.owner, name };
   }
+}
+function isSignal(s: Scope, name: string) {
+  const { instance, inline } = s.name(name) ?? {};
+  const type = inline ?? (instance && lookup(s, instance.typeName)?.node);
+  return type?.kind === "component" && type.componentKind === "signal";
+}
+export function pathTo(run: Session, outer: Draft | undefined, name: string) {
+  const names = [name];
+  for (let d = outer; d && run.spend(COST.scope); d = d.parent) names.push(d.name);
+  return names.reverse().map((key) => ({ name: key }));
 }
 /** The time that a part of an elaboration takes, in the time of one instance. */
 export const COST = {
@@ -42,8 +53,37 @@ export const COST = {
   value: 0.3,
   parameter: 0.5,
   step: 0.05,
+  /** One outer scope, or one part of a path, in the search for a name. */
+  scope: 0.01,
+  message: 0.5,
+  reference: 0.3,
+  character: 1 / 4000,
   bit: 1 / 4000,
 };
+const endOf = (range: SourceRange): SourceRange => ({ ...range, start: range.end });
+/**
+ * Finds the scope of the parameter that a name stands for at one place. An earlier local instance or
+ * an earlier outer signal of the same name hides an outer parameter. No other instance does.
+ */
+export function parameterScope(
+  run: Session,
+  s: Scope,
+  name: string,
+  use: SourceRange,
+): Scope | undefined {
+  for (let current: Scope | undefined = s; current; current = current.parent) {
+    if (current.parameters.has(name)) return current;
+    const instance = current.name(name)?.instance;
+    if (!instance || !run.before(endOf(instance.range), use)) continue;
+    if (current === s || isSignal(current, name)) return;
+  }
+}
+/** Whether this scope or an outer one has a parameter without a value. */
+export function hasUnknownParameter(s: Scope): boolean {
+  for (let current: Scope | undefined = s; current; current = current.parent)
+    if (current.unknownParameters) return true;
+  return false;
+}
 export class Session {
   readonly root = new Scope();
   readonly udps = new Map<string, Udp>();
@@ -51,10 +91,8 @@ export class Session {
   readonly building = new Set<ComponentNode>();
   readonly instantiated = new Set<ComponentNode>();
   readonly repeated = new Set<ComponentNode>();
-  /** Reserved enumerators, such as `rw`, that some declaration hides. */
-  readonly shadowed = new Set<string>();
   /** The value of each assignment that is the same for all instances of a repeated component. */
-  readonly constants = new Map<object, PropertyValue>();
+  readonly constants = new Map<object, PropertyValue & { state: "known" }>();
   readonly evaluating = new Set<SyntaxNode>();
   readonly diagnostics = new Map<string, Diagnostic>();
   readonly gaps: CoverageGap[];
@@ -79,9 +117,6 @@ export class Session {
       this.units.set(unit.root, unit);
       this.order.set(unit.root, i);
     }
-  }
-  declare(name: string) {
-    if (reservedEnumValue(name)) this.shadowed.add(name);
   }
   provenance(range: SourceRange): SourceProvenance {
     const unit = this.units.get(range.documentId);
@@ -108,17 +143,35 @@ export class Session {
     if (this.work >= 0 && this.instances >= 0) return true;
     const limit = this.work < 0 ? "repeatedInstances" : "instances";
     const message = `Elaboration limit exceeded. Raise ${limit} to allow more.`;
-    this.report("resource.instances", message, range, true);
+    this.add("resource.instances", message, range, true);
     this.exhausted = true;
     return false;
   }
-  report(code: string, message: string, range?: SourceRange, gap = false) {
-    if (this.exhausted) return;
+  warn(code: string, message: string, { range }: { range: SourceRange }) {
+    this.report(code, message, range, false, "warning");
+  }
+  report(
+    code: string,
+    message: string,
+    range?: SourceRange,
+    gap = false,
+    severity: DiagnosticSeverity = "error",
+  ) {
+    if (this.spend(COST.message + message.length * COST.character))
+      this.add(code, message, range, gap, severity);
+  }
+  private add(
+    code: string,
+    message: string,
+    range?: SourceRange,
+    gap = false,
+    severity: DiagnosticSeverity = "error",
+  ) {
     const provenance = range && this.provenance(range);
     this.diagnose({
       code,
       message,
-      severity: "error",
+      severity,
       phase: code.startsWith("resource.") ? "resource" : "semantic",
       range: provenance?.range,
       provenance,
@@ -132,7 +185,7 @@ export class Session {
     return id;
   }
   reference(name: string, definition: SourceRange, use?: SourceRange) {
-    if (!use) return;
+    if (!use || !this.spend(COST.reference)) return;
     const provenance = this.provenance(use);
     const ref = {
       name,
@@ -162,6 +215,11 @@ export function value(d: Draft, name: string) {
   const p = d.properties[name];
   return p?.state === "known" ? p.value : undefined;
 }
+export function stringify(v?: RdlValue) {
+  return JSON.stringify(v, (_key, item: unknown) =>
+    typeof item === "bigint" ? String(item) : item,
+  );
+}
 export function builtin(d: Draft, name: string) {
   const p = d.properties[name];
   return p?.state === "known" && p.origin === "builtin";
@@ -173,6 +231,9 @@ export function int(d: Draft, name: string, fallback = 0n) {
 export function flag(d: Draft, name: string) {
   const v = value(d, name);
   return v?.kind === "boolean" && v.value;
+}
+export function enabled(v?: RdlValue) {
+  return v !== undefined && (v.kind !== "boolean" || v.value);
 }
 export function member(d: Draft, name: string) {
   const v = value(d, name);
