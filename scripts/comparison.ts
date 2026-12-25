@@ -127,6 +127,15 @@ export function gapFault(report: Analysis, reference: Reference, text: string) {
   if (reference.accepted) return refused?.message ?? mapDifference(report, reference.records, text);
   if (!refused) return `Accepted without a warning. Reference: ${reference.errors[0]}`;
 }
+/** What is wrong with the result for a design with unusual properties, apart from the map. */
+export function refusalFault({ diagnostics }: Analysis, reference: Reference) {
+  const error = diagnostics.find(({ severity }) => severity === "error"),
+    refused = diagnostics.find(({ message }) =>
+      /^systemrdl-compiler (?:refuse|reject)s/.test(message),
+    );
+  if (reference.accepted) return (error ?? refused)?.message;
+  if (!error && !refused) return `Accepted without a warning. Reference: ${reference.errors[0]}`;
+}
 /**
  * What is wrong with the result for a design that repeats a few names. The reference also refuses
  * faults in a component without an instance, so only a design that it accepts tells something.

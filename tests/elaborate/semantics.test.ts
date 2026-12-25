@@ -199,7 +199,7 @@ test("property type and element namespaces remain independent", () => {
 });
 test("signal references resolve through lexical scopes", () => {
   const report = valid(
-    "addrmap top {signal {} rst;reg {field {resetsignal=rst;reset=0;} f;} ctrl;};",
+    "addrmap top {signal {activehigh;} rst;reg {field {resetsignal=rst;reset=0;} f;} ctrl;};",
   );
   expect(report.diagnostics).toEqual([]);
 });

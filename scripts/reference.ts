@@ -3,8 +3,16 @@ import assert from "node:assert/strict";
 import { addressDesigns, edgeDesigns, gapDesigns } from "./address-designs.js";
 import { NameDesign } from "./name-designs.js";
 import { parameterDesigns } from "./parameter-designs.js";
+import { propertyDesigns } from "./property-designs.js";
 import { rivalDesigns } from "./rival-designs.js";
-import { gapFault, mapDifference, nameFault, rivalFault, runReference } from "./comparison.js";
+import {
+  gapFault,
+  mapDifference,
+  nameFault,
+  refusalFault,
+  rivalFault,
+  runReference,
+} from "./comparison.js";
 import { apply, compile, literal, openSource, prepare } from "../src/index.js";
 function edited(text: string) {
   const opened = openSource(text);
@@ -146,6 +154,12 @@ for (const [i, reference] of runReference(gaps).entries()) {
   assert.equal(gapFault(compile(text, { top: "top" }), reference, text), undefined, text);
 }
 console.log(`Compiler comparison passed: ${gaps.length} designs with an address in a gap`);
+const unusual = [...new Set(propertyDesigns())];
+for (const [i, reference] of runReference(unusual).entries()) {
+  const text = unusual[i] ?? "";
+  assert.equal(refusalFault(compile(text, { top: "top" }), reference), undefined, text);
+}
+console.log(`Compiler comparison passed: ${unusual.length} designs with unusual properties`);
 const repeated = Array.from({ length: 1500 }, (_, seed) => new NameDesign(seed).text);
 const named = runReference(repeated);
 for (const [i, reference] of named.entries()) {

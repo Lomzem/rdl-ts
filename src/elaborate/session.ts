@@ -305,5 +305,6 @@ export function member(d: Valued, name: string) {
   const v = value(d, name);
   return v?.kind === "enum" ? v.memberName : "";
 }
+export const readable = new Set(["r", "rw", "wr", "rw1"]);
 export const writable = new Set(["w", "rw", "wr", "w1", "rw1"]);
 export const componentKinds = new Set(["addrmap", "regfile", "reg", "field", "signal", "mem"]);

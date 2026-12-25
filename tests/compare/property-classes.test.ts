@@ -83,7 +83,7 @@ function source(name: string, value: string) {
   const isBridge = name === "shared" || name === "bridge";
   return `enum enum_a {A=0;}; enum enum_b {A=0;}; signal {} pin_a; signal {} pin_b;
     signal {${at("signal")}} pin_c;
-    addrmap view {reg {${at("reg")} field {${reset}${at("field")}} f${wide.has(name) ? "[3:0]" : ""};} q;};
+    addrmap view {${name === "errextbus" ? "external " : ""}reg {${at("reg")} field {${reset}${at("field")}} f${wide.has(name) ? "[3:0]" : ""};} q;};
     addrmap top {
       ${name === "shared" ? "bridge;" : at("addrmap")}
       view part @ 0;

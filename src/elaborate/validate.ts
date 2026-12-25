@@ -1,16 +1,17 @@
 import { builtinProperties, synonymsOf } from "./properties.js";
 import {
-  builtin,
   enabled,
   flag,
   int,
   member,
+  readable,
   stringify,
   value,
   writable,
   type Session,
 } from "./session.js";
-import { checkReference, limitOf } from "./references.js";
+import { checkReference } from "./references.js";
+import { hasAccessOfMemory, warnRefusals } from "./refusals.js";
 import type { Draft } from "./types.js";
 import { none } from "../source/index.js";
 import { bitLength, isSized, type RdlValue } from "../values/index.js";
@@ -78,8 +79,12 @@ function properties(run: Session, d: Draft) {
     checkReference(run, d, name, v, udp?.type ?? rule?.type ?? "ref");
   }
 }
-const readable = new Set(["r", "rw", "wr", "rw1"]);
 const sideEffects = new Set("rclr rset onread woclr woset onwrite".split(" "));
+/** The effects that the register itself must implement (9.6.1). */
+const userEffects = [
+  ["onread", "ruser"],
+  ["onwrite", "wuser"],
+] as const;
 const counterLimits = new Set(
   "incrvalue decrvalue incrsaturate decrsaturate saturate incrthreshold decrthreshold threshold".split(
     " ",
@@ -87,30 +92,28 @@ const counterLimits = new Set(
 );
 const enables = new Set(["we", "wel", "swwe", "swwel"]);
 const counterWidths = new Set(["incrwidth", "decrwidth"]);
-const edges = new Set(["posedge", "negedge", "bothedge"]);
-/** Warns about a combination that the specification allows. */
-function warnRejected(run: Session, d: Draft, own: string, other: string) {
-  run.warn(
-    "property.tool-dependent",
-    `systemrdl-compiler rejects a field with both '${own}' and '${other}'.`,
-    d.syntax,
-  );
-}
-function warnStickiness(run: Session, d: Draft, own: string) {
-  for (const name of ["we", "wel"]) if (enabled(value(d, name))) warnRejected(run, d, own, name);
-  if (own === "sticky" && edges.has(d.interruptType ?? ""))
-    warnRejected(run, d, own, `${d.interruptType} intr`);
-}
-function warnSaturation(run: Session, d: Draft) {
-  for (const output of ["overflow", "underflow"]) {
-    const limit = builtin(d, output) ? undefined : limitOf(d, output);
-    if (limit) warnRejected(run, d, limit, output);
-  }
-}
 const hasWideMember = (v: RdlValue, width: bigint) =>
   v.kind === "enumType" && v.members.some((m) => exceeds(m.value, width));
 const writeEnables = ["intr", "counter", "sticky", "stickybit", "we", "wel"];
 const drivesWrites = (d: Draft) => writeEnables.some((name) => enabled(value(d, name)));
+/** Finds the combinations that Table 12 of the specification calls an error (9.4.1). */
+function access(run: Session, d: Draft, sw: string, hw: string) {
+  if (readable.has(sw) || readable.has(hw)) {
+    if (hw === "w" && writable.has(sw) && !drivesWrites(d))
+      run.warn(
+        "field.access",
+        "Hardware writes without a write enable replace every software write.",
+        d.syntax,
+      );
+    return;
+  }
+  const message = `Nothing can read a field with sw=${sw} and hw=${hw}.`;
+  // `systemrdl-compiler` accepts the others, because a property of another field can refer to one.
+  if (hasAccessOfMemory(d)) return;
+  if (sw === "na" || (sw === "w" && hw === "w"))
+    run.report("field.unread", message, d.syntax.range);
+  else run.warn("field.access", message, d.syntax);
+}
 function field(run: Session, d: Draft) {
   const sw = member(d, "sw"),
     hw = member(d, "hw"),
@@ -130,8 +133,6 @@ function field(run: Session, d: Draft) {
     if ((enabled(value(d, "swwe")) || enabled(value(d, "swwel"))) && !canWrite)
       run.report("field.write-access", "swwe and swwel require software write access.", range);
   }
-  if (d.otherStickiness) warnStickiness(run, d, d.otherStickiness);
-  warnSaturation(run, d);
   if (touches(d, counterLimits))
     for (const name of counterLimits)
       if (exceeds(int(d, name), width))
@@ -147,12 +148,10 @@ function field(run: Session, d: Draft) {
     run.report("enum.width", "Encoded values exceed field width.", range);
   if (flag(d, "singlepulse") && (width !== 1n || int(d, "reset", -1n) !== 0n))
     run.report("field.singlepulse", "singlepulse requires a one-bit field with reset zero.", range);
-  if (hw === "w" && canWrite && !drivesWrites(d))
-    run.warn(
-      "field.access",
-      "Hardware writes without a write enable replace every software write.",
-      d.syntax,
-    );
+  for (const [name, kind] of userEffects)
+    if (effects && !d.external && member(d, name) === kind)
+      run.report("property.external", `${name}=${kind} requires an external register.`, range);
+  access(run, d, sw, hw);
 }
 const differences = new Set("desc name onread onwrite rclr rset sw woclr woset".split(" "));
 const compared = Object.keys(builtinProperties).filter(
@@ -205,7 +204,7 @@ function alias(run: Session, d: Draft) {
 function bridges(run: Session) {
   const shared = new Map<Draft["declaration"], Set<Draft>>();
   for (const d of run.paths.values()) {
-    if (d.kind === "addrmap" && flag(d, "bridge")) {
+    if (d.present && d.kind === "addrmap" && flag(d, "bridge")) {
       run.crosses = true;
       const views = d.children.filter((c) => c.kind !== "signal" && c.present);
       if (d.parent || views.length < 2 || views.some((c) => c.kind !== "addrmap"))
@@ -238,6 +237,9 @@ export function validate(run: Session) {
     run.part = d.part;
     properties(run, d);
     if (d.kind === "field") field(run, d);
+    if (d.kind === "reg" && flag(d, "errextbus") && !d.external)
+      run.report("property.external", "errextbus requires an external register.", d.syntax.range);
+    warnRefusals(run, d);
     if (d.alias) alias(run, d);
   }
   run.part = run.self;

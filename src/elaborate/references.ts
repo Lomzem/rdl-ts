@@ -21,6 +21,8 @@ const limits = new Map([
   ["overflow", "incrsaturate"],
   ["underflow", "decrsaturate"],
 ]);
+/** Whether a signal has a formal active state (8.2.1). */
+export const hasLevel = (signal: Draft) => flag(signal, "activehigh") || flag(signal, "activelow");
 /** The name of the property that keeps a counter from ever setting an output. */
 export function limitOf(d: Draft, output: string) {
   return synonymsOf(limits.get(output) ?? "").find((name) => enabled(value(d, name)));
@@ -112,6 +114,13 @@ export function checkReference(
       "property.tool-dependent",
       `systemrdl-compiler rejects a reference to '${v.property}' of a field with '${limit}'.`,
       d.syntax,
+    );
+  // One warning for the signal is enough, although many fields can use it.
+  if (name === "resetsignal" && !hasLevel(target) && !flag(target, "field_reset"))
+    run.warn(
+      "property.tool-dependent",
+      `systemrdl-compiler rejects '${target.name}' in 'resetsignal', because it has no 'activehigh' or 'activelow'.`,
+      target.syntax,
     );
   if (!run.udps.has(name)) hardwareReference(run, d, target, name, v);
   if (componentKinds.has(expected) && target.kind !== expected)
