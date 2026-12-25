@@ -33,7 +33,6 @@ const owner = (type: string, initial?: string): ExternalProperty => ({
   type,
   components: ["reg"],
   default: initial,
-  origin: "editor",
 });
 const declare = (property: ExternalProperty, documentId = "main") =>
   ({ kind: "declareProperty", documentId, property }) as const;

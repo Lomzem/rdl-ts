@@ -6,10 +6,10 @@ import {
   apply,
   prepare,
   parseDocument,
-  parseExpression,
   walkSyntax,
   type ProjectInput,
 } from "../../src/index.js";
+import { parseExpression } from "../../src/syntax/index.js";
 import type { Result } from "../../src/source/index.js";
 function unwrap<T>(r: Result<T, unknown>) {
   if (!r.ok) throw new Error("Expected success");
@@ -100,9 +100,7 @@ test("compile accepts nested includes, macros, external properties and parameter
     parameters: { COUNT: "2" },
     includes: { a: '`include "b"\n', b: "reg Word {regwidth=`WIDTH; tag; field {} data;};" },
     macros: { WIDTH: "64" },
-    externalProperties: [
-      { name: "tag", type: "string", components: ["reg"], origin: "test", default: '"ok"' },
-    ],
+    externalProperties: [{ name: "tag", type: "string", components: ["reg"], default: '"ok"' }],
   });
   expect(a.diagnostics).toEqual([]);
   expect(a.status === "valid" && a.map.find("top.items[1]")).toMatchObject({
@@ -141,7 +139,7 @@ test("malformed runtime values cannot masquerade as limits, maps, or property co
     { configurations: [{ ...config, parameters: null }] },
     { limits: [] },
     { limits: null },
-    { externalProperties: [{ name: "x", type: "string", origin: "x", components: ["bad"] }] },
+    { externalProperties: [{ name: "x", type: "string", components: ["bad"] }] },
   ]) {
     const r: unknown = Reflect.apply(open, undefined, [{ ...input, ...malformed }]);
     expect(r).toMatchObject({ error: { code: "invalid-input" } });

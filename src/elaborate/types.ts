@@ -26,7 +26,6 @@ export interface ExternalProperty {
   readonly components: readonly (ComponentKind | "all" | "constraint")[];
   readonly default?: string;
   readonly constraint?: "componentwidth";
-  readonly origin: string;
 }
 export interface ElaborateInput {
   readonly files: readonly SourceFile[];

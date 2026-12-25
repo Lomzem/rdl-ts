@@ -6,8 +6,6 @@ import {
   apply,
   walkSyntax,
   literal,
-  evaluateExpression,
-  parseExpression,
   type Project,
   type Result,
   type SyntaxNode,
@@ -16,6 +14,8 @@ import {
   type ExternalProperty,
   type Instance,
 } from "../../src/index.js";
+import { evaluateExpression } from "../../src/values/index.js";
+import { parseExpression } from "../../src/syntax/index.js";
 function unwrap<T>(r: Result<T, unknown>) {
   if (!r.ok) throw Error(JSON.stringify(r.error));
   return r.value;
@@ -437,7 +437,6 @@ test("malformed nested input, recursive specs, positional arguments, and UDP inj
     name: "p",
     type: "longint unsigned",
     components: ["field"],
-    origin: "test",
     default: "1",
   };
   const bad: unknown[] = [
@@ -585,7 +584,6 @@ test("UDP edits preserve order, spacing and comments while adding defaults", () 
     name: "note",
     type: "longint unsigned",
     components: ["field"],
-    origin: "editor",
   } as const;
   const next = save(p, [{ kind: "editPropertyDeclaration", target: target(p, "note"), property }]);
   expect(text(next)).toBe(original.replace("type = bit", "type = longint unsigned"));
@@ -649,7 +647,6 @@ test("declaring a property preserves the existing file and emits a parsed declar
           type: "string",
           components: ["reg", "field"],
           default: '"new"',
-          origin: "editor",
         },
       },
     ],
@@ -668,7 +665,6 @@ const group = (type: string, extra: Partial<ExternalProperty> = {}): ExternalPro
   name: "group",
   type,
   components: ["reg"],
-  origin: "editor",
   ...extra,
 });
 test("one edit replaces a property and sets the new one on bodies and instances", () => {

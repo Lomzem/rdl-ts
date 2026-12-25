@@ -98,11 +98,11 @@ class Expansion {
   length = 0;
   callDepth = 0;
   repeating = false;
-  report: Report = (code, message, range, related, severity = "error") => {
+  report: Report = (code, message, range, severity = "error") => {
     if (this.budget.exhausted) return;
     const phase =
       code === "expansion-limit" || code === "include-depth" ? "resource" : "preprocess";
-    this.diagnostics.push({ code, message, range, related, severity, phase });
+    this.diagnostics.push({ code, message, range, severity, phase });
     this.spend(Math.max(COST.error, message.length), range);
   };
   /** Reports one limit. After that, nothing is read, written or reported. */

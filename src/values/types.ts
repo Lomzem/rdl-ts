@@ -11,13 +11,14 @@ export interface IntegerValue {
   readonly kind: "integer";
   readonly value: bigint;
   readonly width?: number;
-  /** Present if the source asks for 64 bits, which a number without a size also has. */
+  /** @internal Present if the source asks for 64 bits, which a number without a size also has. */
   readonly sized?: true;
 }
 export interface EnumMemberValue {
   readonly name: string;
   readonly value: bigint;
   readonly width?: number;
+  /** @internal */
   readonly sized?: true;
 }
 export interface EnumValue {
@@ -26,6 +27,7 @@ export interface EnumValue {
   readonly memberName: string;
   readonly value: bigint;
   readonly width?: number;
+  /** @internal */
   readonly sized?: true;
 }
 export interface EnumTypeValue {

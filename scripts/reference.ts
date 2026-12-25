@@ -19,7 +19,7 @@ function edited(text: string) {
     {
       kind: "declareProperty",
       documentId: opened.value.documents[0].id,
-      property: { name: "owner", type: "string[]", components: ["reg"], origin: "editor" },
+      property: { name: "owner", type: "string[]", components: ["reg"] },
     },
     {
       kind: "setInstanceProperty",

@@ -1,14 +1,14 @@
 import { err } from "../source/index.js";
 import type { AddressableInstance, RegisterMap } from "../map/index.js";
 export interface ExportError {
-  readonly code: "export.incomplete-map" | "export.range";
+  readonly code: string;
   readonly message: string;
 }
 export const incomplete = () =>
   err({
     code: "export.incomplete-map",
     message: "Export requires a complete register map.",
-  } as const);
+  });
 export const hex = (n: bigint) => "0x" + n.toString(16);
 export function sorted(map: RegisterMap) {
   const items: AddressableInstance[] = [];

@@ -5,11 +5,11 @@ import {
   compile,
   openSource,
   parseDocument,
-  parseExpression,
   type SyntaxNode,
   type ExpressionNode,
   type SourceRange,
 } from "../../src/index.js";
+import { parseExpression } from "../../src/syntax/index.js";
 
 const tokens = fc.constantFrom(
   "addrmap top {",

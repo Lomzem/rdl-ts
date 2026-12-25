@@ -1,13 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import assert from "node:assert/strict";
 import { validateGrammar } from "../../src/syntax/index.js";
-import {
-  parseDocument,
-  tokenizeExpression,
-  parseExpression,
-  walkSyntax,
-  type SyntaxNode,
-} from "../../src/index.js";
+import { parseDocument, walkSyntax, type SyntaxNode } from "../../src/index.js";
+import { tokenizeExpression, parseExpression } from "../../src/syntax/index.js";
 function flatten(nodes: readonly SyntaxNode[]) {
   return [...walkSyntax(nodes)];
 }

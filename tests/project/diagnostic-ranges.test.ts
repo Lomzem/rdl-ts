@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import * as fc from "fast-check";
-import { compile, parseDocument, parseExpression, type Diagnostic } from "../../src/index.js";
+import { compile, parseDocument, type Diagnostic } from "../../src/index.js";
+import { parseExpression } from "../../src/syntax/index.js";
 
 const FIXTURES = new URL("../fixtures/", import.meta.url);
 const LIBRARY =

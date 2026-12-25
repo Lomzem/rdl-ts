@@ -93,7 +93,7 @@ test("UDP applicability width constraints and external duplicates", () => {
   const report = analyze(
     "property p {type=boolean;component=field;}; addrmap top {reg {field {} f;} ctrl;};",
     {
-      externalProperties: [{ name: "p", type: "boolean", components: ["field"], origin: "caller" }],
+      externalProperties: [{ name: "p", type: "boolean", components: ["field"] }],
     },
   );
   expect(report.diagnostics.some((d) => d.code === "udp.duplicate")).toBe(true);

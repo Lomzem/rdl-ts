@@ -2,13 +2,16 @@ import type { SourceRange } from "./text.js";
 import type { SourceProvenance } from "./provenance.js";
 export type ComponentKind = "addrmap" | "regfile" | "reg" | "field" | "mem" | "signal";
 export interface Diagnostic {
-  readonly provenance?: SourceProvenance;
   readonly code: string;
   readonly severity: DiagnosticSeverity;
   readonly phase: "syntax" | "preprocess" | "semantic" | "resource";
   readonly message: string;
   readonly range?: SourceRange;
-  readonly related?: readonly SourceRange[];
+  /**
+   * More about `range` in a source with macros or includes: if a macro made the text, the calls and
+   * includes that lead to it, and the place after `` `line ``. In other sources it repeats `range`.
+   */
+  readonly provenance?: SourceProvenance;
   /** The symbol that the parser expected at the start of `range`, such as `;`. */
   readonly expected?: string;
   /**
@@ -17,7 +20,7 @@ export interface Diagnostic {
    */
   readonly cause?: SourceRange;
 }
-export type DiagnosticSeverity = "error" | "warning" | "info";
+export type DiagnosticSeverity = "error" | "warning";
 export interface CoverageGap {
   readonly code: string;
   readonly message: string;

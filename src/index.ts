@@ -12,7 +12,7 @@ export type {
   Limits,
 } from "./source/index.js";
 export type { SourceFile, IncludeBinding } from "./preprocess/index.js";
-export { walkSyntax, parseDocument, parseExpression, tokenizeExpression } from "./syntax/index.js";
+export { walkSyntax, parseDocument } from "./syntax/index.js";
 export type {
   ArgumentSyntax,
   AssignmentNode,
@@ -37,8 +37,6 @@ export type {
   UnaryOperator,
   UnknownNode,
 } from "./syntax/index.js";
-export { evaluateExpression } from "./values/index.js";
-export type { ExpressionContext, ExpressionError, Evaluation } from "./values/index.js";
 export { createMap } from "./map/index.js";
 export type {
   AddressableInstance,

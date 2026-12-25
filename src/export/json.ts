@@ -47,7 +47,8 @@ function object(input: object, radix: number): JsonObject {
   const out = nullRecord<JsonValue>();
   const entries: [string, unknown][] = Object.entries(input);
   for (const [k, v] of entries.sort(([a], [b]) => compare(a, b)))
-    if (v !== undefined) out[k] = json(v, radix);
+    // A value has `sized: true` only for the library itself. A property with that name is an object.
+    if (v !== undefined && !(k === "sized" && v === true)) out[k] = json(v, radix);
   return out;
 }
 function json(v: unknown, radix: number): JsonValue {

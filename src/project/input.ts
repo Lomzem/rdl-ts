@@ -73,7 +73,6 @@ function validProperty(p: ExternalProperty) {
     p.name &&
     typeof p.type === "string" &&
     p.type &&
-    typeof p.origin === "string" &&
     list(p.components) &&
     p.components.length &&
     p.components.every((k) =>
@@ -137,11 +136,10 @@ export function capture(input: ProjectInput): Result<ProjectInput, InputError> {
       })),
       limits: { ...input.limits },
       externalProperties: (input.externalProperties ?? []).map(
-        ({ name, type, components, origin, constraint, default: initial }) => ({
+        ({ name, type, components, constraint, default: initial }) => ({
           name,
           type,
           components: [...components],
-          origin,
           constraint,
           default: initial,
         }),
