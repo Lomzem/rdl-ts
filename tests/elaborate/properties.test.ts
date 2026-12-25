@@ -35,8 +35,9 @@ function design(items: Spec[], valid: boolean) {
     declarations += `reg ${type} {regwidth=${size * 8};field {sw=${sw};} data;};\n`;
     const array = count === 1 ? "" : `[${count}]`;
     const aligned = item.offset === null;
+    const boundary = Math.max(size, alignment);
     const start = aligned
-      ? Math.ceil(previous / alignment) * alignment
+      ? Math.ceil(previous / boundary) * boundary
       : (item.offset ?? 0) + (valid ? end : 0);
     const step = count === 1 ? "" : " += " + stride;
     const placement = aligned ? step + " %= " + alignment : "@ " + start + step;

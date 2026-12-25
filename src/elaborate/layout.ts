@@ -171,7 +171,7 @@ function container(run: Session, d: Draft, mode: string, alignment: bigint) {
     if (requested !== undefined) {
       if (!power(requested))
         run.report("layout.alignment", "Expected a power of two.", syntax.range);
-      else align = requested;
+      else if (requested > align) align = requested;
     }
     const implicit = align > 0n ? ((next + align - 1n) / align) * align : next;
     child.address = numberOf(run, d.scope, syntax.address) ?? (bridge ? 0n : implicit);
