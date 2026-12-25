@@ -164,8 +164,11 @@ function auditUninstantiated(
   if (node.targetAst) {
     let base = node.targetAst;
     while (base.kind === "select" || base.kind === "index") base = base.base;
-    const first = base.kind === "identifier" && s.name(base.name)?.instance;
-    if (first && !run.before(identifier(first), node.range))
+    if (base.kind !== "identifier") return;
+    const first = s.name(base.name)?.instance;
+    if (!first)
+      run.unknown("reference.missing", "dynamic target", String(node.target), node.targetRange);
+    else if (!run.before(identifier(first), node.range))
       run.report(
         "dynamic.order",
         "Dynamic assignment precedes '" + first.name + "'.",

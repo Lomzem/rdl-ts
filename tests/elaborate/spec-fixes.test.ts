@@ -321,6 +321,17 @@ test("unused components still respect parameter scope and dynamic target order",
     "regfile Unused #(longint N) {enum E {a=N;};reg {regwidth=N;field {encode=E;reset=E::a;} f;} x;};";
   expect(codes(nested + top())).toEqual([]);
 });
+test("a component without an instance has no dynamic assignment to an instance that it lacks", () => {
+  const messages = (body: string) =>
+    compile(`regfile Unused {reg {field {} f;} a, b[2];${body}};${top(word)}`, {
+      top: "top",
+    }).diagnostics.map(({ code, message }) => `${code} ${message}`);
+  expect(messages('a.f->desc="x";b[1].f->desc="x";')).toEqual([]);
+  expect(messages('c.f->desc="x";c->desc="x";')).toEqual([
+    "reference.missing Unknown dynamic target 'c.f'.",
+    "reference.missing Unknown dynamic target 'c'.",
+  ]);
+});
 test("a parameter cannot include an instance inside an array", () => {
   expect(codes("signal {} pin;addrmap top #(ref pins[]='{pin}){" + word + "};")).toContain(
     "parameter.reference",
