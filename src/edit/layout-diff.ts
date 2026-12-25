@@ -60,15 +60,17 @@ export function compare(
   }
   function siblings(previous: readonly Instance[], current: readonly Instance[]) {
     const unmatched = new Set(current);
+    // An analysis that reuses another one keeps the instances that did not change.
+    const changed = previous.filter((i) => !unmatched.delete(i));
     const byLocation = new Map<string, Map<string, Instance>>();
-    for (const i of current) {
+    for (const i of unmatched) {
       const range = after.source(i)?.range;
       if (!range) continue;
       const key = locate(i, range);
       const names = byLocation.get(key) ?? new Map<string, Instance>();
       byLocation.set(key, names.set(i.name, i));
     }
-    for (const a of previous) {
+    for (const a of changed) {
       const matches = byLocation.get(moved(before, a) ?? "");
       const b = matches?.size === 1 ? [...matches.values()][0] : matches?.get(a.name);
       if (!b || !unmatched.delete(b)) {
