@@ -90,7 +90,15 @@ describe("independent SystemRDL conformance fixtures", () => {
     expect(errors(report)).toEqual([]);
   });
   test("5.2.2.1 rejects a mask whose width differs from the field", () => {
-    for (const mask of ["4'h1", "64'h1", "1+64'h1", "true?1:64'h1", "{2{32'h0}}", "64'(1)"])
+    for (const mask of [
+      "4'h1",
+      "64'h1",
+      "64'h1+1",
+      "1+64'h1",
+      "true?1:64'h1",
+      "{2{32'h0}}",
+      "64'(1)",
+    ])
       rejects(`addrmap top {reg {field {donttest=${mask};} data[8];} ctrl;};`, "field.maskwidth");
   });
   test("5.2.2.1 accepts a mask without a size if the field can hold it", () => {
@@ -406,6 +414,10 @@ describe("independent SystemRDL conformance fixtures", () => {
       place("address", "offset of 'b'", "0x14", "0x20", " 3 later components shift with it."),
       place("address", "offset of 'f'", "0x2c", "0x3c", " 1 later component shifts with it."),
     ]);
+    const absent = "reg {ispresent=false;field {} f;} x;";
+    expect(warnings(`T a[2] += 16;T b;${absent}T c;`)).toEqual([
+      place("address", "offset of 'b'", "0x14", "0x20", " 1 later component shifts with it."),
+    ]);
     expect(warnings("T a[2] += 16;T b %= 32;")).toEqual([]);
     expect(warnings("regfile {T a @0x20;T b @0;} block;T c;")).toEqual([]);
     expect(warnings("regfile {T a[2] += 16;} block[2];")).toEqual([
@@ -421,7 +433,11 @@ describe("independent SystemRDL conformance fixtures", () => {
     expect(warnings("reg {field {} a[0:3];} x;reg {field {} b[3:3];field {} c;} y;")).toEqual([
       place("field", "position of 'c'", "[2:2]", "[4:4]"),
     ]);
-    expect(warnings("lsb0=false;reg {field {} a[0:3];} x;T y;")).toEqual([]);
+    const first = "reg {field {} a[0:3];} x;";
+    expect(warnings(`${first}reg {field {ispresent=false;} b;field {} c;} y;`)).toEqual([
+      place("field", "position of 'c'", "[30:30]", "[1:1]"),
+    ]);
+    expect(warnings(`lsb0=false;${first}T y;`)).toEqual([]);
   });
   test("13.4 a nested address map has its own bit order", () => {
     const report = analyze("reg T {field {} f;};addrmap top {msb0;T a;addrmap {T b;} inner;};");
@@ -715,16 +731,25 @@ test.each([
   ["a dimension", "Q a[100000'd1 << 99999];", "layout.range"],
   ["an array", `Q a${"[2]".repeat(1_000)};`, "address.range"],
   ["the end of a component", "Q a @0xffff_ffff_ffff_fff0;Q b[8];", "address.range"],
+  [
+    "the end of an absent component",
+    "reg {ispresent=false;field {} f;} a[2] @0xffff_ffff_ffff_fffc;Q b;",
+    "address.range",
+  ],
   ["a memory", "external mem {memwidth=0x8000_0000_0000_0000;mementries=64;} a;", "address.range"],
 ])("reports %s that needs more than 64 bits, with a short message", (_, body, code) => {
   const { diagnostics } = analyze(`reg Q {field {} f;};addrmap top {${body}};`);
   expect(diagnostics.map((d) => d.code)).toEqual([code]);
   expect(diagnostics[0]?.message.length).toBeLessThan(100);
 });
-test("accepts a component that ends at the last 64-bit address", () => {
-  const report = analyze("reg Q {field {} f;};addrmap top {Q a @0xffff_ffff_ffff_fffc;};");
-  expect(find(report, "top")).toMatchObject({ size: 1n << 64n });
-});
+test.each(["Q a @0xffff_ffff_ffff_fffc;", "external mem {memwidth=64;mementries=1 << 61;} a;"])(
+  "accepts a component that ends at the last 64-bit address: %s",
+  (body) => {
+    const report = analyze(`reg Q {field {} f;};addrmap top {${body}};`);
+    expect(errors(report)).toEqual([]);
+    expect(find(report, "top")).toMatchObject({ size: 1n << 64n });
+  },
+);
 test("a tool difference above 64 bits has a short message", () => {
   const report = analyze(
     "reg Q {field {} f;};addrmap top {regfile {Q a[1] += (1 << 63);} x[1 << 50];Q b;};",

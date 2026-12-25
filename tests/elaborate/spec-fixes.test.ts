@@ -99,6 +99,14 @@ test("longint cast, anonymous reuse, derived widths and unbound properties", () 
   expect(second?.properties.tag).toBeUndefined();
   expect(Object.getPrototypeOf(second?.properties ?? {})).toBeNull();
 });
+test("all fields share one value for an enumeration, whatever its length", () => {
+  const { map } = valid(
+    `enum E {A=0;};${top("reg {field {encode=E;} f;field {encode=E;} g;} c;")}`,
+  );
+  const [f, g] = ["f", "g"].map((name) => map.find("top.c." + name)?.properties.encode);
+  if (f?.state !== "known" || g?.state !== "known") throw new Error("Expected known values");
+  expect(f.value).toBe(g.value);
+});
 test("struct defaults and declared member visibility", () => {
   const { map } = valid(
     "struct S {accesstype access;addressingtype mode;};addrmap top #(S P=S'{}){addressing=P.mode;" +
@@ -306,12 +314,13 @@ const originsOf = (body: string, names: readonly string[]) => {
 test.each([
   ["an inner default", "default rclr;reg {default rset;field {} f;} r0;", ["rset"]],
   ["an outer dynamic assignment", "reg {field {} f;f->rclr;} r0;r0.f->rset;", ["rset"]],
+  ["a dynamic assignment", "reg {default rclr;field {} f;f->rset;} r0;", ["rset"]],
   [
     "a default of a property with another name",
     "default woclr;reg {default onwrite=wzs;field {} f;} r0;",
     ["onwrite"],
   ],
-])("%s replaces the exclusive property of another body", (_, body, expected) => {
+])("%s replaces an exclusive property", (_, body, expected) => {
   expect(originsOf(body, ["rclr", "rset", "onread", "woclr", "woset", "onwrite"])).toEqual(
     expected,
   );
@@ -323,7 +332,7 @@ test.each([
   "reg {field {rclr;rset;} f;f->onread=ruser;} r0;",
   "reg {field {rclr;rset=false;} f;} r0;",
   "reg {field {rclr;rset;ispresent=false;} f;field {} g;} r0;",
-  "reg {field {nonsticky intr;sticky=false;} f;} r0;",
+  "reg {field {nonsticky intr;sticky;} f;} r0;",
   `field unused {rclr;rset=false;};${word}`,
   `reg unused {field {} f;f->rclr;f->rset;};${word}`,
 ])("two exclusive properties in one body are an error: %s", (body) => {
@@ -366,7 +375,7 @@ test.each([
   ["default nonsticky intr;", "sticky;", false],
   ["default stickybit;", "nonsticky intr;", false],
   ["default stickybit;", "sticky;", false],
-])("%s is replaced by a later %s", (initial, own, stickybit) => {
+])("%s and then %s make stickybit %p", (initial, own, stickybit) => {
   const { map } = valid(top(`${initial}reg {field {hw=w;${own}} f;} r0;`));
   const { properties } = map.find("top.r0.f") ?? {};
   expect(properties?.stickybit).toMatchObject({ value: { value: stickybit } });
@@ -390,6 +399,16 @@ test.each([
     "reg {field {} f;} a[2]+=16;reg {ispresent=false;field {} f;} b;",
   ],
   ["a bit order", "reg {field {} f[0:3];} a;reg {ispresent=false;field {} f;} b;"],
+  [
+    "two reset signals",
+    "regfile {ispresent=false;signal {field_reset;} s;signal {field_reset;} t;reg {field {} f;} a;} g;reg {field {} f;} b;",
+  ],
+  [
+    "a memory without present registers",
+    "external mem {memwidth=8;mementries=4;reg {ispresent=false;regwidth=8;field {} f;} a;} m;",
+  ],
+  ["an alignment", "reg {ispresent=false;field {} f;} a %=3;reg {field {} f;} b;"],
+  ["a wide access", "reg {ispresent=false;accesswidth=64;field {} f;} a;reg {field {} f;} b;"],
 ])("an absent component causes no diagnostic for %s", (_, body) => {
   valid(top(body));
 });
@@ -409,10 +428,26 @@ test.each([
   ["an enumerator", "enum G {C=E::B;};reg {field {encode=G;} f[4];} c;"],
   ["a condition", "reg {field {} f[E::B ? 2 : 1];} c;"],
   ["a repetition", "reg {field {reset={E::B{1'b0}};} f[8];} c;"],
+  ["an operand of &&", "reg {field {} f[(E::A && true) ? 2 : 1];} c;"],
+  [
+    "an array index",
+    "reg T #(longint unsigned N[]='{1,1,1,1,1,1,1,1,2}) {field {} f[N[E::B]];};T c;",
+  ],
 ])("an enumerator as %s is a number, with a warning", (_, body) => {
   const report = compile("enum E {A=0;B=8;};" + top(body));
   expect(report.status).toBe("valid");
   expect(report.diagnostics).toMatchObject([{ code: "property.enum", severity: "warning" }]);
+});
+test("a cast keeps the width of an enumerator", () => {
+  const { map } = valid(
+    "enum E {A=4'h3;};" + top("reg {field {reset={4'h1,bit'(E::A)};} f[8];} c;"),
+  );
+  expect(map.find("top.c.f")).toMatchObject({ reset: 0x13n });
+});
+test("an escaped reserved word in an expression is a reference to its field", () => {
+  const text = top("reg {field {} \\rw;field {sw=rw;next=\\rw;} f;} c;");
+  const { references } = valid(text);
+  expect(references).toMatchObject([{ name: "rw", range: { start: text.lastIndexOf("\\rw") } }]);
 });
 test("10.1 a read-only field can overlap a field that software writes once", () => {
   valid(top("reg {field {sw=r;hw=w;} a[3:0];field {sw=w1;hw=r;} b[3:0];} ctrl;"));

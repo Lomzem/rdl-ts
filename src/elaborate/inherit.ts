@@ -18,7 +18,7 @@ function resetSignal(d: Draft, signals: Signals) {
 function collect(run: Session, marker: string) {
   const signals: Signals = new Map();
   for (const d of run.paths.values()) {
-    if (d.kind !== "signal" || !flag(d, marker) || !flag(d, "ispresent")) continue;
+    if (d.kind !== "signal" || !flag(d, marker) || !d.present) continue;
     if (signals.has(d.parent))
       run.report("signal.reset-duplicate", `Duplicate ${marker} in one body.`, d.syntax.range);
     signals.set(d.parent, d);
@@ -26,10 +26,11 @@ function collect(run: Session, marker: string) {
   return signals;
 }
 export function inherit(run: Session) {
+  for (const d of run.paths.values())
+    d.present = flag(d, "ispresent") && d.parent?.present !== false;
   const signals = collect(run, "field_reset");
   collect(run, "cpuif_reset");
   for (const d of run.paths.values()) {
-    d.present = flag(d, "ispresent") && d.parent?.present !== false;
     if (d.kind === "signal" && !flag(d, "async") && !flag(d, "sync"))
       setProperty(d, "sync", derivedTrue);
     if (d.kind !== "field") continue;

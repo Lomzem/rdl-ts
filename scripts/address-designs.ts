@@ -4,6 +4,27 @@ export function* addressDesigns(count: number) {
   for (let seed = 1; seed <= count; seed++)
     yield { name: `addresses-${seed}`, text: new Design(seed).text() };
 }
+const LAST = 2n ** 64n;
+/**
+ * Random designs with present and absent registers around the last 64-bit address. `fits` is false
+ * if one of them needs a larger address, which the reference compiler accepts.
+ */
+export function* edgeDesigns(count: number) {
+  for (let seed = 1; seed <= count; seed++) {
+    const random = new Random(seed);
+    let end = LAST - 4n * BigInt(1 + random.below(8)),
+      place = ` @${end}`,
+      body = "reg {field {} f;} first;";
+    for (let i = 1 + random.below(3); i; i--) {
+      const elements = random.below(4),
+        absent = random.chance(2) ? "ispresent=false;" : "";
+      body += `reg {${absent}field {} f;} i${i}${elements ? `[${elements}]` : ""}${place};`;
+      end += 4n * BigInt(elements || 1);
+      place = "";
+    }
+    yield { name: `edge-${seed}`, text: `addrmap top {${body}};`, fits: end <= LAST };
+  }
+}
 type Group = "addrmap" | "regfile" | "mem";
 /** Larger than any body of this depth, so that explicit addresses never collide. */
 const room = (depth: number) => 2 ** (10 + 10 * depth);

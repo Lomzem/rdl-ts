@@ -99,7 +99,7 @@ function registerLayout(run: Session, d: Draft, map: boolean) {
       "Register width must be a power of two of at least eight bits.",
       d.declaration.range,
     );
-  if (!power(access) || access < 8n || access > width)
+  if (!power(access) || access < 8n || (access > width && d.present))
     run.report(
       "register.accesswidth",
       "Access width must be a power of two between eight and the register width.",
@@ -184,15 +184,14 @@ function container(run: Session, d: Draft, mode: string, alignment: bigint) {
     child.occupiedSize = spanOf(child, child.size, child.stride);
     let requested = numberOf(run, d.scope, syntax.alignment);
     if (requested !== undefined && !power(requested)) {
-      run.report("layout.alignment", "Expected a power of two.", syntax.range);
+      if (child.present) run.report("layout.alignment", "Expected a power of two.", syntax.range);
       requested = undefined;
     }
     const address = numberOf(run, d.scope, syntax.address) ?? (bridge ? 0n : undefined);
     const least = requested !== undefined && requested > alignment ? requested : alignment;
     child.address = address ?? align(next, child, child.size, child.occupiedSize, mode, least);
     if (child.address + child.occupiedSize > ADDRESS_LIMIT) {
-      if (child.present)
-        run.report("address.range", "An address needs more than 64 bits.", syntax.range);
+      run.report("address.range", "An address needs more than 64 bits.", syntax.range);
       child.address = 0n;
       child.occupiedSize = 0n;
       continue;
