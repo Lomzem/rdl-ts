@@ -1,10 +1,11 @@
 import { ok } from "../source/index.js";
-import { pathAt, parseDocument, type SyntaxNode, type InstanceNode } from "../syntax/index.js";
+import { parseDocument, type SyntaxNode } from "../syntax/index.js";
 import type { SourceDocument } from "../project/index.js";
-import { failure, sameRange, type Changes, type Outcome } from "./changes.js";
+import { failure, type Changes, type Outcome } from "./changes.js";
 import { assign, override, editDeclaration } from "./properties.js";
 import { rename } from "./rename.js";
-import { insertBeside } from "./insertion.js";
+import { append, insertBeside } from "./insertion.js";
+import { deleteInstance } from "./removal.js";
 import { isPart, removePart, setBitRange, setPart } from "./instance.js";
 import { render } from "./render.js";
 import { declare, use } from "./declare.js";
@@ -49,7 +50,7 @@ function insert(
   const beside = before ?? after;
   use(changes, doc.id, (parent ?? beside)?.range.start ?? doc.text.length, spec);
   if (beside) return insertBeside(changes, doc, lines, { parent, before, after });
-  return changes.insert(doc, lines, parent);
+  return append(changes, doc, lines, parent);
 }
 function slot(node: SyntaxNode, key: Command<"replaceExpression">["slot"]) {
   if (!key || key === "expression") {
@@ -71,28 +72,6 @@ function slot(node: SyntaxNode, key: Command<"replaceExpression">["slot"]) {
     return;
   }
   if (node.kind === "instance" && (key === "lsb" || key === "msb")) return node.bitRange?.[key];
-}
-function deleteInstance(changes: Changes, doc: SourceDocument, node: InstanceNode): Outcome {
-  const path = pathAt(doc, node.range.start),
-    parent = path[path.indexOf(node) - 1];
-  const owner =
-    parent?.kind === "component" && parent.instances.includes(node) ? parent : undefined;
-  const type = node.typeRange;
-  let siblings: readonly SyntaxNode[] = [node];
-  if (owner) siblings = owner.instances;
-  else if (type)
-    siblings = (parent?.children ?? doc.nodes).filter(
-      (n) => n.kind === "instance" && n.typeRange && sameRange(n.typeRange, type),
-    );
-  if (owner?.recovered || siblings.some((n) => n.recovered))
-    return failure("uncertain-target", "Unreliable instance list boundaries.");
-  const index = siblings.indexOf(node);
-  const next = siblings[index + 1],
-    previous = siblings[index - 1];
-  if (next) return changes.add({ ...node.range, end: next.range.start }, "", true);
-  if (previous) return changes.add({ ...node.range, start: previous.range.end }, "", true);
-  const range = owner?.anonymous ? owner.range : node.range;
-  return changes.add(range, "", true);
 }
 function duplicate(changes: Changes, doc: SourceDocument, node: SyntaxNode, name: string): Outcome {
   if ((node.kind !== "component" && node.kind !== "instance") || !node.nameRange)
@@ -126,7 +105,7 @@ export function execute(changes: Changes, c: EditCommand): Outcome {
     case "delete":
       return node.kind === "instance"
         ? deleteInstance(changes, doc, node)
-        : changes.add(node.range, "", true);
+        : changes.removeStatement(node.range);
     case "duplicate":
       return duplicate(changes, doc, node, c.name);
     case "rename":

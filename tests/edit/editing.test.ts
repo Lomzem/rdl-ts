@@ -610,7 +610,7 @@ test.each(["a", "b"])("deleting %s preserves its comma-list sibling", (name) => 
 test("deleting a sole inline instance removes only anonymous declarations and retains comments", () => {
   for (const [body, expected] of [
     ["reg { /* inside */ field {} f; } a;", "/* inside */\n"],
-    ["reg R { field {} f; } a;", "reg R { field {} f; } ;"],
+    ["reg R { field {} f; } a;", "reg R { field {} f; };"],
   ] as const) {
     const original = "// before\naddrmap top { " + body + " }; // after\n";
     const p = project(original);
@@ -732,9 +732,9 @@ test.each(
       ['    name = "x";', []],
       ['\t  name = "x"; \t', []],
       ['    name = "x"; desc = "y";', []],
-      ['    name = "x"; // keep', ["     // keep"]],
-      ['    /* keep */ name = "x";', ["    /* keep */ "]],
-      ['    name = "x"; reg { field {} f; } b;', ["     reg { field {} f; } b;"]],
+      ['    name = "x"; // keep', ["    // keep"]],
+      ['    /* keep */ name = "x";', ["    /* keep */"]],
+      ['    name = "x"; reg { field {} f; } b;', ["    reg { field {} f; } b;"]],
       ["    name =", '        "x";', []],
     ].map((lines) => ({ eol, before: lines.slice(0, -1), after: lines.at(-1) ?? [] })),
   ),

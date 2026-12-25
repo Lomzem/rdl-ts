@@ -7,7 +7,8 @@ import { execute } from "./commands.js";
 import { partOrder } from "./instance.js";
 import { capture, list, record } from "./validate.js";
 import { checkBindings } from "./rename.js";
-import { placeAssignments } from "./insertion.js";
+import { placeAppended, placeAssignments } from "./insertion.js";
+import { removeInstances } from "./removal.js";
 import { compare } from "./layout-diff.js";
 import type {
   AcceptancePolicy,
@@ -80,6 +81,10 @@ export function prepare(
   if (!usable.ok) return usable;
   const placed = placeAssignments(changes);
   if (!placed.ok) return placed;
+  const appended = placeAppended(changes);
+  if (!appended.ok) return appended;
+  const removed = removeInstances(changes);
+  if (!removed.ok) return removed;
   const edits = changes.finish();
   if (!edits.ok) return edits;
   const files = project

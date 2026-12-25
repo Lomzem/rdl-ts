@@ -34,7 +34,11 @@ function semicolon({ text, comments }: SourceDocument, offset: number) {
   }
 }
 /** The statement of a node. Each instance in a list has a node, without the type and the `;`. */
-function statementOf(doc: SourceDocument, { nodes, start }: Body, node: SyntaxNode): Offsets {
+export function statementOf(
+  doc: SourceDocument,
+  { nodes, start }: Body,
+  node: SyntaxNode,
+): Offsets {
   const { text } = doc;
   const type = node.kind === "instance" ? node.typeRange : undefined;
   if (!type || text[node.range.end - 1] === ";") return node.range;
@@ -71,6 +75,57 @@ function withCommentsAfter(doc: SourceDocument, body: Body, { end }: Pick<Offset
   }
   return /^[ \t]*(?:\r?\n|$)/.test(text.slice(last, body.end)) ? last : end;
 }
+export interface Appended {
+  readonly doc: SourceDocument;
+  readonly parent?: SyntaxNode;
+  /** The lines of each statement. */
+  readonly statements: (readonly string[])[];
+}
+/** Puts a statement at the end of a body or of a document, after those of other commands. */
+export function append(
+  changes: Changes,
+  doc: SourceDocument,
+  lines: readonly string[],
+  parent?: SyntaxNode,
+): Outcome {
+  const known = changes.appended.get(parent ?? doc);
+  if (known) known.statements.push(lines);
+  else changes.appended.set(parent ?? doc, { doc, parent, statements: [lines] });
+  return ok(undefined);
+}
+export function placeAppended(changes: Changes): Outcome {
+  for (const { doc, parent, statements } of changes.appended.values()) {
+    const { id: documentId, text } = doc,
+      end = parent?.bodyRange?.end ?? text.length;
+    const feed = newline(text, end),
+      pad = parent ? indentation(text, parent.range.start) : "",
+      indent = parent ? changes.innerIndentation(doc, parent) : "";
+    const lines = statements.flat().map((line) => indent + line + feed);
+    let start = end;
+    while (/[ \t]/.test(text[start - 1] ?? "")) start--;
+    // Another edit can already have written the last line of the body.
+    const isWritten = changes.edits.some(
+      (edit) => edit.documentId === documentId && edit.end === end && edit.start < end,
+    );
+    const isJoined = !isWritten && start > 0 && text[start - 1] !== "\n";
+    if (isWritten) lines[0] = lines[0]?.slice(pad.length) ?? "";
+    const added = (isJoined ? feed : "") + lines.join("") + pad;
+    const placed = changes.add({ documentId, start: isWritten ? end : start, end }, added);
+    if (!placed.ok) return placed;
+  }
+  return ok(undefined);
+}
+export function insertBefore(
+  changes: Changes,
+  { id: documentId, text }: SourceDocument,
+  statement: readonly string[],
+  offset: number,
+): Outcome {
+  const line = newline(text, offset) + indentation(text, offset),
+    prefix = /\w/.test(text[offset - 1] ?? "") ? newline(text, offset) : "";
+  const added = prefix + statement.join(line) + line;
+  return changes.add({ documentId, start: offset, end: offset }, added);
+}
 /** Puts a statement before or after another one, which keeps the comments that describe it. */
 export function insertBeside(
   changes: Changes,
@@ -88,7 +143,7 @@ export function insertBeside(
   if (!node || (before && after) || !isDirect || !body.nodes.includes(node))
     return failure("invalid-anchor", "Select one direct statement in this body.");
   const statement = statementOf(doc, body, node);
-  if (before) return changes.insert(doc, lines, parent, withCommentsBefore(doc, statement));
+  if (before) return insertBefore(changes, doc, lines, withCommentsBefore(doc, statement));
   const at = withCommentsAfter(doc, body, statement);
   const indent = newline(doc.text, at) + indentation(doc.text, statement.start);
   const text = lines.map((line) => indent + line).join("");

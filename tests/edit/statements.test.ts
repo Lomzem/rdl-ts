@@ -230,3 +230,55 @@ test("a new property can replace the one after which it goes", () => {
   ]);
   expect(text?.replace(/\s+/g, " ")).toBe("reg X { sw = rw; field {} f; };");
 });
+test.each([
+  ["  C a;\n", ["a"], ""],
+  ["  C a; // about a\n", ["a"], "  // about a\n"],
+  ["  // before\n  C a;\n  C b;\n", ["a"], "  // before\n  C b;\n"],
+  ["  C a; C b;\n", ["a"], "  C b;\n"],
+  ["  C a; C b;\n", ["b"], "  C a;\n"],
+  ["  C a; C b; C c;\n", ["b"], "  C a;  C c;\n"],
+  ["  C a; C b;\n", ["a", "b"], ""],
+  ["  reg {\n    field {} f;\n  } a;\n", ["a"], ""],
+  ["  reg R {\n    field {} f;\n  };\n", ["R"], ""],
+  ["  C a, b, c, d;\n", ["a", "b"], "  C c, d;\n"],
+  ["  C a, b, c, d;\n", ["d", "a", "c"], "  C b;\n"],
+  ["  C a, b;\n", ["a", "b"], ""],
+  ["  external C #(.N(2)) a, b;\n", ["b", "a"], ""],
+  ["  reg {field {} f;} a, b;\n", ["a", "b"], ""],
+  [
+    "  reg R #(longint N) {field {} f;} #(.N(2)) a;\n",
+    ["a"],
+    "  reg R #(longint N) {field {} f;};\n",
+  ],
+  ["  reg R {field {} f;} external a, b;\n", ["a", "b"], "  reg R {field {} f;};\n"],
+  ["  external reg R {field {} f;} a;\n", ["a"], "  reg R {field {} f;};\n"],
+])("deletion from %j of %j leaves no rest of a statement", (body, names, rest) => {
+  for (const feed of ["\n", "\r\n"]) {
+    const source = (text: string) =>
+      `addrmap top {\n${text}  reg {field {} f;} last;\n};\n`.replaceAll("\n", feed);
+    const project = opened(source(body));
+    const commands = names.map((name): EditCommand => ({
+      kind: "delete",
+      target: node(project, name),
+    }));
+    expect(edit(project, commands)).toBe(source(rest));
+    expect(edit(project, [...commands, ...commands.slice(0, 1)])).toBe("conflicting-edits");
+  }
+});
+test.each([
+  ["regfile X {\n  };", "regfile X {\n    T a;\n    T b;\n  };"],
+  ["regfile X { };", "regfile X {\n    T a;\n    T b;\n  };"],
+  ["regfile X {\n    T z;\n\n  };", "regfile X {\n    T z;\n\n    T a;\n    T b;\n  };"],
+  ["regfile X { T z; };", "regfile X { T z;\n    T a;\n    T b;\n  };"],
+])("statements at the end of the body %j leave no blanks", (before, after) => {
+  const source = (text: string) => `addrmap top {\n  ${text}\n};\n`;
+  const project = opened(source(before)),
+    parent = node(project, "X");
+  const commands = ["a", "b"].map((name): EditCommand => ({
+    kind: "insertInstance",
+    documentId,
+    parent,
+    instance: instance(name),
+  }));
+  expect(edit(project, commands)).toBe(source(after));
+});

@@ -18,7 +18,8 @@ import type { Place, Project, ReadingOrder, SourceDocument } from "../project/in
 import type { Analysis } from "../map/index.js";
 import type { ExternalProperty } from "../elaborate/index.js";
 import type { TextEdit, EditError } from "./types.js";
-import type { Assignment } from "./insertion.js";
+import type { Appended, Assignment } from "./insertion.js";
+import type { InstanceList } from "./removal.js";
 
 export type Outcome<T = void> = Result<T, EditError>;
 export const failure = (code: string, message: string) => err({ code, message });
@@ -45,8 +46,8 @@ export function newline(text: string, pos: number) {
   const near = after < 0 ? text.lastIndexOf("\n", pos - 1) : after;
   return text[near - 1] === "\r" ? "\r\n" : "\n";
 }
-/** Extends the removals that would leave an empty line, so that they remove the line. */
-function wholeLines(text: string, edits: readonly TextEdit[], removals: ReadonlySet<TextEdit>) {
+/** Extends removals, so that they leave no empty line and no spaces at an end of a line. */
+function trimmed(text: string, edits: readonly TextEdit[], removals: ReadonlySet<TextEdit>) {
   const result: TextEdit[] = [];
   for (let i = 0; i < edits.length;) {
     const group = edits.slice(i, ++i);
@@ -59,16 +60,22 @@ function wholeLines(text: string, edits: readonly TextEdit[], removals: Readonly
     const [first] = group,
       last = group.at(-1);
     if (!first || !last) break;
-    const start = text.lastIndexOf("\n", first.start - 1) + 1,
-      feed = text.indexOf("\n", last.end),
-      end = feed + 1;
-    const alone =
-      removals.has(first) &&
-      feed >= 0 &&
-      !/\S/.test(text.slice(start, first.start) + text.slice(last.end, end)) &&
-      (result.at(-1)?.end ?? 0) <= start &&
-      (edits[i]?.start ?? end) >= end;
-    if (alone) result.push({ ...first, start, end });
+    if (!removals.has(first)) {
+      result.push(...group);
+      continue;
+    }
+    const line = Math.max(text.lastIndexOf("\n", first.start - 1) + 1, result.at(-1)?.end ?? 0),
+      feed = text.indexOf("\n", last.end) + 1,
+      stop = Math.min(feed || text.length, edits[i]?.start ?? Infinity);
+    const before = /[ \t]*$/.exec(text.slice(line, first.start))?.[0].length ?? 0,
+      after = /^[ \t]*\r?/.exec(text.slice(last.end, stop))?.[0].length ?? 0;
+    const start = first.start - before,
+      end = last.end + after;
+    const startsLine = start === 0 || text[start - 1] === "\n",
+      endsLine = end === text.length || end + 1 === feed;
+    if (startsLine && endsLine && stop >= feed) result.push({ ...first, start, end: feed || end });
+    else if (startsLine) result.push({ ...first, end });
+    else if (endsLine) result.push({ ...first, start, end: last.end });
     else result.push(...group);
   }
   return result;
@@ -92,6 +99,10 @@ export class Changes {
   readonly edits: TextEdit[] = [];
   /** The new assignments of each body, whose places depend on each other. */
   readonly added = new Map<SyntaxNode, Assignment[]>();
+  /** The new statements at the end of each body, or of a document. */
+  readonly appended = new Map<SyntaxNode | SourceDocument, Appended>();
+  /** The statement of each instance that a command deletes. */
+  readonly lists = new Map<SyntaxNode, InstanceList>();
   /** One step of indentation in each document. */
   private readonly steps = new Map<string, string>();
   private readonly removals = new Set<TextEdit>();
@@ -186,31 +197,13 @@ export class Changes {
     if (removed.ok && edit?.text === "") this.removals.add(edit);
     return removed;
   }
-  insert(
-    doc: SourceDocument,
-    statement: readonly string[],
-    parent?: SyntaxNode,
-    before?: number,
-  ): Outcome {
-    const pos = before ?? parent?.bodyRange?.end ?? doc.text.length;
-    const endline = newline(doc.text, pos);
-    const pad = parent ? indentation(doc.text, parent.range.start) : "";
-    let indent = parent ? this.innerIndentation(doc, parent) : "";
-    if (before !== undefined) indent = indentation(doc.text, pos);
-    const lines = statement.join(endline + indent);
-    const joins = before === undefined ? /[^\n]/ : /\w/;
-    const prefix = joins.test(doc.text[pos - 1] ?? "") ? endline : "";
-    const formatted =
-      prefix + (before === undefined ? indent + lines + endline + pad : lines + endline + indent);
-    return this.add({ documentId: doc.id, start: pos, end: pos }, formatted);
-  }
   finish(): Outcome<TextEdit[]> {
     const result: TextEdit[] = [];
     for (const doc of this.documents.values()) {
       const sorted = this.edits
         .filter((e) => e.documentId === doc.id)
         .sort((a, b) => a.start - b.start || a.end - b.end);
-      const local = wholeLines(doc.text, sorted, this.removals);
+      const local = trimmed(doc.text, sorted, this.removals);
       let offset = 0,
         text = "";
       for (const e of local) {
