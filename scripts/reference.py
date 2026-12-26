@@ -48,24 +48,37 @@ class Placement(StructuralPlacementListener):
 systemrdl.compiler.StructuralPlacementListener = Placement
 
 apply_local_properties = ComponentVisitor.apply_local_properties
+assign_local_property = ComponentVisitor.visitLocal_property_assignment
 
-def note_and_apply(self):
-    """Notes what the end of a body can name, and which width a register without one gets there."""
-    names = self.compiler.namespace
+def enums_in(names):
+    """What the current place can name."""
     known = {}
     for scope in reversed(names.type_ns_stack):
         for name in scope:
             known.setdefault(name, names.lookup_type(name))
-    self.component.known_enums = " ".join(
+    return " ".join(
         f"{name}:" + ",".join(f"{m.name}={m.value}" for m in type_)
         for name, type_ in known.items() if is_user_enum(type_)
     )
+
+def note_and_assign(self, ctx):
+    """Notes what an `encode` of the component itself can name."""
+    if ctx.encode_prop_assign() is not None and ctx.DEFAULT_kw() is None:
+        self.component.known_enums = enums_in(self.compiler.namespace)
+    assign_local_property(self, ctx)
+
+def note_and_apply(self):
+    """Notes what the end of a body can name, and which width a register without one gets there."""
+    names = self.compiler.namespace
+    if not hasattr(self.component, "known_enums"):
+        self.component.known_enums = enums_in(names)
     names.enter_scope()
     self.component.register_width = names.get_default_properties(Reg).get("regwidth", (None, 32))[1]
     names.exit_scope()
     apply_local_properties(self)
 
 ComponentVisitor.apply_local_properties = note_and_apply
+ComponentVisitor.visitLocal_property_assignment = note_and_assign
 
 def compile_design(source):
     printer = Errors()

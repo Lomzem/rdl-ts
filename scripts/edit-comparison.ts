@@ -33,7 +33,7 @@ function difference(
 /** All that an analysis tells, apart from `references`, which are slow and take no part in reuse. */
 function contentOf(analysis: Analysis) {
   if (analysis.status === "failed") return analysis;
-  const { map, status, diagnostics, topSelection } = analysis;
+  const { map, status, diagnostics, topSelection, enums } = analysis;
   const instances = [...map.walk()].map((instance) => {
     const places: unknown[] = [map.source(instance), map.definition(instance)];
     for (const name in instance.properties) {
@@ -44,7 +44,7 @@ function contentOf(analysis: Analysis) {
     return places;
   });
   const gaps = status === "partial" ? analysis.gaps : [];
-  return { status, diagnostics, topSelection, gaps, roots: map.roots, instances };
+  return { status, diagnostics, topSelection, enums, gaps, roots: map.roots, instances };
 }
 function analyze(project: Project) {
   const result = project.analyze("default");

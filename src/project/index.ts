@@ -119,5 +119,6 @@ export function compile(text: string, options: SourceOptions = {}): Analysis {
     status: "failed",
     diagnostics: [{ ...result.error, severity: "error", phase: "semantic" }],
     gaps: [],
+    enums: [],
   });
 }

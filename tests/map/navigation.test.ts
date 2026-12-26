@@ -230,8 +230,10 @@ function enumsAt(text: string, path: string, previous = text) {
   const { map } = analysis.value,
     field = map.find(path);
   assert(field?.kind === "field");
-  return map.enumsFor(field)?.map(({ definition, source: { range } }) => {
+  return map.enumsFor(field)?.map(({ definition, ...declared }) => {
+    const { range } = declared.source;
     expect(text.slice(range.start, range.end)).toContain(definition.name);
+    expect(analysis.value.enums).toContainEqual(declared);
     return text.slice(range.start, range.end);
   });
 }
@@ -275,6 +277,42 @@ test("the enums of a field do not depend on absent instances and on the names of
     "enum A {a;};",
     "enum First {b;};",
   ]);
+});
+test("the enums of an analysis are those of the whole source", () => {
+  const text = `// enum Comment {a;};
+    \`define MADE(name) enum name {m;}
+    enum E {a; b;}; reg R {field {enum \\Inner {i;};} f; enum E {c;};}; property text {type = string; component = field;};
+    \`ifdef NONE
+    enum Never {n;};
+    \`endif
+    regfile Unused {reg {field {text = "enum Quoted {q;};"; enum Deep {d;};} f;} a; struct S {boolean m;}; enum Last {l;};};
+    \`MADE(Made);
+    addrmap top {R a; enum Mine {m;}; reg {field {encode = Mine; reset = Mine::m;} f;} b;};
+    enum After {z;};`;
+  const names = ["E", "\\Inner", "E", "Deep", "Last", "Made", "Mine", "After"];
+  for (const [source, status] of [
+    [text, "valid"],
+    [text.replace("reset =", "reset"), "partial"],
+    [text.replace("addrmap top", "regfile F"), "failed"],
+  ] as const) {
+    const report = compile(source);
+    expect(report.status).toBe(status);
+    const { enums } = report;
+    expect(enums.map(({ name }) => name)).toEqual(names.map((name) => name.replace("\\", "")));
+    const written = enums.filter(({ source: { generated } }) => !generated);
+    expect(enums.length - written.length).toBe(1);
+    for (const { name, nameRange, source: place } of written) {
+      expect(source.slice(nameRange.start, nameRange.end).replace("\\", "")).toBe(name);
+      expect(source.slice(place.range.start, place.range.end)).toMatch(/^enum [^}]*\};$/);
+    }
+    if (report.status !== "valid") continue;
+    const mine = enums.find(({ name }) => name === "Mine");
+    assert(mine);
+    const uses = report.references.filter(({ name }) => name === "Mine");
+    expect(uses).toHaveLength(2);
+    for (const { definition } of uses) expect(definition).toEqual(mine.nameRange);
+  }
+  expect(compile("addrmap top {reg {field {} f;} a;};").enums).toEqual([]);
 });
 test("a map without a source knows no enums for a field", () => {
   const report = compile("enum E {a;}; addrmap top {reg {field {} f;} a;};");

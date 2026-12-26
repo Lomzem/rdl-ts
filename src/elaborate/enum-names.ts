@@ -1,8 +1,10 @@
-import type { Instance, VisibleEnum } from "../map/index.js";
-import { countLeading, type SourceRange } from "../source/index.js";
+import type { EnumDeclaration, Instance, VisibleEnum } from "../map/index.js";
+import { enumsIn } from "../syntax/index.js";
+import { countLeading, freezeNew, provenanceForRange, type SourceRange } from "../source/index.js";
 import type { Places } from "./places.js";
 import type { Scope } from "./scope.js";
-import { endOf } from "./session.js";
+import type { Source } from "./source.js";
+import { endOf, identifier } from "./session.js";
 import type { Draft } from "./types.js";
 
 /** The types of one body, in the order of the source. A type hides another one of an outer body. */
@@ -22,6 +24,12 @@ interface View {
   readonly body: Body;
   readonly count: number;
 }
+/** The assignment that an edit of `encode` changes. It adds one to a field that has only a default. */
+const ownEncode = ({ declaration: { body } }: Draft) =>
+  body.find(
+    (node) =>
+      node.kind === "assignment" && !node.default && !node.dynamic && node.property === "encode",
+  );
 /** Finds the enums that each field can name. Keeps no draft, because these take much memory. */
 export class EnumNames {
   private readonly bodies = new Map<Scope, Body>();
@@ -51,7 +59,7 @@ export class EnumNames {
       const instance = instances[i];
       if (!instance) continue;
       if (d.kind === "field") {
-        const { scope, use } = d.encodedAt ?? { scope: d.scope };
+        const { scope, use } = d.encodedAt ?? { scope: d.scope, use: ownEncode(d)?.range };
         this.views.set(instance, this.viewOf(scope, use));
       }
       this.visit(d.children, instance.children);
@@ -70,11 +78,16 @@ export class EnumNames {
     if (known) return known;
     const { parent, owner } = scope;
     const types: Type[] = [];
-    for (const [name, { kind, range }] of scope.types()) {
-      const definition = kind === "enum" ? scope.enums.get(name) : undefined;
-      const end = this.places.position(endOf(range)),
-        source = this.places.provenance(range);
-      types.push({ name, end, known: definition && Object.freeze({ definition, source }) });
+    for (const [name, node] of scope.types()) {
+      const definition = node.kind === "enum" ? scope.enums.get(name) : undefined;
+      const known = definition && {
+        name,
+        nameRange: this.places.provenance(identifier(node)).range,
+        source: this.places.provenance(node.range),
+        definition,
+      };
+      const end = this.places.position(endOf(node.range));
+      types.push({ name, end, known: known && freezeNew(known) });
     }
     types.sort((a, b) => a.end - b.end);
     const outer = parent && this.viewOf(parent, owner?.declaration.range);
@@ -82,4 +95,16 @@ export class EnumNames {
     this.bodies.set(scope, body);
     return body;
   }
+}
+/** Every enum of the source, without an elaboration. */
+export function declaredEnums({ units }: Source): readonly EnumDeclaration[] {
+  return freezeNew(
+    units.flatMap(({ expanded: { root, provenance }, outline }) =>
+      enumsIn(outline).map(({ name, nameAt, start, end }) => ({
+        name,
+        nameRange: provenanceForRange(provenance, root, nameAt).range,
+        source: provenanceForRange(provenance, root, { start, end }),
+      })),
+    ),
+  );
 }

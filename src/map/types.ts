@@ -13,11 +13,16 @@ export interface EnumDefinition {
   readonly name: string;
   readonly members: readonly EnumMemberValue[];
 }
-/** An enum that one place of the source can name. */
-export interface VisibleEnum {
-  readonly definition: EnumDefinition;
-  /** Where the source declares the enum, with all its members. */
+export interface EnumDeclaration {
+  readonly name: string;
+  /** Where the declaration has the name. It is the `definition` of each reference to the enum. */
+  readonly nameRange: SourceRange;
+  /** Where the declaration is, with all its members. */
   readonly source: SourceProvenance;
+}
+/** An enum that one place of the source can name. */
+export interface VisibleEnum extends EnumDeclaration {
+  readonly definition: EnumDefinition;
 }
 interface Base {
   readonly name: string;
@@ -104,8 +109,9 @@ export interface RegisterMap extends MapInput {
   /** Where the source sets the effective property of an instance of this map. */
   propertySource(instance: Instance, name: string): SourceProvenance | undefined;
   /**
-   * The enums that `encode` of a field of this map can name, the ones of the innermost body first. The
-   * place that counts is the end of the body of the field, or a dynamic assignment to `encode`.
+   * The enums that `encode` of a field of this map can name, the ones of the innermost body first.
+   * They are those at the assignment in effect, or at the end of the body of the field without an
+   * assignment there or in a body around it. A default does not count.
    */
   enumsFor(field: FieldInstance): readonly VisibleEnum[] | undefined;
   effectiveProperty(instance: Instance, name: string): PropertyValue | undefined;
@@ -124,6 +130,11 @@ export interface TopSelection {
 interface Report {
   readonly diagnostics: readonly Diagnostic[];
   readonly topSelection?: TopSelection;
+  /**
+   * Every enum of the preprocessed source, in its order, also in a type without an instance.
+   * Computed when it is read, without the work that `references` needs.
+   */
+  readonly enums: readonly EnumDeclaration[];
 }
 /** An instance with the place that `systemrdl-compiler` gives it, in the form of the map. */
 export type ToolPlace =

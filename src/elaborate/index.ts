@@ -8,6 +8,7 @@ import {
   type Compiled,
   type Reusable,
 } from "./compile.js";
+import { declaredEnums } from "./enum-names.js";
 import { select } from "./selection.js";
 import { identifier } from "./session.js";
 import { compact, read, type Source } from "./source.js";
@@ -22,17 +23,17 @@ export {
   type PropertyRule,
 } from "./properties.js";
 
-/** A part of an analysis that needs a new elaboration. */
-function lazy<T>(source: Source, compute: () => T) {
+function lazy<T>(compute: () => T) {
   let known: { readonly value: T } | undefined;
-  return () => {
-    if (!known) {
-      known = { value: compute() };
-      compact(source);
-    }
-    return known.value;
-  };
+  return () => (known ??= { value: compute() }).value;
 }
+/** A part of an analysis that needs a new elaboration. */
+const again = <T>(source: Source, compute: () => T) =>
+  lazy(() => {
+    const value = compute();
+    compact(source);
+    return value;
+  });
 /** Apart from `elaborate`, because the result would keep every variable of one function in memory. */
 function publish(input: ElaborateInput, source: Source, compiled: Compiled): Analysis {
   const { roots, places, diagnostics, gaps, selected } = compiled,
@@ -42,16 +43,25 @@ function publish(input: ElaborateInput, source: Source, compiled: Compiled): Ana
       ? deepFreeze({ name: top, definition: places.provenance(identifier(selected)) })
       : undefined;
   const report = { diagnostics, topSelection };
-  if (!roots.length) return Object.freeze({ status: "failed", ...report, gaps });
+  const enums = lazy(() => declaredEnums(source));
+  if (!roots.length)
+    return Object.freeze({
+      status: "failed",
+      ...report,
+      gaps,
+      get enums() {
+        return enums();
+      },
+    });
   const complete = !gaps.length && !diagnostics.some(({ severity }) => severity === "error");
   const map: RegisterMap = adoptMap(
     { complete, roots },
     (range) => places.provenance(range),
     (field) => names().enums.of(field),
   );
-  const names = lazy(source, () => namesIn(input, source, map));
+  const names = again(source, () => namesIn(input, source, map));
   const hasPlaces = diagnostics.some(({ toolDifference }) => toolDifference);
-  const toolPlaces = lazy(source, () => (hasPlaces ? toolPlacesIn(input, source, map) : none));
+  const toolPlaces = again(source, () => (hasPlaces ? toolPlacesIn(input, source, map) : none));
   const common = { map, ...report };
   if (complete)
     return Object.freeze({
@@ -63,6 +73,9 @@ function publish(input: ElaborateInput, source: Source, compiled: Compiled): Ana
       get toolPlaces() {
         return toolPlaces();
       },
+      get enums() {
+        return enums();
+      },
     });
   return Object.freeze({
     ...common,
@@ -73,6 +86,9 @@ function publish(input: ElaborateInput, source: Source, compiled: Compiled): Ana
     },
     get toolPlaces() {
       return toolPlaces();
+    },
+    get enums() {
+      return enums();
     },
   });
 }

@@ -47,6 +47,7 @@ export type {
   Analysis,
   ArrayValue,
   BooleanValue,
+  EnumDeclaration,
   EnumDefinition,
   EnumMemberValue,
   EnumTypeValue,
