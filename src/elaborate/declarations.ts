@@ -24,7 +24,7 @@ import { reportRivals } from "./rivals.js";
 import type { Udp } from "./types.js";
 import { slotOf, type Scope } from "./scope.js";
 import { builtinProperties, isBuiltinPropertyType } from "./properties.js";
-import { checkNames, evaluate, parseOption, enumeration, toNumber } from "./expressions.js";
+import { checkNames, evaluate, parseOption, enumeration } from "./expressions.js";
 import { checkStruct, checkType, convert } from "./structs.js";
 
 function addUdp(run: Session, udp: Udp) {
@@ -202,8 +202,7 @@ function auditUninstantiated(
     run.report("property.component", "Invalid property '" + node.property + "'.", node.range);
   if (!ast || isUnknown(run, s, ast)) return;
   const v = evaluate(run, s, ast, true, rule.type);
-  const known = v && toNumber(run, rule.type, v, node.range);
-  if (known) convert(run, "scope" in rule ? rule.scope : s, rule.type, known, node.range, s);
+  if (v) convert(run, "scope" in rule ? rule.scope : s, rule.type, v, node.range, s);
 }
 /** Checks the names around an instance that no layout and no argument evaluates. */
 function auditInstance(run: Session, s: Scope, node: InstanceNode) {

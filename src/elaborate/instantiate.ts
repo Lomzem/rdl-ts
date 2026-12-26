@@ -5,7 +5,7 @@ import { COST, lookup, type Session } from "./session.js";
 import { typeName } from "./parts.js";
 import { audit, register, instancesOf } from "./declarations.js";
 import { defaults, bind, bindConstants, dynamic } from "./assignments.js";
-import { checkNames, evaluate, parseOption, indexExpression, toNumber } from "./expressions.js";
+import { checkNames, evaluate, parseOption, indexExpression } from "./expressions.js";
 import { builtinProperties } from "./properties.js";
 import { convert } from "./structs.js";
 import type { Draft } from "./types.js";
@@ -49,8 +49,7 @@ function parameters(run: Session, d: Draft, caller: Scope) {
       run.report("parameter.reference", "Parameters cannot contain component references.", range);
       v = undefined;
     }
-    const known = v && toNumber(run, p.type, v, range);
-    d.scope.setParameter(p.name, known && convert(run, d.scope, p.type, known, range, origin));
+    d.scope.setParameter(p.name, v && convert(run, d.scope, p.type, v, range, origin));
   }
 }
 const workOf = ({ parameters, body }: ComponentNode) =>

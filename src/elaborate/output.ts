@@ -5,7 +5,7 @@ import type { Item } from "./allocation.js";
 import type { ItemCopy, KeptItem, Part } from "./parts.js";
 import type { Draft } from "./types.js";
 import type { Default, Scope } from "./scope.js";
-import { evaluate, toNumber } from "./expressions.js";
+import { evaluate } from "./expressions.js";
 import { builtinProperties } from "./properties.js";
 import { convert } from "./structs.js";
 
@@ -125,9 +125,8 @@ function defaultRegWidth(run: Session, { scope }: Draft) {
 }
 function valueOf(run: Session, { node, scope }: Default) {
   const { type = "" } = builtinProperties[node.property] ?? {};
-  const v = evaluate(run, scope, node.expression?.ast),
-    known = v && toNumber(run, type, v);
-  return known && convert(run, scope, type, known, node.range);
+  const v = evaluate(run, scope, node.expression?.ast);
+  return v && convert(run, scope, type, v, node.range);
 }
 type Child = Pick<Draft, "kind">;
 const isContent = ({ kind }: Child) => kind !== "signal";

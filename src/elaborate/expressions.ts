@@ -9,7 +9,6 @@ import {
   collectExpressionReferences,
   evaluateExpression,
   integerValue,
-  isReservedEnumType,
   smallDecimal,
   reservedEnumValue,
   type RdlValue,
@@ -26,7 +25,7 @@ import {
 } from "./session.js";
 import type { Draft } from "./types.js";
 import { isReferenceable } from "./references.js";
-import { convert, literal, members } from "./structs.js";
+import { convert, literal, members, toNumber } from "./structs.js";
 import type { EnumDefinition } from "../map/index.js";
 import type { Scope } from "./scope.js";
 import { ADDRESS_LIMIT } from "./allocation.js";
@@ -196,19 +195,6 @@ function evaluateInScope(
     physical ? range : undefined,
     runtimeReference || code === "expression.resource",
   );
-}
-/** Replaces an enumerator by its number if the type needs a number. */
-export function toNumber(run: Session, type: string, v: RdlValue, range?: SourceRange) {
-  if (v.kind !== "enum" || isReservedEnumType(v.enumName)) return v;
-  if (!/^(?:boolean|bit|longint|number)\b/u.test(type)) return v;
-  run.report(
-    "property.enum",
-    `'${v.memberName}' needs a cast to a number.`,
-    range,
-    false,
-    "warning",
-  );
-  return integerValue(v.value, v.width, v.sized);
 }
 function numberValue(run: Session, s: Scope, e?: ExpressionSyntax) {
   const v = evaluate(run, s, e?.ast);

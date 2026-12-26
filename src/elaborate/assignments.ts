@@ -17,8 +17,8 @@ import { integerValue, reservedEnumValue, smallDecimal } from "../values/index.j
 import { FieldProperties, unset } from "./field-properties.js";
 import { builtinProperties } from "./properties.js";
 import { builtin, COST, enabled, identifier, value, type Session } from "./session.js";
-import { evaluate, numberOf, toNumber } from "./expressions.js";
-import { convert } from "./structs.js";
+import { evaluate, numberOf } from "./expressions.js";
+import { convert, toNumber } from "./structs.js";
 import type { Assignment, Draft } from "./types.js";
 import type { Scope } from "./scope.js";
 import { ADDRESS_LIMIT, countOf } from "./allocation.js";
@@ -161,9 +161,10 @@ export function assign(
   } else if (udp?.default) {
     origin = "default";
     s = udp.scope;
-    v = evaluate(run, s, udp.default, !!udp.range);
+    const initial = evaluate(run, s, udp.default, !!udp.range);
+    // The declaration has the warning.
+    v = initial && run.quietly(() => toNumber(run, type, initial));
   }
-  if (v && node.expression) v = toNumber(run, type, v, node.expression.range);
   if (v) v = convert(run, udp?.scope ?? s, type, v, node.expression?.range ?? node.range, s);
   if (node.modifier) {
     if (name !== "intr" || !enabled(v))

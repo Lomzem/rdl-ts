@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import assert from "node:assert/strict";
+import type { RdlValue } from "../../src/index.js";
 import { builtinProperties } from "../../src/elaborate/index.js";
 import { compile, type SourceOptions } from "../../src/project/index.js";
 const word = "reg {field {} f;} ctrl;";
@@ -600,6 +601,35 @@ test.each([
     return !codes(top(`reg {${fields}f->next=c->${name};} r0;`)).length;
   });
   expect(known.join(" ")).toBe(expected);
+});
+test.each([
+  ["longint unsigned", "e::one", 1n],
+  ["longint unsigned[]", "'{e::one,e::two}", [1n, 2n]],
+  ["one", "one'{m:e::two}", 2n],
+  ["many", "many'{m:'{e::one}}", [1n]],
+])("an enumerator is a number where a value of type %s needs one", (type, value, expected) => {
+  const declared = `enum e {one=1;two=2;};struct one {longint unsigned m;};struct many {bit m[];};`;
+  const property = (initial: string) => `property udp {type=${type};component=field;${initial}};`;
+  const plain = (v: RdlValue | undefined): unknown => {
+    if (v?.kind === "struct") return plain(v.fields.m);
+    if (v?.kind === "array") return v.elements.map(plain);
+    return v?.kind === "integer" ? v.value : v;
+  };
+  for (const text of [
+    `${declared}${property("")}${top(`reg {field {udp=${value};} f;} r0;`)}`,
+    `${declared}${property(`default=${value};`)}${top("reg {field {udp;} f;} r0;")}`,
+  ]) {
+    const report = compile(text);
+    assert(report.status === "valid");
+    const udp = report.map.find("top.r0.f")?.properties.udp;
+    expect(udp?.state === "known" && plain(udp.value)).toEqual(expected);
+    const warned = report.diagnostics.map(({ range }) => text.slice(range?.start, range?.end));
+    expect(new Set(warned).size).toBe(1);
+  }
+  const mixed = `${declared}property udp {type=longint unsigned[];component=field;};`;
+  expect(codes(`${mixed}${top("reg {field {udp='{1,e::one};} f;} r0;")}`)).toEqual([
+    "property.type",
+  ]);
 });
 test("the references cover all of a type without an instance", () => {
   const inside = `field {reset=1'(e::one);} f[e::one]=1'(e::one);f->reset=P+e::one;default reset=e::one+P;`;

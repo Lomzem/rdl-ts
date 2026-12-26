@@ -2,6 +2,8 @@ import { none, nullRecord, type SourceRange } from "../source/index.js";
 import type { StructNode, StructMemberNode } from "../syntax/index.js";
 import {
   coerceValue,
+  integerValue,
+  isReservedEnumType,
   reservedEnumValue,
   type RdlValue,
   type StructValue,
@@ -119,6 +121,29 @@ function subtype(run: Session, s: Scope, current: string, expected: string, use?
   }
   return false;
 }
+/** Replaces an enumerator by its number if the type needs a number (6.2.5.3). */
+export function toNumber(run: Session, type: string, v: RdlValue, range?: SourceRange): RdlValue {
+  // The elements of an array have one type, so a number beside an enumerator stays an error.
+  if (
+    v.kind === "array" &&
+    type.endsWith("[]") &&
+    v.elements.every(({ kind }) => kind === "enum")
+  ) {
+    const elements = v.elements.map((item) => toNumber(run, type.slice(0, -2), item, range));
+    return { ...v, elements };
+  }
+  if (v.kind !== "enum" || isReservedEnumType(v.enumName)) return v;
+  if (!/^(?:boolean|bit|longint|number)\b/u.test(type)) return v;
+  run.report(
+    "property.enum",
+    `'${v.memberName}' needs a cast to a number.`,
+    range,
+    false,
+    "warning",
+  );
+  return integerValue(v.value, v.width, v.sized);
+}
+/** Gives a value the type that its place needs. */
 export function convert(
   run: Session,
   s: Scope,
@@ -127,6 +152,7 @@ export function convert(
   range?: SourceRange,
   origin = s,
 ) {
+  v = toNumber(run, type, v, range);
   if (v.kind === "integer" && (type.startsWith("bit|") || type.includes("|bit"))) type = "bit";
   if (v.kind === "integer" && type === "bit" && v.width !== undefined) return v;
   return coerce(run, s, type, v, range, origin);
