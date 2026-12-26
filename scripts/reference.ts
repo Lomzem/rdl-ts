@@ -96,6 +96,21 @@ function* designs() {
     name: "bare-boolean",
     text: "property flag_p {type=boolean;component=field;};addrmap top {reg {field {flag_p;} data;} ctrl;};",
   };
+  yield {
+    name: "default-widths",
+    text: `enum W {small=8;};reg Early {field {} f;};regfile Plain {Early r0;};default regwidth=16;
+      regfile Half {default regwidth=W::small;reg {field {} f;} r0;regfile {reg {field {} f;} r0;} inner;};
+      regfile Sized #(longint unsigned N=32) {default regwidth=N*2;regfile {reg {field {} f;} r0;} inner;};
+      addrmap top {Plain plain @0;Half half @0x40;Sized sized @0x80;Sized #(.N(16)) other @0x100;
+        regfile {reg {field {} f;} r0;default regwidth=64;} late @0x140;
+        external mem {mementries=4;memwidth=64;default regwidth=64;} ram @0x200;};`,
+  };
+  yield {
+    name: "visible-enums",
+    text: `enum A {x=1;};enum Hidden {x=2;};reg Outer {field {enum Own {x=3;};} f[4];field {} g[4];enum After {x=4;};};
+      enum Late {x=5;};addrmap top {enum A {x=6;};Outer first;struct Hidden {longint m;};enum B {x=A::x;};
+        reg {field {encode=A;} f[4];} second[2] += 8;enum C {x=7;};};`,
+  };
   yield design(
     "enum-instance",
     "enum state {idle=0;busy=1;}; reg {field {encode=state;reset=2'(state::busy);} state[1:0];} state;",

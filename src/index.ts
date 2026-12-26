@@ -70,6 +70,7 @@ export type {
   SymbolReference,
   ToolPlace,
   TopSelection,
+  VisibleEnum,
 } from "./map/index.js";
 export type { Configuration, ExternalProperty } from "./elaborate/index.js";
 export { open, openSource, compile } from "./project/index.js";

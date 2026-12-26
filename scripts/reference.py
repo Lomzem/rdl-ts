@@ -6,11 +6,14 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import systemrdl.compiler
 from systemrdl import RDLCompileError, RDLCompiler
+from systemrdl.ast.ast_node import ASTNode
+from systemrdl.component import Reg
+from systemrdl.core.ComponentVisitor import ComponentVisitor
 from systemrdl.core.elaborate import StructuralPlacementListener
 from systemrdl.messages import MessagePrinter, Severity
-from systemrdl.rdltypes import NoValue, PropertyReference
+from systemrdl.rdltypes import NoValue, PropertyReference, is_user_enum
 from systemrdl.node import (
-    AddressableNode, AddrmapNode, FieldNode, Node, RegNode, RootNode, SignalNode,
+    AddressableNode, AddrmapNode, FieldNode, MemNode, Node, RegfileNode, RegNode, RootNode, SignalNode,
 )
 
 if version("systemrdl-compiler") != "1.32.2":
@@ -32,7 +35,10 @@ class Errors(MessagePrinter):
             self.errors.append(text)
 
 class Placement(StructuralPlacementListener):
-    """Notes which addresses the source gives, before the reference fills in the others."""
+    """Notes which places the source gives, before the reference fills in the others."""
+    def enter_AddressableComponent(self, node):
+        node.inst.explicit_stride = node.inst.array_stride is not None
+
     def resolve_addresses(self, node, is_bridge=False):
         for child in node.children(skip_not_present=False):
             if isinstance(child, AddressableNode):
@@ -40,6 +46,26 @@ class Placement(StructuralPlacementListener):
         super().resolve_addresses(node, is_bridge)
 
 systemrdl.compiler.StructuralPlacementListener = Placement
+
+apply_local_properties = ComponentVisitor.apply_local_properties
+
+def note_and_apply(self):
+    """Notes what the end of a body can name, and which width a register without one gets there."""
+    names = self.compiler.namespace
+    known = {}
+    for scope in reversed(names.type_ns_stack):
+        for name in scope:
+            known.setdefault(name, names.lookup_type(name))
+    self.component.known_enums = " ".join(
+        f"{name}:" + ",".join(f"{m.name}={m.value}" for m in type_)
+        for name, type_ in known.items() if is_user_enum(type_)
+    )
+    names.enter_scope()
+    self.component.register_width = names.get_default_properties(Reg).get("regwidth", (None, 32))[1]
+    names.exit_scope()
+    apply_local_properties(self)
+
+ComponentVisitor.apply_local_properties = note_and_apply
 
 def compile_design(source):
     printer = Errors()
@@ -86,11 +112,17 @@ def records_of(root):
             record["address"] = str(node.raw_absolute_address)
             record["size"] = str(node.size)
             record["explicitAddress"] = str(getattr(node.inst, "explicit_address", False)).lower()
+            record["explicitStride"] = str(node.inst.explicit_stride).lower()
             if node.inst.addr_align is not None:
                 record["alignment"] = str(node.inst.addr_align)
             if node.array_dimensions:
                 record["dimensions"] = ",".join(map(str, node.array_dimensions))
                 record["stride"] = str(node.array_stride)
+        if isinstance(node, (AddrmapNode, MemNode, RegfileNode)):
+            width = node.inst.original_def.register_width
+            if isinstance(width, ASTNode):
+                width = width.get_value(assignee_node=node)
+            record["defaultRegWidth"] = str(int(width))
         if isinstance(node, RegNode):
             record["virtual"] = str(node.is_virtual).lower()
             if node.is_alias:
@@ -102,6 +134,7 @@ def records_of(root):
             if value is not None and value is not False:
                 record[prop] = text_of(value)
         if isinstance(node, FieldNode):
+            record["enums"] = node.inst.original_def.known_enums
             if node.get_property("intr"):
                 record["intr"] = node.get_property("intr type").name
             encoding = node.get_property("encode")

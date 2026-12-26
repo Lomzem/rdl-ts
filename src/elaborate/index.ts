@@ -1,8 +1,8 @@
 import { deepFreeze, none } from "../source/index.js";
-import { adoptMap, type Analysis } from "../map/index.js";
+import { adoptMap, type Analysis, type RegisterMap } from "../map/index.js";
 import {
   compile,
-  referencesIn,
+  namesIn,
   segmentsOf,
   toolPlacesIn,
   type Compiled,
@@ -44,8 +44,12 @@ function publish(input: ElaborateInput, source: Source, compiled: Compiled): Ana
   const report = { diagnostics, topSelection };
   if (!roots.length) return Object.freeze({ status: "failed", ...report, gaps });
   const complete = !gaps.length && !diagnostics.some(({ severity }) => severity === "error");
-  const map = adoptMap({ complete, roots }, (range) => places.provenance(range));
-  const references = lazy(source, () => referencesIn(input, source));
+  const map: RegisterMap = adoptMap(
+    { complete, roots },
+    (range) => places.provenance(range),
+    (field) => names().enums.of(field),
+  );
+  const names = lazy(source, () => namesIn(input, source, map));
   const hasPlaces = diagnostics.some(({ toolDifference }) => toolDifference);
   const toolPlaces = lazy(source, () => (hasPlaces ? toolPlacesIn(input, source, map) : none));
   const common = { map, ...report };
@@ -54,7 +58,7 @@ function publish(input: ElaborateInput, source: Source, compiled: Compiled): Ana
       ...common,
       status: "valid",
       get references() {
-        return references();
+        return names().references;
       },
       get toolPlaces() {
         return toolPlaces();
@@ -65,7 +69,7 @@ function publish(input: ElaborateInput, source: Source, compiled: Compiled): Ana
     status: "partial",
     gaps,
     get references() {
-      return references();
+      return names().references;
     },
     get toolPlaces() {
       return toolPlaces();

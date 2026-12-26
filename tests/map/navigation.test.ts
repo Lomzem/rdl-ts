@@ -13,6 +13,8 @@ test("address hits select array elements and all aliases without enumerating arr
   const common = {
     external: false,
     explicitAddress: false,
+    explicitStride: false,
+    defaultRegWidth: 32,
     dimensions: [],
     properties: {},
     parameters: {},
@@ -114,19 +116,20 @@ test("nested array elements contribute independent address offsets", () => {
   expect(a.map.find("top.group[2].bank[1]")).toMatchObject({ address: 0x198n });
   expect(a.map.find("top.group.bank")).toMatchObject({ address: 0x110n });
 });
-/** The `%=` and the `@` of each instance, as `16 @`. */
+/** The `%=`, the `@` and the `+=` of each instance, as `16 @ +=`. */
 function placesOf(roots: readonly Instance[]) {
   const map = createMap({ roots, complete: true });
   return Object.fromEntries(
     [...map.walk()].flatMap((node) => {
       if (!("address" in node)) return [];
-      const at = node.explicitAddress ? "@" : "";
-      return [[node.path.slice("top.".length), `${node.alignment ?? ""} ${at}`.trim()]];
+      const parts = [node.alignment, node.explicitAddress && "@", node.explicitStride && "+="];
+      return [[node.path.slice("top.".length), parts.filter(Boolean).join(" ")]];
     }),
   );
 }
-test("an instance tells its own alignment and whether the source gives its address", () => {
+test("an instance tells its own alignment and whether the source gives its address and stride", () => {
   const text = `\`define AT @0x400
+    \`define STEP += 8
     \`define ALIGN(n) %= n
     reg R {field {} f;};
     regfile G #(longint unsigned A = 8, longint unsigned P = 64) {
@@ -134,7 +137,7 @@ test("an instance tells its own alignment and whether the source gives its addre
     };
     addrmap top {
       R none; R sized %= 8'd64; R grouped %= (64); R macro \`ALIGN(32); R fixed \`AT;
-      R zero[2] @0x500 += 8, after; G g; G #(.A(32), .P(0x100)) h %= 0x200;
+      R zero[2] @0x500 += 8, after, tight[2], spread[2] \`STEP; G g; G #(.A(32), .P(0x100)) h %= 0x200;
       external mem {mementries = 8; memwidth = 32; R v @8; R next_v;} m @0x2000;
     };`;
   const report = compile(text);
@@ -147,8 +150,10 @@ test("an instance tells its own alignment and whether the source gives its addre
     grouped: "64",
     macro: "32",
     fixed: "@",
-    zero: "@",
+    zero: "@ +=",
     after: "",
+    tight: "",
+    spread: "+=",
     m: "@",
     "m.v": "@",
     "m.next_v": "",
@@ -156,19 +161,125 @@ test("an instance tells its own alignment and whether the source gives its addre
     "g.plain": "",
     "g.aligned": "8",
     "g.at": "@",
-    "g.list": "16",
+    "g.list": "16 +=",
     h: "512",
     "h.plain": "",
     "h.aligned": "32",
     "h.at": "@",
-    "h.list": "64",
+    "h.list": "64 +=",
   };
   expect(placesOf(roots)).toEqual(expected);
   expect(placesOf(structuredClone(roots))).toEqual(expected);
   expect(report.map.find("top.h.list[1]")).toMatchObject({
     alignment: 64n,
     explicitAddress: false,
+    explicitStride: true,
   });
+});
+test("a container tells the width that a new register in it gets", () => {
+  const text = `enum W {half = 16;};
+    regfile Before {reg {field {} f;} r0;};
+    default regwidth = W::half;
+    regfile Sized #(longint unsigned N = 8) {default regwidth = N; Before old; regfile {reg {field {} f;} r0;} new;};
+    addrmap top {
+      Sized a; Sized #(.N(64)) b;
+      regfile {reg {field {} f;} r0; default regwidth = 32;} late;
+      external mem {mementries = 2; memwidth = 32;} ram;
+    };`;
+  const report = compile(text);
+  assert(report.status === "valid");
+  const widths = [...report.map.walk()].flatMap((node) =>
+    "defaultRegWidth" in node ? [[node.path, node.defaultRegWidth]] : [],
+  );
+  expect(Object.fromEntries(widths)).toEqual({
+    top: 16,
+    "top.a": 8,
+    "top.a.old": 32,
+    "top.a.new": 8,
+    "top.b": 64,
+    "top.b.old": 32,
+    "top.b.new": 64,
+    "top.late": 32,
+    "top.ram": 16,
+  });
+});
+test("a default for the width of registers that no register takes gives no message of its value", () => {
+  const report = compile(
+    "enum W {x = 8;}; addrmap top {reg {field {} f;} a; default regwidth = W::x;};",
+  );
+  expect(report).toMatchObject({ status: "valid", diagnostics: [] });
+  assert(report.status === "valid");
+  expect(report.map.find("top")).toMatchObject({ defaultRegWidth: 8 });
+});
+/** The enums that a field can name, as the text of each declaration. */
+function enumsAt(text: string, path: string, previous = text) {
+  const first = openSource(previous);
+  assert(first.ok);
+  first.value.analyze("default");
+  const project = openSource(text, { previous: first.value });
+  assert(project.ok);
+  const analysis = project.value.analyze("default");
+  assert(analysis.ok && analysis.value.status === "valid");
+  const { map } = analysis.value,
+    field = map.find(path);
+  assert(field?.kind === "field");
+  return map.enumsFor(field)?.map(({ definition, source: { range } }) => {
+    expect(text.slice(range.start, range.end)).toContain(definition.name);
+    return text.slice(range.start, range.end);
+  });
+}
+test("a map tells the enums that a field can name", () => {
+  const text = `enum A {root=0;}; enum B {b=0;}; enum Hidden {h=0;};
+    reg R {enum Own {o=0;}; field {enum In {i=0;};} f; field {} g; enum After {a=0;};};
+    enum Late {l=0;};
+    \`ifdef NONE
+    enum Never {n=0;};
+    \`endif
+    addrmap top {
+      enum A {top=0;}; struct Hidden {longint m;};
+      R typed[2];
+      reg {field {} f; field {} g;} inline;
+      enum Next {n=0;}; inline.f->encode = Next; enum Last {n=0;};
+    };`;
+  const outer = ["enum A {root=0;};", "enum B {b=0;};", "enum Hidden {h=0;};"];
+  const inTop = ["enum A {top=0;};", "enum B {b=0;};", "enum Late {l=0;};"];
+  expect(enumsAt(text, "top.typed.f")).toEqual(["enum In {i=0;};", "enum Own {o=0;};", ...outer]);
+  expect(enumsAt(text, "top.typed[1].g")).toEqual(["enum Own {o=0;};", ...outer]);
+  expect(enumsAt(text, "top.inline.g")).toEqual(inTop);
+  expect(enumsAt(text, "top.inline.f")).toEqual([
+    "enum A {top=0;};",
+    "enum Next {n=0;};",
+    ...inTop.slice(1),
+  ]);
+  const renamed = text.replaceAll("enum B ", "enum C ");
+  expect(enumsAt(renamed, "top.inline.g", text)).toEqual(
+    inTop.map((line) => line.replace("enum B", "enum C")),
+  );
+});
+test("the enums of a field do not depend on absent instances and on the names of others", () => {
+  const text = `addrmap top {
+    reg {field {} f;} First, Last; enum A {a;}; enum First {b;};
+    reg {field {} own; ispresent = false;} gone; regfile {enum Inner {c;}; reg {field {} f;} r0;} x;
+    enum Last {d;};
+  };`;
+  expect(enumsAt(text, "top.First.f")).toEqual([]);
+  expect(enumsAt(text, "top.x.r0.f")).toEqual([
+    "enum Inner {c;};",
+    "enum A {a;};",
+    "enum First {b;};",
+  ]);
+});
+test("a map without a source knows no enums for a field", () => {
+  const report = compile("enum E {a;}; addrmap top {reg {field {} f;} a;};");
+  assert(report.status === "valid");
+  const { roots } = report.map,
+    field = report.map.find("top.a.f");
+  const copy = createMap({ complete: true, roots: structuredClone(roots) }),
+    copied = copy.find("top.a.f");
+  assert(field?.kind === "field" && copied?.kind === "field");
+  expect(copy.enumsFor(copied)).toBeUndefined();
+  expect(report.map.enumsFor(copied)).toBeUndefined();
+  expect(report.map.enumsFor(field)).toHaveLength(1);
 });
 test("a bridge places its views without an address of their own", () => {
   const view = "addrmap {reg {field {} f;} ctrl;}";

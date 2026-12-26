@@ -214,6 +214,7 @@ export function dynamic(run: Session, s: Scope, node: AssignmentNode) {
       String(node.target),
       node.targetRange,
     );
+  if (node.property === "encode") target.encodedAt = { scope: s, use: node.range };
   assign(run, target, s, node, "dynamic");
 }
 export function setWidth(run: Session, d: Draft, width: bigint) {

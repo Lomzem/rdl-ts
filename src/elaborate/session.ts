@@ -9,7 +9,7 @@ import type { SyntaxNode, ComponentNode } from "../syntax/index.js";
 import { Drafts } from "./drafts.js";
 import type { Finding } from "./findings.js";
 import type { Item, OtherPlace } from "./allocation.js";
-import type { Level, Part } from "./parts.js";
+import { Part, type Level } from "./parts.js";
 import type { Places } from "./places.js";
 import { Scope } from "./scope.js";
 import type { Draft, ElaborateInput, Udp, Binding } from "./types.js";
@@ -208,6 +208,14 @@ export class Session {
     if (this.isShared(s)) this.part = this.partById(range.documentId) ?? outer;
     const result = work();
     this.part = outer;
+    return result;
+  }
+  /** Runs work for a fact that no part of the source asks for, so it reports nothing. */
+  quietly<T>(work: () => T): T {
+    const { part, failed, exhausted, instances, work: left } = this;
+    this.part = new Part("", []);
+    const result = work();
+    Object.assign(this, { part, failed, exhausted, instances, work: left });
     return result;
   }
   private partById(id: string) {

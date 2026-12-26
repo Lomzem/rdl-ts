@@ -16,7 +16,12 @@ interface Tables {
   enums?: Map<string, EnumDefinition>;
   unknown?: number;
 }
-type Defaults = ReadonlyMap<string, { readonly node: AssignmentNode; readonly scope: Scope }>;
+/** A default, and the body that has it. */
+export interface Default {
+  readonly node: AssignmentNode;
+  readonly scope: Scope;
+}
+type Defaults = ReadonlyMap<string, Default>;
 const none: ReadonlyMap<string, never> = new Map<string, never>();
 /**
  * What an assignment sets. An interrupt can have an edge and `nonsticky`, but one assignment takes
@@ -40,6 +45,10 @@ export class Scope {
   }
   name(name: string): Readonly<Name> | undefined {
     return this.tables?.names?.get(name);
+  }
+  /** The types with a name of their own, in no useful order. */
+  *types(): Generator<readonly [string, Binding["node"]]> {
+    for (const [name, { type }] of this.tables?.names ?? none) if (type) yield [name, type.node];
   }
   /** A parameter without a value is known by name only, as in a component without an instance. */
   get parameters(): ReadonlyMap<string, RdlValue | undefined> {

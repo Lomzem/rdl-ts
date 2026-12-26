@@ -85,6 +85,8 @@ export interface Draft extends Item {
   nonsticky?: boolean;
   /** The one of `sticky` and `stickybit` that the source sets for `systemrdl-compiler`. */
   otherStickiness?: string;
+  /** Where a body around the component sets `encode`. */
+  encodedAt?: { readonly scope: Scope; readonly use: SourceRange };
   /** The assignments to properties with rivals, in the order in which they take effect. */
   writes?: Write[];
   dimensions: readonly bigint[];

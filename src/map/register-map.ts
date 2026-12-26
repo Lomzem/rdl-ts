@@ -1,5 +1,5 @@
 import { deepFreeze, named, type SourceProvenance, type SourceRange } from "../source/index.js";
-import type { RegisterMap, Instance, MapInput, AddressHit } from "./types.js";
+import type { RegisterMap, Instance, MapInput, AddressHit, VisibleEnum } from "./types.js";
 import { elementOf, hitsAt } from "./elements.js";
 import { locator, stepOf } from "./locate.js";
 import { Assigned, Properties } from "./places.js";
@@ -20,6 +20,7 @@ export function createMap({ complete, roots }: MapInput): RegisterMap {
 export function adoptMap(
   input: MapInput,
   provenance?: (range: SourceRange) => SourceProvenance,
+  enumsFor?: (declared: Instance) => readonly VisibleEnum[],
 ): RegisterMap {
   const { roots } = input;
   const elements = new WeakMap<Instance, Map<string, Instance>>();
@@ -86,6 +87,10 @@ export function adoptMap(
     definition: (instance) => place(instance, (declared) => Properties.definitionOf(declared)),
     propertySource: (instance, name) =>
       place(instance, ({ properties }) => Assigned.rangeOf(properties[name])),
+    enumsFor(field) {
+      const found = locate(field);
+      return found && enumsFor?.(found.declared);
+    },
     effectiveProperty(instance, name) {
       if (Object.hasOwn(instance.properties, name) && locate(instance))
         return instance.properties[name];

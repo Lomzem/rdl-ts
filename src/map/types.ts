@@ -13,6 +13,12 @@ export interface EnumDefinition {
   readonly name: string;
   readonly members: readonly EnumMemberValue[];
 }
+/** An enum that one place of the source can name. */
+export interface VisibleEnum {
+  readonly definition: EnumDefinition;
+  /** Where the source declares the enum, with all its members. */
+  readonly source: SourceProvenance;
+}
 interface Base {
   readonly name: string;
   readonly path: string;
@@ -33,11 +39,17 @@ interface Addressable extends Base {
   readonly alignment?: bigint;
   /** Whether the source gives the address with `@`. If not, the layout rules do. */
   readonly explicitAddress: boolean;
+  /** Whether the source gives the stride with `+=`. If not, it is the size of one element. */
+  readonly explicitStride: boolean;
 }
-export interface AddrmapInstance extends Addressable {
+interface Container extends Addressable {
+  /** The width of a new register at the end of the body, if the register does not give one. */
+  readonly defaultRegWidth: number;
+}
+export interface AddrmapInstance extends Container {
   readonly kind: "addrmap";
 }
-export interface RegfileInstance extends Addressable {
+export interface RegfileInstance extends Container {
   readonly kind: "regfile";
 }
 export interface RegInstance extends Addressable {
@@ -47,7 +59,7 @@ export interface RegInstance extends Addressable {
   readonly virtual: boolean;
   readonly aliasTarget?: string;
 }
-export interface MemInstance extends Addressable {
+export interface MemInstance extends Container {
   readonly kind: "mem";
   readonly memEntries: bigint;
   readonly memWidth: number;
@@ -88,6 +100,11 @@ export interface RegisterMap extends MapInput {
   definition(instance: Instance): SourceProvenance | undefined;
   /** Where the source sets the effective property of an instance of this map. */
   propertySource(instance: Instance, name: string): SourceProvenance | undefined;
+  /**
+   * The enums that `encode` of a field of this map can name, the ones of the innermost body first. The
+   * place that counts is the end of the body of the field, or a dynamic assignment to `encode`.
+   */
+  enumsFor(field: FieldInstance): readonly VisibleEnum[] | undefined;
   effectiveProperty(instance: Instance, name: string): PropertyValue | undefined;
 }
 export interface SymbolReference {
