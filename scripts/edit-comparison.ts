@@ -5,7 +5,7 @@ import {
   type Project,
   type ProjectInput,
 } from "../src/index.js";
-import { EditedDesign } from "./edited-designs.js";
+import { EditedDesign, sharedNames } from "./edited-designs.js";
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null;
@@ -98,11 +98,14 @@ export function chainFault(inputs: Iterable<ProjectInput>): EditFault | undefine
     if (found) return { step, difference: found, before: text, after: text };
   }
 }
-function* edits(seed: number, steps: number): Generator<ProjectInput> {
-  const design = new EditedDesign(seed);
+function* edits(design: EditedDesign, steps: number): Generator<ProjectInput> {
   for (let step = 0; step < steps; step++) {
     if (step) design.edit();
     yield design.input;
   }
 }
-export const editFault = (seed: number, steps: number) => chainFault(edits(seed, steps));
+export const editFault = (seed: number, steps: number) =>
+  chainFault(edits(new EditedDesign(seed), steps));
+/** Like `editFault`, for designs where several declarations have one name. */
+export const sharedNameFault = (seed: number, steps: number) =>
+  chainFault(edits(new EditedDesign(seed, sharedNames), steps));

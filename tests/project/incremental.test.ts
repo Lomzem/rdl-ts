@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import assert from "node:assert/strict";
-import { chainFault, editFault } from "../../scripts/edit-comparison.js";
+import { chainFault, editFault, sharedNameFault } from "../../scripts/edit-comparison.js";
 import { createMap, open, openSource, type Project, type ProjectInput } from "../../src/index.js";
 
 // Each of these designs has an edit that shows a dependency which few others show, such as a type
@@ -10,6 +10,10 @@ const seeds = [...Array.from({ length: 50 }, (_, i) => i + 1), ...rare];
 test("an analysis after an edit is equal to one without an earlier project", () => {
   for (const seed of seeds)
     expect({ seed, fault: editFault(seed, 25) }).toEqual({ seed, fault: undefined });
+}, 60_000);
+test("an analysis after an edit is equal to a fresh one if several declarations have one name", () => {
+  for (let seed = 1; seed <= 40; seed++)
+    expect({ seed, fault: sharedNameFault(seed, 25) }).toEqual({ seed, fault: undefined });
 }, 60_000);
 
 const main = { id: "default", roots: ["main"], top: "top" };
@@ -52,6 +56,12 @@ test.each<[string, (string | undefined)?, ...string[]]>([
     "top",
     map(`ispresent=false;${far}`),
     map(`ispresent=false;${far}`) + "// note",
+  ],
+  [
+    "a type gets the name of two fields in a register",
+    "top",
+    map(`enum E {a;};regfile {default desc="d";reg {${field}field {sw=r;} f;} x;} y;`),
+    map(`enum f {a;};regfile {default desc="d";reg {${field}field {sw=r;} f;} x;} y;`),
   ],
   ["an address needs more than 64 bits", "top", map(plain), map(far), map(plain)],
   [
