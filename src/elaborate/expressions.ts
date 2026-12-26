@@ -29,6 +29,7 @@ import { convert, literal, members } from "./structs.js";
 import type { EnumDefinition } from "../map/index.js";
 import type { Scope } from "./scope.js";
 import { ADDRESS_LIMIT } from "./allocation.js";
+import { builtinProperties } from "./properties.js";
 
 export function parseOption(run: Session, text: string) {
   const parsed = parseExpression(text, run.input.limits);
@@ -235,7 +236,10 @@ function indexName(
 ): Selection {
   if (!run.spend(s.depth * COST.scope)) return {};
   if (!typeOnly) {
-    const { owner } = parameterScope(run, s, name, range) ?? s;
+    const scope = parameterScope(run, s, name, range);
+    // A component without an instance knows only the names of its parameters.
+    if (scope && !scope.owner) return {};
+    const { owner } = scope ?? s;
     const p = owner && named(owner.declaration.parameters, name);
     if (p) {
       run.use(name, p.nameRange ?? p.range, range);
@@ -243,8 +247,8 @@ function indexName(
     }
     const place = placeOf(run, s, name, range);
     if (place) {
-      const draft = run.paths.child(place.outer, name);
-      if (draft) run.use(name, identifier(draft.syntax), range);
+      const draft = place.isUnused ? undefined : run.paths.child(place.outer, name);
+      run.use(name, identifier(draft?.syntax ?? place.node), range);
       return { instance: { draft } };
     }
   }
@@ -335,15 +339,27 @@ export function indexExpression(
   }
   return {};
 }
-/** Reports each name without a declaration in an expression whose value nothing may need. */
+/** Reports each name without a meaning in an expression whose value nothing may need. */
 export function checkNames(run: Session, s: Scope, ast: ExpressionNode, typeOnly: boolean) {
   indexExpression(run, s, ast, 0, typeOnly);
-  for (const { kind, name, range } of collectExpressionReferences(ast)) {
-    if (kind === "member" || kind === "property") continue;
+  for (const reference of collectExpressionReferences(ast)) {
     if (!run.spend(s.depth * COST.scope)) return;
-    const isType = typeOnly || kind === "type";
-    const isInstance = !isType && (parameterScope(run, s, name, range) ?? placeOf(run, s, name));
-    if (!isInstance && !lookup(run, s, name, range, isType))
+    const { kind, name, range, of } = reference;
+    if (kind === "property") {
+      if (!builtinProperties[name] && !run.udps.has(name))
+        run.unknown("property.unknown", "property", name, range);
+      continue;
+    }
+    if (kind === "member") {
+      const node = of && lookup(run, s, of.name, of.range, true)?.node;
+      if (node?.kind === "enum" && !named(node.members, name))
+        run.report("expression.name", `Unknown selection '${name}'.`, of?.range);
+      continue;
+    }
+    const isType = typeOnly || kind !== "identifier";
+    if (!isType && (parameterScope(run, s, name, range) ?? placeOf(run, s, name))) continue;
+    const node = lookup(run, s, name, range, isType)?.node;
+    if (node?.kind !== (kind === "struct" ? "struct" : "enum"))
       run.unknown("expression.name", "identifier", name, range);
   }
 }

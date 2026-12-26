@@ -62,6 +62,8 @@ function auditUnused(run: Session, s: Scope, nodes: readonly SyntaxNode[]) {
     const inner = new Scope(s);
     for (const { name } of node.parameters) inner.setParameter(name);
     register(run, inner, node.body);
+    for (const { value } of node.parameters)
+      if (value?.ast) checkNames(run, inner, value.ast, false);
     audit(run, inner, node.body, node);
     auditUnused(run, inner, node.body);
   });

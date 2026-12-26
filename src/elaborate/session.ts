@@ -5,7 +5,7 @@ import {
   type ToolDifference,
 } from "../source/index.js";
 import type { Assigned, RdlValue } from "../map/index.js";
-import type { SyntaxNode, ComponentNode } from "../syntax/index.js";
+import type { SyntaxNode, ComponentNode, InstanceNode } from "../syntax/index.js";
 import { Drafts } from "./drafts.js";
 import type { Finding } from "./findings.js";
 import type { Item, OtherPlace } from "./allocation.js";
@@ -50,16 +50,23 @@ export function identifier(node: SyntaxNode) {
     return node.instances[0]?.nameRange ?? node.range;
   return node.nameRange ?? node.range;
 }
+interface Place {
+  readonly outer?: Draft;
+  readonly node: InstanceNode;
+  /** Whether the instance is in a component that has none itself. */
+  readonly isUnused: boolean;
+}
 /**
  * Finds what a name stands for as an instance. Prefers one that is declared before its use, but an
  * instance can also come later in the source (5.1.4).
  */
 export function placeOf(run: Session, s: Scope, name: string, use?: SourceRange) {
-  let nearest: { readonly outer?: Draft; readonly name: string } | undefined;
+  let nearest: Place | undefined;
   for (let current: Scope | undefined = s; current; current = current.parent) {
     const instance = current.name(name)?.instance;
     if (!instance || (current !== s && !isSignal(run, current, name))) continue;
-    const place = { outer: current.owner, name };
+    const { owner: outer, parent } = current,
+      place = { outer, node: instance, isUnused: !outer && !!parent };
     if (isDeclared(run, instance, use)) return place;
     nearest ??= place;
   }

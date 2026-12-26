@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import assert from "node:assert/strict";
 import { compile, type SourceOptions } from "../../src/project/index.js";
 const word = "reg {field {} f;} ctrl;";
 const top = (body = word) => "addrmap top {" + body + "};";
@@ -516,6 +517,69 @@ test.each([
     expect(found.map(({ message }) => message)).toEqual([`Unknown identifier '${name}'.`]);
     expect(uses || report.diagnostics.length).toBe(1);
   }
+});
+const known = "enum e {one=1;};reg T {field {} f;};";
+test.each([
+  ["default reset=e::missing;", "expression.name", "e::missing"],
+  ["default reset=(true?e::one:e::missing);", "expression.name", "e::missing"],
+  ["default next=own->missing;", "property.unknown", "missing"],
+  ["default encode=T;", "expression.name", "T"],
+  ["default reset=T::one;", "expression.name", "T"],
+  ["default next=later;", "name.before-declaration", "later"],
+])("a default that nothing takes has an error in %s", (body, code, place) => {
+  const inside = `field {} own;${body}field {} later;`;
+  for (const text of [
+    `${known}reg R {${inside}};${top()}`,
+    `${known}reg R #(longint P) {${inside}};${top()}`,
+    `${known}regfile F {reg {${inside}} a;};${top()}`,
+  ]) {
+    const { diagnostics } = compile(text);
+    expect(diagnostics.map(({ code }) => code)).toEqual([code]);
+    const { start = 0, end } = diagnostics[0]?.range ?? {};
+    expect(text.slice(start, end)).toBe(place);
+  }
+});
+test.each([
+  "default reset=1'(e::one);",
+  "default reset=P;",
+  "default encode=e;",
+  "default encode=own;",
+  "default next=own->intr;",
+  "default next=own->count;",
+  "default resetsignal=s;",
+  "default onread=rclr;",
+  "default udp=t'{m:P==1};",
+])("a type without an instance can have %s", (body) => {
+  const declared = `${known}struct t {boolean m;};property udp {type=t;component=all;};property count {type=longint;component=field;};signal {activehigh;} s;`;
+  const type = `reg R #(longint P) {enum own {two=2;};field {} own;${body}field {} f;};`;
+  valid(`${declared}${type}${top()}`);
+});
+test("a parameter of a type without an instance hides an outer signal of its name", () => {
+  valid(`field F #(longint s=1) {reset=s;};signal {activehigh;} s;${top()}`);
+});
+test("the references cover all of a type without an instance", () => {
+  const inside = `field {reset=1'(e::one);} f[e::one]=1'(e::one);f->reset=P+e::one;default reset=e::one+P;`;
+  const text = `${known}reg V #(longint N=1) {field {} f[e::one:0];};
+    regfile U #(longint P, longint Q=e::one) {
+      reg {${inside}} a[e::one] @e::one += e::one;T b %=e::one;V #(.N(e::one)) c;
+    };${top()}`;
+  const report = compile(text);
+  assert(report.status === "valid");
+  const uses = [...text.matchAll(/e::(?=one)/gu)].map(({ index }) => index + 3);
+  const found = report.references.filter(({ name }) => name === "one");
+  expect(found.map(({ range }) => range.start)).toEqual(uses);
+});
+test("a name in a type without an instance is not a later root signal", () => {
+  valid(`reg R {field {} s;default next=s;field {} f;};signal {activehigh;} s;${top()}`);
+});
+test("a repeated component takes the defaults before it", () => {
+  const twice = 'reg {field {} f;} a;default desc="late";reg {field {} f;} a;';
+  const report = compile(top(`regfile {${twice}} group;`));
+  assert(report.status === "partial");
+  const own = report.map
+    .find("top.group")
+    ?.children.map(({ properties }) => properties.desc?.state);
+  expect(own).toEqual(["unset", "known"]);
 });
 test("a default after the top needs the declaration of each name", () => {
   expect(codes(top() + "default next=gone;")).toEqual(["expression.name"]);
