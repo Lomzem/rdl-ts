@@ -40,6 +40,10 @@ test("README examples query and export an array, analyze an edit, save a propert
         expect.stringContaining("top.control[2]"),
       ],
     ],
+    [
+      ["State", 48],
+      ["Mode", 0],
+    ],
     [["valid", "valid"]],
     [[[{ documentId: "main", text: description }], [], []], [[{ id: "main", text: description }]]],
     [

@@ -32,7 +32,25 @@ A partial analysis has a map and coverage gaps. A failed analysis has no map. JS
 
 Addresses, sizes, dimensions, and integer property values are of type `bigint`. Widths and bit positions are of type `number`.
 
-`explicitAddress` of an instance tells whether the source gives its address with `@`. If not, the layout rules do. `alignment` is the value of its `%=`. Both have the result of macros and parameters.
+`explicitAddress` of an instance tells whether the source gives its address with `@`, and `explicitStride` whether it gives the stride with `+=`. If not, the layout rules do. `alignment` is the value of its `%=`. All three have the result of macros and parameters. The property `alignment` of an address map or a register file is another thing, because it applies to the instances in that container.
+
+`defaultRegWidth` of an address map, a register file or a memory is the width of a new register at the end of its body, if the register has no `regwidth` of its own.
+
+`map.enumsFor(field)` lists the enums that `encode` of a field can name, the ones of the innermost body first. The place that counts is the end of the body of the field, or the assignment if another body sets `encode`. `definition` has the name and the members, and `source` is the declaration in the source:
+
+```ts
+import { compile } from "@lomzem/rdl";
+
+const text = `enum Mode { off = 0; on = 1; };
+  addrmap top { enum State { idle = 0; }; reg { field {} mode; } control; };`;
+const analysis = compile(text);
+if (analysis.status === "valid")
+  for (const field of analysis.map.fields())
+    for (const { definition, source } of analysis.map.enumsFor(field) ?? [])
+      console.log(definition.name, source.range.start); // State 48, then Mode 0
+```
+
+The first call for a map takes about as long as an analysis without `previous`, and so does the first read of `references`. Both together take that time only once.
 
 The `range` of a diagnostic gives offsets in the text. After `open` or `openSource`, `project.locate(range)` gives a `Result` with the line and the column, which both start at 0. If the parser needs one symbol, the diagnostic has it as `expected`. If a syntax error can be the reason for another error, that error has the range of the syntax error as `cause`.
 
