@@ -582,6 +582,11 @@ test.each([...Object.keys(builtinProperties), "halt", "missing"])(
     expect(asDefault).toBe(used.length > 0);
   },
 );
+test.each(["intr", "halt"])("a field has no output '%s', but its register has one", (name) => {
+  const body = (target: string) => top(`${targets}user.f->next=${target}->${name};`);
+  valid(body("x"));
+  for (const field of ["x.i", "x.j"]) expect(codes(body(field))).toEqual(["reference.property"]);
+});
 test("a register has the outputs of its interrupts, also in a type without an instance", () => {
   const body = `${targets}default next=x->halt;reg {field {} g;} other;user.f->next=x->intr;`;
   for (const text of [top(body), `regfile Unused {${body}};${top()}`]) valid(text);

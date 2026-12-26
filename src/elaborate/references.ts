@@ -58,7 +58,9 @@ function hasStep({ assigned }: Draft, value: string) {
 function exists(run: Session, t: Draft, key: string) {
   if (run.udps.has(key)) return Object.hasOwn(t.properties, key);
   if (!hardware.has(key)) return false;
-  if (t.kind === "reg" && (key === "intr" || key === "halt")) {
+  if (key === "intr" || key === "halt") {
+    // A field has a property `intr`, but only a register has the output (annex G).
+    if (t.kind !== "reg") return false;
     run.spend(t.children.length * COST.scope);
     return t.children.some(
       (f) => flag(f, "intr") && (key === "intr" || value(f, "haltenable") || value(f, "haltmask")),
