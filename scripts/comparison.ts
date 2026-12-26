@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
-import type { Analysis, Instance } from "../src/index.js";
+import type { Analysis, Instance, RegisterMap, VisibleEnum } from "../src/index.js";
 
 type Row = Readonly<Record<string, string>>;
 export type Reference =
@@ -63,9 +63,8 @@ export function mapDifference(
       return `${container.path} has the size ${container.size}, and not ${endOf(container)}.`;
   const lines = (rows: readonly Row[]) =>
     new Set(rows.map((row) => JSON.stringify(sorted(withoutPlace(row, others)))));
-  const own = lines([...report.map.walk()].map(describe)),
-    other = lines(expected);
-  const difference = firstDifference(own, other);
+  const { own, other } = recordsOf(report.map, expected);
+  const difference = firstDifference(lines(own), lines(other));
   if (difference) return difference;
   const moved = causesOf(report.map.roots, expected);
   const given = moved.find((cause) => {
@@ -166,10 +165,8 @@ export function rivalFault(report: Analysis, reference: Reference, exclusive: bo
   if (error) return { kind: "false error", detail: error.message };
   if (report.status !== "valid") return { kind: "no result", detail: report.status };
   const lines = (rows: readonly Row[]) => new Set(rows.map((row) => JSON.stringify(sorted(row))));
-  const detail = firstDifference(
-    lines([...report.map.walk()].map(describe)),
-    lines(reference.records),
-  );
+  const { own, other } = recordsOf(report.map, reference.records);
+  const detail = firstDifference(lines(own), lines(other));
   if (detail && !warning) return { kind: "difference without a diagnostic", detail };
   if (!detail && warning) return { kind: "false warning", detail: warning.message };
 }
@@ -279,12 +276,41 @@ function describeRivals(node: Instance) {
   if (node.kind === "field" && record.intr) record.intr = node.interruptType ?? "";
   return record;
 }
-function describe(node: Instance) {
+/** The enums that a field can name, as `Mode:off=0,on=1`. */
+const enumsText = (enums: readonly VisibleEnum[] = []) =>
+  enums
+    .map(({ definition: { name, members } }) => {
+      const values = members.map((member) => `${member.name}=${member.value}`);
+      return `${name}:${values.join(",")}`;
+    })
+    .join(" ");
+/** The rows of a map and of the reference, which has no enums for the place of an assignment. */
+function recordsOf(map: RegisterMap, expected: readonly Row[]) {
+  const outside = new Set<string>();
+  const own = [...map.walk()].map((node) => {
+    const row = describe(node);
+    if (node.kind !== "field") return row;
+    const encode = node.properties.encode;
+    if (encode?.state !== "known" || encode.origin !== "dynamic")
+      return { ...row, enums: enumsText(map.enumsFor(node)) };
+    outside.add(node.path);
+    return row;
+  });
+  const other = expected.map((row) => {
+    if (!outside.has(row.path ?? "")) return row;
+    const { enums: _, ...kept } = row;
+    return kept;
+  });
+  return { own, other };
+}
+function describe(node: Instance): Record<string, string> {
   const record: Record<string, string> = { path: node.path, ...describeRivals(node) };
   if ("address" in node) {
     record.address = String(node.address);
     record.size = String(node.size);
     record.explicitAddress = String(node.explicitAddress);
+    record.explicitStride = String(node.explicitStride);
+    if ("defaultRegWidth" in node) record.defaultRegWidth = String(node.defaultRegWidth);
     if (node.alignment !== undefined) record.alignment = String(node.alignment);
     if (node.dimensions.length) {
       record.dimensions = node.dimensions.join(",");

@@ -5,7 +5,7 @@ import { COST, lookup, type Session } from "./session.js";
 import { typeName } from "./parts.js";
 import { audit, register, instancesOf } from "./declarations.js";
 import { defaults, bind, bindConstants, dynamic } from "./assignments.js";
-import { checkNames, evaluate, parseOption, indexExpression, toNumber } from "./expressions.js";
+import { checkNames, evaluate, parseOption, indexExpression } from "./expressions.js";
 import { builtinProperties } from "./properties.js";
 import { convert } from "./structs.js";
 import type { Draft } from "./types.js";
@@ -49,8 +49,7 @@ function parameters(run: Session, d: Draft, caller: Scope) {
       run.report("parameter.reference", "Parameters cannot contain component references.", range);
       v = undefined;
     }
-    const known = v && toNumber(run, p.type, v, range);
-    d.scope.setParameter(p.name, known && convert(run, d.scope, p.type, known, range, origin));
+    d.scope.setParameter(p.name, v && convert(run, d.scope, p.type, v, range, origin));
   }
 }
 const workOf = ({ parameters, body }: ComponentNode) =>
@@ -62,6 +61,8 @@ function auditUnused(run: Session, s: Scope, nodes: readonly SyntaxNode[]) {
     const inner = new Scope(s);
     for (const { name } of node.parameters) inner.setParameter(name);
     register(run, inner, node.body);
+    for (const { value } of node.parameters)
+      if (value?.ast) checkNames(run, inner, value.ast, false);
     audit(run, inner, node.body, node);
     auditUnused(run, inner, node.body);
   });
@@ -84,6 +85,8 @@ function instantiate(
   decl: ComponentNode,
   syntax: InstanceNode | ComponentNode,
   caller: Scope,
+  /** Has the names that the component sees, and its defaults (5.1.3.2). */
+  outer: Scope,
 ): Draft | undefined {
   const { body } = decl;
   if (!run.spend(workOf(decl) + workOfUse(syntax), syntax.range, 1)) return;
@@ -106,14 +109,8 @@ function instantiate(
   const parent = caller.owner,
     kind = decl.componentKind,
     name = syntax.name ?? "top";
-  const declared = typeName(decl),
-    nameOfType = declared ?? "";
-  const { type, anonymous } = caller.name(nameOfType) ?? {};
-  const definition =
-    [type, anonymous].find((known) => known?.node === decl) ??
-    lookup(run, caller, nameOfType, syntax.range);
-  if (definition && run.isShared(definition.scope)) run.part.use(decl.range.documentId);
-  const local = new Scope(definition?.scope ?? caller),
+  if (run.isShared(outer)) run.part.use(decl.range.documentId);
+  const local = new Scope(outer),
     path = parent ? parent.path + "." + name : name;
   const storage = syntax.storage ?? decl.storage;
   const own = storage ? storage === "external" : undefined,
@@ -128,7 +125,7 @@ function instantiate(
     scope: local,
     declaration: decl,
     syntax,
-    typeName: declared,
+    typeName: typeName(decl),
     bound: 0,
     settled: false,
     plainRange: plainRange(run, syntax),
@@ -165,20 +162,27 @@ function instantiate(
   run.building.delete(decl);
   return d;
 }
+/** The scope of a component in the body where it is declared. A repeated name has no entry. */
+function scopeOf(s: Scope, node: ComponentNode) {
+  const { type, anonymous } = s.name(typeName(node) ?? "") ?? {};
+  return [type, anonymous].find((known) => known?.node === node)?.scope ?? s;
+}
 function children(run: Session, s: Scope, nodes: readonly SyntaxNode[]) {
   let result: Draft[] | undefined;
   run.each(nodes, (node) => {
     for (const inst of instancesOf(node)) {
-      const decl =
-        node.kind === "component" ? node : lookup(run, s, inst.typeName, inst.range)?.node;
-      if (decl?.kind !== "component") continue;
+      const { node: decl, scope } =
+        node.kind === "component"
+          ? { node, scope: scopeOf(s, node) }
+          : (lookup(run, s, inst.typeName, inst.range) ?? {});
+      if (decl?.kind !== "component" || !scope) continue;
       if (!s.owner && decl.componentKind !== "signal") {
         // Its component gives messages of its own only while no other instance uses it.
         run.crosses = true;
         run.report("root.instance", "Only signals may be instantiated at root scope.", inst.range);
         continue;
       }
-      const d = instantiate(run, decl, inst, s);
+      const d = instantiate(run, decl, inst, s, scope);
       if (d) (result ??= []).push(d);
     }
   });
@@ -218,7 +222,7 @@ export function build(run: Session, nodes: readonly SyntaxNode[]) {
     run.report("configuration.top-kind", "The top must be an address map.", selected.range);
   else {
     if (roots.some((d) => d.name === (selected.name ?? "top"))) run.paths.markAmbiguous();
-    const d = instantiate(run, selected, selected, run.root);
+    const d = instantiate(run, selected, selected, run.root, scopeOf(run.root, selected));
     if (d) roots.push(d);
   }
   auditUnused(run, run.root, nodes);

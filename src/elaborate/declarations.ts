@@ -24,7 +24,7 @@ import { reportRivals } from "./rivals.js";
 import type { Udp } from "./types.js";
 import { slotOf, type Scope } from "./scope.js";
 import { builtinProperties, isBuiltinPropertyType } from "./properties.js";
-import { evaluate, parseOption, enumeration, toNumber } from "./expressions.js";
+import { checkNames, evaluate, parseOption, enumeration } from "./expressions.js";
 import { checkStruct, checkType, convert } from "./structs.js";
 
 function addUdp(run: Session, udp: Udp) {
@@ -179,6 +179,9 @@ function auditUninstantiated(
   component: ComponentNode,
   node: AssignmentNode,
 ) {
+  const rule = builtinProperties[node.property] ?? run.udps.get(node.property),
+    ast = node.expression?.ast;
+  if (rule && ast) checkNames(run, s, ast, rule.type === "enumtype");
   if (node.targetAst) {
     let base = node.targetAst;
     while (base.kind === "select" || base.kind === "index") base = base.base;
@@ -194,16 +197,28 @@ function auditUninstantiated(
       );
     return;
   }
-  const udp = run.udps.get(node.property);
-  const rule = builtinProperties[node.property] ?? udp;
   if (!rule) return;
   if (!node.default && !rule.components.some((c) => c === "all" || c === component.componentKind))
     run.report("property.component", "Invalid property '" + node.property + "'.", node.range);
-  const ast = node.expression?.ast;
   if (!ast || isUnknown(run, s, ast)) return;
   const v = evaluate(run, s, ast, true, rule.type);
-  const known = v && toNumber(run, rule.type, v, node.range);
-  if (known) convert(run, udp?.scope ?? s, rule.type, known, node.range, s);
+  if (v) convert(run, "scope" in rule ? rule.scope : s, rule.type, v, node.range, s);
+}
+/** Checks the names around an instance that no layout and no argument evaluates. */
+function auditInstance(run: Session, s: Scope, node: InstanceNode) {
+  const { dimensions, bitRange, reset, address, stride, alignment } = node;
+  const expressions = [
+    ...dimensions,
+    ...node.arguments.map(({ value }) => value),
+    bitRange?.msb,
+    bitRange?.lsb,
+    reset,
+    address,
+    stride,
+    alignment,
+  ];
+  for (const { ast } of expressions.filter((expression) => expression !== undefined))
+    if (ast) checkNames(run, s, ast, false);
 }
 export function audit(
   run: Session,
@@ -217,6 +232,7 @@ export function audit(
   run.each(nodes, (node) => {
     if (node.kind === "component") checkParameters(run, s, node);
     if (node.kind === "component" || node.kind === "instance") checkContent(run, s, node, unused);
+    if (unused) for (const instance of instancesOf(node)) auditInstance(run, s, instance);
     if (node.kind === "struct") checkStruct(run, s, node, (done ??= new Set()));
     if (node.kind === "enum" && (!unused || !hasUnknownParameter(s))) enumeration(run, s, node);
     if (node.kind === "instance") {

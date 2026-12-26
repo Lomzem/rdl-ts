@@ -4,6 +4,10 @@ import { flag, int, value, type Session } from "./session.js";
 import type { Item } from "./allocation.js";
 import type { ItemCopy, KeptItem, Part } from "./parts.js";
 import type { Draft } from "./types.js";
+import type { Default, Scope } from "./scope.js";
+import { evaluate } from "./expressions.js";
+import { builtinProperties } from "./properties.js";
+import { convert } from "./structs.js";
 
 const noNames = Object.freeze(nullRecord<never>());
 function record<V>(entries: ReadonlyMap<string, V | undefined>): Readonly<Record<string, V>> {
@@ -107,6 +111,23 @@ function bits(run: Session, d: Draft, count: bigint) {
   );
   return 0;
 }
+/** The width that a register at the end of a body gets without one of its own, if it is known. */
+function defaultRegWidth(run: Session, { scope }: Draft) {
+  let width = builtinProperties.regwidth?.default;
+  for (let s: Scope | undefined = scope; s; s = s.parent) {
+    const known = s.defaults.get("regwidth");
+    if (!known) continue;
+    width = run.quietly(() => valueOf(run, known));
+    break;
+  }
+  const result = width?.kind === "integer" ? Number(width.value) : undefined;
+  return Number.isSafeInteger(result) ? result : undefined;
+}
+function valueOf(run: Session, { node, scope }: Default) {
+  const { type = "" } = builtinProperties[node.property] ?? {};
+  const v = evaluate(run, scope, node.expression?.ast);
+  return v && convert(run, scope, type, v, node.range);
+}
 type Child = Pick<Draft, "kind">;
 const isContent = ({ kind }: Child) => kind !== "signal";
 function instance(
@@ -136,15 +157,15 @@ function instance(
     children: present.length ? Object.freeze(present) : none,
   };
   const { size, occupiedSize, stride, placement } = d;
-  const explicitAddress = placement.address !== undefined,
-    layout = {
-      address,
-      size,
-      occupiedSize,
-      stride,
-      alignment: placement.alignment,
-      explicitAddress,
-    };
+  const layout = {
+    address,
+    size,
+    occupiedSize,
+    stride,
+    alignment: placement.alignment,
+    explicitAddress: placement.address !== undefined,
+    explicitStride: placement.stride !== undefined,
+  };
   const kind = d.kind;
   switch (kind) {
     case "signal":
@@ -166,6 +187,7 @@ function instance(
         ...common,
         ...layout,
         kind,
+        defaultRegWidth: defaultRegWidth(run, d),
         memEntries: int(d, "mementries"),
         memWidth: bits(run, d, int(d, "memwidth")),
       });
@@ -181,6 +203,11 @@ function instance(
       });
     case "addrmap":
     case "regfile":
-      return Object.freeze({ ...common, ...layout, kind });
+      return Object.freeze({
+        ...common,
+        ...layout,
+        kind,
+        defaultRegWidth: defaultRegWidth(run, d),
+      });
   }
 }

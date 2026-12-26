@@ -32,13 +32,33 @@ A partial analysis has a map and coverage gaps. A failed analysis has no map. JS
 
 Addresses, sizes, dimensions, and integer property values are of type `bigint`. Widths and bit positions are of type `number`.
 
-`explicitAddress` of an instance tells whether the source gives its address with `@`. If not, the layout rules do. `alignment` is the value of its `%=`. Both have the result of macros and parameters.
+`explicitAddress` of an instance tells whether the source gives its address with `@`, and `explicitStride` whether it gives the stride with `+=`. If not, the layout rules do. `alignment` is the value of its `%=`. All three have the result of macros and parameters. The property `alignment` of an address map or a register file is another thing, because it applies to the instances in that container.
+
+`defaultRegWidth` of an address map, a register file or a memory is the width of a new register at the end of its body, if the register has no `regwidth` of its own. It is `undefined` if the default there has no usable value.
+
+`map.enumsFor(field)` lists the enums that `encode` of a field can name, the ones of the innermost body first. The place that counts is the assignment to `encode` in effect, or the end of the body of the field if neither that body nor one around it sets `encode` there. A `default` does not count. `definition` has the name and the members, `source` is the declaration in the source, and `nameRange` is the name in it:
+
+```ts
+import { compile } from "@lomzem/rdl";
+
+const text = `enum Mode { off = 0; on = 1; };
+  addrmap top { enum State { idle = 0; }; reg { field {} mode; } control; };`;
+const analysis = compile(text);
+if (analysis.status === "valid")
+  for (const field of analysis.map.fields())
+    for (const { definition, source } of analysis.map.enumsFor(field) ?? [])
+      console.log(definition.name, source.range.start); // State 48, then Mode 0
+```
+
+The first call for a map takes about as long as an analysis without `previous`, and so does the first read of `references`. Both together take that time only once.
+
+`analysis.enums` lists every enum of the source with its `name`, `nameRange` and `source`, also in types without an instance and in a failed analysis. It takes much less time than `references`, so use it to find out whether a source has enums at all. The `nameRange` of an enum is the `definition` of each reference to it. Text that the preprocessor leaves out does not count.
 
 The `range` of a diagnostic gives offsets in the text. After `open` or `openSource`, `project.locate(range)` gives a `Result` with the line and the column, which both start at 0. If the parser needs one symbol, the diagnostic has it as `expected`. If a syntax error can be the reason for another error, that error has the range of the syntax error as `cause`.
 
 `RegisterMap.walk()`, `registers()`, and `fields()` iterate over declarations without expanding arrays. Use `find(path)` for an indexed element and `at(address)` for all address hits. Use `parentOf(instance)` and `effectiveProperty(instance, name)` to inspect an instance. `source(instance)`, `definition(instance)`, and `propertySource(instance, name)` give its places in the source. A map returns `undefined` for an instance of another map.
 
-`structuredClone` can copy `map.roots`, for example to send them from a Worker, and `createMap({ complete, roots })` makes a map of the copy. The copy has no places in the source, so ask the original map for them.
+`structuredClone` can copy `map.roots`, for example to send them from a Worker, and `createMap({ complete, roots })` makes a map of the copy. The copy has no places in the source, so `source`, `definition`, `propertySource` and `enumsFor` give `undefined` for it. Ask the original map for them.
 
 A warning with a code that ends in `.tool-dependent` shows where another tool can give another result. For example, the name of an anonymous component, which is a type in SystemRDL 2.0 (5.1.1), counts only if no type has that name of its own. The codes are:
 

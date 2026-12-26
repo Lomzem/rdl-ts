@@ -13,6 +13,17 @@ export interface EnumDefinition {
   readonly name: string;
   readonly members: readonly EnumMemberValue[];
 }
+export interface EnumDeclaration {
+  readonly name: string;
+  /** Where the declaration has the name. It is the `definition` of each reference to the enum. */
+  readonly nameRange: SourceRange;
+  /** Where the declaration is, with all its members. */
+  readonly source: SourceProvenance;
+}
+/** An enum that one place of the source can name. */
+export interface VisibleEnum extends EnumDeclaration {
+  readonly definition: EnumDefinition;
+}
 interface Base {
   readonly name: string;
   readonly path: string;
@@ -33,11 +44,20 @@ interface Addressable extends Base {
   readonly alignment?: bigint;
   /** Whether the source gives the address with `@`. If not, the layout rules do. */
   readonly explicitAddress: boolean;
+  /** Whether the source gives the stride with `+=`. If not, it is the size of one element. */
+  readonly explicitStride: boolean;
 }
-export interface AddrmapInstance extends Addressable {
+interface Container extends Addressable {
+  /**
+   * The width of a new register at the end of the body, if the register does not give one. Absent
+   * if the default there has no usable value.
+   */
+  readonly defaultRegWidth?: number;
+}
+export interface AddrmapInstance extends Container {
   readonly kind: "addrmap";
 }
-export interface RegfileInstance extends Addressable {
+export interface RegfileInstance extends Container {
   readonly kind: "regfile";
 }
 export interface RegInstance extends Addressable {
@@ -47,7 +67,7 @@ export interface RegInstance extends Addressable {
   readonly virtual: boolean;
   readonly aliasTarget?: string;
 }
-export interface MemInstance extends Addressable {
+export interface MemInstance extends Container {
   readonly kind: "mem";
   readonly memEntries: bigint;
   readonly memWidth: number;
@@ -88,6 +108,12 @@ export interface RegisterMap extends MapInput {
   definition(instance: Instance): SourceProvenance | undefined;
   /** Where the source sets the effective property of an instance of this map. */
   propertySource(instance: Instance, name: string): SourceProvenance | undefined;
+  /**
+   * The enums that `encode` of a field of this map can name, the ones of the innermost body first.
+   * They are those at the assignment in effect, or at the end of the body of the field without an
+   * assignment there or in a body around it. A default does not count.
+   */
+  enumsFor(field: FieldInstance): readonly VisibleEnum[] | undefined;
   effectiveProperty(instance: Instance, name: string): PropertyValue | undefined;
 }
 export interface SymbolReference {
@@ -104,6 +130,11 @@ export interface TopSelection {
 interface Report {
   readonly diagnostics: readonly Diagnostic[];
   readonly topSelection?: TopSelection;
+  /**
+   * Every enum of the preprocessed source, in its order, also in a type without an instance.
+   * Computed when it is read, without the work that `references` needs.
+   */
+  readonly enums: readonly EnumDeclaration[];
 }
 /** An instance with the place that `systemrdl-compiler` gives it, in the form of the map. */
 export type ToolPlace =

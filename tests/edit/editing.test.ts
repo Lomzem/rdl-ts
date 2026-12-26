@@ -147,7 +147,7 @@ test("a bare property changes in place and leaves adjacent comments intact", () 
   expect(text(next)).toBe(original.replace("msb0", "msb0 = false"));
   expect(
     text(save(next, [{ kind: "removeProperty", target: target(next, "top"), property: "msb0" }])),
-  ).toBe(original.replace("msb0 /* keep */;", "/* keep */\n"));
+  ).toBe(original.replace("msb0 /* keep */;", "/* keep */"));
 });
 test("a bare dynamic assignment updates in place on one instance", () => {
   const original =
@@ -648,7 +648,7 @@ test.each(["a", "b"])("deleting %s preserves its comma-list sibling", (name) => 
 });
 test("deleting a sole inline instance removes only anonymous declarations and retains comments", () => {
   for (const [body, expected] of [
-    ["reg { /* inside */ field {} f; } a;", "/* inside */\n"],
+    ["reg { /* inside */ field {} f; } a;", "/* inside */"],
     ["reg R { field {} f; } a;", "reg R { field {} f; };"],
   ] as const) {
     const original = "// before\naddrmap top { " + body + " }; // after\n";

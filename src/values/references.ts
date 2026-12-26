@@ -4,7 +4,9 @@ import { reservedEnumValue, isReservedEnumType } from "./scalars.js";
 export interface ExpressionReference {
   readonly name: string;
   readonly range: SourceRange;
-  readonly kind: "identifier" | "member" | "property" | "type";
+  readonly kind: "identifier" | "member" | "property" | "type" | "struct";
+  /** For the member of a named type, the type and the expression with both. */
+  readonly of?: { readonly name: string; readonly range: SourceRange };
 }
 export function collectExpressionReferences(expr: ExpressionNode): readonly ExpressionReference[] {
   const refs: ExpressionReference[] = [];
@@ -21,22 +23,25 @@ export function collectExpressionReferences(expr: ExpressionNode): readonly Expr
         if (node.escaped || !reservedEnumValue(node.name))
           refs.push({ kind: "identifier", name: node.name, range: node.range });
         break;
-      case "select":
-        if (node.operator === "::" && node.base.kind === "identifier")
-          refs.push({ kind: "type", name: node.base.name, range: node.base.range });
-        else pending.push(node.base);
+      case "select": {
+        const { base, name, range } = node;
+        const type = node.operator === "::" && base.kind === "identifier" ? base : undefined;
+        if (type) refs.push({ kind: "type", name: type.name, range: type.range });
+        else pending.push(base);
         refs.push({
           kind: node.operator === "->" ? "property" : "member",
-          name: node.name,
+          name,
           range: node.nameRange,
+          ...(type && { of: { name: type.name, range } }),
         });
         break;
+      }
       case "index":
         pending.push(node.index, node.base);
         if (node.endIndex) pending.push(node.endIndex);
         break;
       case "struct":
-        refs.push({ kind: "type", name: node.typeName, range: node.typeRange });
+        refs.push({ kind: "struct", name: node.typeName, range: node.typeRange });
         for (const entry of node.entries) {
           refs.push({ kind: "member", name: entry.name, range: entry.range });
           pending.push(entry.value);

@@ -98,7 +98,7 @@ export function assign(
   if (!a.nameRange) return failure("uncertain-target", "Missing property name.");
   if (!a.expression) return changes.add({ ...a.nameRange, start: a.nameRange.end }, suffix);
   if (value !== undefined) return changes.add(a.expression.range, value);
-  return changes.add({ ...a.expression.range, start: a.nameRange.end }, "", "inline");
+  return changes.add({ ...a.expression.range, start: a.nameRange.end }, "", "suffix");
 }
 function dynamic(changes: Changes, i: Instance, property: string) {
   const external = inputOf(changes.project)?.externalProperties ?? [];

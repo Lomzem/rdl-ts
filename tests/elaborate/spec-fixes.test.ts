@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+import assert from "node:assert/strict";
+import type { RdlValue } from "../../src/index.js";
+import { builtinProperties } from "../../src/elaborate/index.js";
 import { compile, type SourceOptions } from "../../src/project/index.js";
 const word = "reg {field {} f;} ctrl;";
 const top = (body = word) => "addrmap top {" + body + "};";
@@ -516,6 +519,156 @@ test.each([
     expect(found.map(({ message }) => message)).toEqual([`Unknown identifier '${name}'.`]);
     expect(uses || report.diagnostics.length).toBe(1);
   }
+});
+const known = "enum e {one=1;};reg T {field {} f;};";
+test.each([
+  ["default reset=e::missing;", "expression.name", "e::missing"],
+  ["default reset=(true?e::one:e::missing);", "expression.name", "e::missing"],
+  ["default next=own->missing;", "property.unknown", "missing"],
+  ["default next=own->desc;", "reference.property", "desc"],
+  ["default encode=T;", "expression.name", "T"],
+  ["default reset=T::one;", "expression.name", "T"],
+  ["default next=later;", "name.before-declaration", "later"],
+])("a default that nothing takes has an error in %s", (body, code, place) => {
+  const inside = `field {} own;${body}field {} later;`;
+  for (const text of [
+    `${known}reg R {${inside}};${top()}`,
+    `${known}reg R #(longint P) {${inside}};${top()}`,
+    `${known}regfile F {reg {${inside}} a;};${top()}`,
+  ]) {
+    const { diagnostics } = compile(text);
+    expect(diagnostics.map(({ code }) => code)).toEqual([code]);
+    const { start = 0, end } = diagnostics[0]?.range ?? {};
+    expect(text.slice(start, end)).toBe(place);
+  }
+});
+test.each([
+  "default reset=1'(e::one);",
+  "default reset=P;",
+  "default encode=e;",
+  "default encode=own;",
+  "default next=own->intr;",
+  "default next=own->count;",
+  "default resetsignal=s;",
+  "default onread=rclr;",
+  "default udp=t'{m:P==1};",
+])("a type without an instance can have %s", (body) => {
+  const declared = `${known}struct t {boolean m;};property udp {type=t;component=all;};property count {type=longint;component=field;};signal {activehigh;} s;`;
+  const type = `reg R #(longint P) {enum own {two=2;};field {} own;${body}field {} f;};`;
+  valid(`${declared}${type}${top()}`);
+});
+test("a parameter of a type without an instance hides an outer signal of its name", () => {
+  valid(`field F #(longint s=1) {reset=s;};signal {activehigh;} s;${top()}`);
+});
+/** Fields that together have each property that a reference can name, and a register with interrupts. */
+const targets = `signal {activehigh;} s;reg {
+    field {} m;
+    field {we;swwe;hwset;hwclr;reset=0;} a;a->next=m;a->hwenable=m;a->resetsignal=s;
+    field {} b;b->hwmask=m;
+    field {counter;incrvalue=1;decrvalue=1;incrthreshold;decrthreshold;} c;
+    field {intr;} i;i->enable=m;i->haltenable=m;
+    field {intr;} j;j->mask=m;j->haltmask=m;
+  } x;reg {field {} f;} user;`;
+test.each([...Object.keys(builtinProperties), "halt", "missing"])(
+  "a reference to '%s' needs the same name in used and in unused types",
+  (name) => {
+    const isValid = (wrap: (body: string) => string) => (target: string) =>
+      codes(wrap(`${targets}user.f->next=${target}->${name};`)).length === 0;
+    const all = ["x", "x.a", "x.b", "x.c", "x.i", "x.j"];
+    const used = all.filter(isValid(top)),
+      unused = all.filter(isValid((body) => `regfile Unused {${body}};${top()}`)),
+      asDefault = isValid((body) => top(body.replace("user.f->next", "default next")))("x");
+    expect(unused).toEqual(used.length ? all : []);
+    expect(asDefault).toBe(used.length > 0);
+  },
+);
+test.each(["intr", "halt"])("a field has no output '%s', but its register has one", (name) => {
+  const body = (target: string) => top(`${targets}user.f->next=${target}->${name};`);
+  valid(body("x"));
+  for (const field of ["x.i", "x.j"]) expect(codes(body(field))).toEqual(["reference.property"]);
+});
+test("a register has the outputs of its interrupts, also in a type without an instance", () => {
+  const body = `${targets}default next=x->halt;reg {field {} g;} other;user.f->next=x->intr;`;
+  for (const text of [top(body), `regfile Unused {${body}};${top()}`]) valid(text);
+});
+const steps = "incr decr incrvalue decrvalue incrsaturate decrsaturate saturate";
+test.each([
+  ["counter;", "incr decr incrvalue incrsaturate decrsaturate saturate"],
+  ["counter;incrvalue=4'd3;", "incr decr incrvalue incrsaturate decrsaturate saturate"],
+  ["counter;incrwidth=2;", "incr decr incrsaturate decrsaturate saturate"],
+  ["counter;decrvalue=4'd3;", "incr decr decrvalue incrsaturate decrsaturate saturate"],
+  ["counter;decrsaturate;overflow;", steps],
+  ["", ""],
+])("a reference to a field with '%s' can name '%s'", (body, expected) => {
+  const known = steps.split(" ").filter((name) => {
+    const width = name.endsWith("value") ? 4 : 1;
+    const fields = `field {${body}} c[4];field {} f[${width}];`;
+    return !codes(top(`reg {${fields}f->next=c->${name};} r0;`)).length;
+  });
+  expect(known.join(" ")).toBe(expected);
+});
+test.each([
+  ["longint unsigned", "e::one", 1n],
+  ["longint unsigned[]", "'{e::one,e::two}", [1n, 2n]],
+  ["one", "one'{m:e::two}", 2n],
+  ["many", "many'{m:'{e::one}}", [1n]],
+])("an enumerator is a number where a value of type %s needs one", (type, value, expected) => {
+  const declared = `enum e {one=1;two=2;};struct one {longint unsigned m;};struct many {bit m[];};`;
+  const property = (initial: string) => `property udp {type=${type};component=field;${initial}};`;
+  const plain = (v: RdlValue | undefined): unknown => {
+    if (v?.kind === "struct") return plain(v.fields.m);
+    if (v?.kind === "array") return v.elements.map(plain);
+    return v?.kind === "integer" ? v.value : v;
+  };
+  for (const text of [
+    `${declared}${property("")}${top(`reg {field {udp=${value};} f;} r0;`)}`,
+    `${declared}${property(`default=${value};`)}${top("reg {field {udp;} f;} r0;")}`,
+  ]) {
+    const report = compile(text);
+    assert(report.status === "valid");
+    const udp = report.map.find("top.r0.f")?.properties.udp;
+    expect(udp?.state === "known" && plain(udp.value)).toEqual(expected);
+    const warned = report.diagnostics.map(({ range }) => text.slice(range?.start, range?.end));
+    expect(new Set(warned).size).toBe(1);
+  }
+});
+test.each(["1,e::one", "e::one,1", "e::one,other::one"])(
+  "an array of numbers cannot have elements of several types: '{%s}",
+  (elements) => {
+    const declared = "enum e {one=1;};enum other {one=1;};struct many {longint unsigned m[];};";
+    for (const [type, value] of [
+      ["longint unsigned[]", `'{${elements}}`],
+      ["many", `many'{m:'{${elements}}}`],
+    ]) {
+      const property = `property udp {type=${type};component=field;};`;
+      const text = `${declared}${property}${top(`reg {field {udp=${value};} f;} r0;`)}`;
+      expect(codes(text)).toEqual(["property.type"]);
+    }
+  },
+);
+test("the references cover all of a type without an instance", () => {
+  const inside = `field {reset=1'(e::one);} f[e::one]=1'(e::one);f->reset=P+e::one;default reset=e::one+P;`;
+  const text = `${known}reg V #(longint N=1) {field {} f[e::one:0];};
+    regfile U #(longint P, longint Q=e::one) {
+      reg {${inside}} a[e::one] @e::one += e::one;T b %=e::one;V #(.N(e::one)) c;
+    };${top()}`;
+  const report = compile(text);
+  assert(report.status === "valid");
+  const uses = [...text.matchAll(/e::(?=one)/gu)].map(({ index }) => index + 3);
+  const found = report.references.filter(({ name }) => name === "one");
+  expect(found.map(({ range }) => range.start)).toEqual(uses);
+});
+test("a name in a type without an instance is not a later root signal", () => {
+  valid(`reg R {field {} s;default next=s;field {} f;};signal {activehigh;} s;${top()}`);
+});
+test("a repeated component takes the defaults before it", () => {
+  const twice = 'reg {field {} f;} a;default desc="late";reg {field {} f;} a;';
+  const report = compile(top(`regfile {${twice}} group;`));
+  assert(report.status === "partial");
+  const own = report.map
+    .find("top.group")
+    ?.children.map(({ properties }) => properties.desc?.state);
+  expect(own).toEqual(["unset", "known"]);
 });
 test("a default after the top needs the declaration of each name", () => {
   expect(codes(top() + "default next=gone;")).toEqual(["expression.name"]);

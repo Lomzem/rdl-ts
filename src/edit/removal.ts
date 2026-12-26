@@ -27,9 +27,9 @@ function listOf(
     const removeRest = () => {
       if (parent.anonymous || !bodyRange) return changes.removeStatement(range);
       const storage = /^(?:external|internal)\s+/.exec(text.slice(range.start, bodyRange.start));
-      if (storage) changes.add({ ...range, end: range.start + storage[0].length }, "", true);
+      if (storage) changes.add({ ...range, end: range.start + storage[0].length }, "", "inline");
       const end = instances.at(-1)?.range.end ?? range.end;
-      return changes.add({ documentId, start: bodyRange.end + 1, end }, "", true);
+      return changes.add({ documentId, start: bodyRange.end + 1, end }, "", "suffix");
     };
     return { instances, deleted, removeRest };
   }
@@ -55,7 +55,7 @@ export function deleteInstance(changes: Changes, doc: SourceDocument, node: Inst
 }
 /** The deleted instances that follow each other, with the comma after or before them. */
 function runsOf({ instances, deleted }: InstanceList) {
-  const runs: SourceRange[] = [];
+  const runs: (SourceRange & { readonly isLast: boolean })[] = [];
   let first: InstanceNode | undefined;
   for (const [i, instance] of instances.entries()) {
     const next = instances[i + 1];
@@ -68,6 +68,7 @@ function runsOf({ instances, deleted }: InstanceList) {
         ...range,
         start: start ?? range.start,
         end: next?.range.start ?? instance.range.end,
+        isLast: !next,
       });
     }
   }
@@ -79,7 +80,9 @@ export function removeInstances(changes: Changes): Outcome {
     const isEmpty = list.deleted.size === list.instances.length;
     const removed = isEmpty
       ? [list.removeRest()]
-      : runsOf(list).map((range) => changes.add(range, "", true));
+      : runsOf(list).map(({ isLast, ...range }) =>
+          changes.add(range, "", isLast ? "suffix" : "inline"),
+        );
     for (const result of removed) if (!result.ok) return result;
   }
   return ok(undefined);

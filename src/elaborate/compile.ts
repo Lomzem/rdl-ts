@@ -8,7 +8,8 @@ import {
   type Statement,
   type SyntaxNode,
 } from "../syntax/index.js";
-import type { Instance, RegisterMap, SymbolReference } from "../map/index.js";
+import type { Instance, RegisterMap } from "../map/index.js";
+import { EnumNames } from "./enum-names.js";
 import { referencesOf, reportOf } from "./findings.js";
 import { Places } from "./places.js";
 import { Part, partOf, typeName, type ItemCopy, type Level } from "./parts.js";
@@ -263,9 +264,11 @@ function repeat(input: ElaborateInput, source: Source, indexed: boolean) {
   finish(run, roots);
   return { run, plan, roots };
 }
-export function referencesIn(input: ElaborateInput, source: Source): readonly SymbolReference[] {
-  const { run, plan } = repeat(input, source, true);
-  return referencesOf(run.places, findingsOf(run.self, plan.parts.flat()));
+/** What each name of a source stands for, and which enums the fields of its map can name. */
+export function namesIn(input: ElaborateInput, source: Source, map: RegisterMap) {
+  const { run, plan, roots } = repeat(input, source, true);
+  const references = referencesOf(run.places, findingsOf(run.self, plan.parts.flat()));
+  return { references, enums: new EnumNames(run.places, roots, map.roots) };
 }
 export function toolPlacesIn(input: ElaborateInput, source: Source, map: RegisterMap) {
   const { run, roots } = repeat(input, source, false);

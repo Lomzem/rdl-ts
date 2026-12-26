@@ -5,7 +5,7 @@ import {
   type Project,
   type ProjectInput,
 } from "../src/index.js";
-import { EditedDesign } from "./edited-designs.js";
+import { EditedDesign, sharedNames } from "./edited-designs.js";
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null;
@@ -33,7 +33,7 @@ function difference(
 /** All that an analysis tells, apart from `references`, which are slow and take no part in reuse. */
 function contentOf(analysis: Analysis) {
   if (analysis.status === "failed") return analysis;
-  const { map, status, diagnostics, topSelection } = analysis;
+  const { map, status, diagnostics, topSelection, enums } = analysis;
   const instances = [...map.walk()].map((instance) => {
     const places: unknown[] = [map.source(instance), map.definition(instance)];
     for (const name in instance.properties) {
@@ -44,7 +44,7 @@ function contentOf(analysis: Analysis) {
     return places;
   });
   const gaps = status === "partial" ? analysis.gaps : [];
-  return { status, diagnostics, topSelection, gaps, roots: map.roots, instances };
+  return { status, diagnostics, topSelection, enums, gaps, roots: map.roots, instances };
 }
 function analyze(project: Project) {
   const result = project.analyze("default");
@@ -98,11 +98,14 @@ export function chainFault(inputs: Iterable<ProjectInput>): EditFault | undefine
     if (found) return { step, difference: found, before: text, after: text };
   }
 }
-function* edits(seed: number, steps: number): Generator<ProjectInput> {
-  const design = new EditedDesign(seed);
+function* edits(design: EditedDesign, steps: number): Generator<ProjectInput> {
   for (let step = 0; step < steps; step++) {
     if (step) design.edit();
     yield design.input;
   }
 }
-export const editFault = (seed: number, steps: number) => chainFault(edits(seed, steps));
+export const editFault = (seed: number, steps: number) =>
+  chainFault(edits(new EditedDesign(seed), steps));
+/** Like `editFault`, for designs where several declarations have one name. */
+export const sharedNameFault = (seed: number, steps: number) =>
+  chainFault(edits(new EditedDesign(seed, sharedNames), steps));

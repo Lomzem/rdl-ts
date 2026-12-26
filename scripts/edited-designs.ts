@@ -121,6 +121,8 @@ const themes: readonly (readonly Kind[])[] = [
   ["inside", "deep", "instance"],
   ["nest", "inside", "register"],
 ];
+/** Several declarations with one name, in one component and around it. */
+export const sharedNames: readonly Kind[] = ["repeated", "repeated", "named", "named", "dynamic"];
 const LIMITS: readonly ProjectInput["limits"][] = [
   ...Array.from({ length: 12 }, () => undefined),
   { instances: 60 },
@@ -168,13 +170,14 @@ export class EditedDesign extends Random {
   private readonly isJoined: boolean;
   /** An edit far from the start of a text reads only a part of the text before it. */
   private readonly padding: string;
-  constructor(seed: number) {
+  /** The kinds of statement come from the seed if none are given. */
+  constructor(seed: number, kinds?: readonly Kind[]) {
     super(seed);
     this.isJoined = seed % 11 === 5;
     this.padding = seed % 2 ? "" : `/*${" padding".repeat(150)} */\n`;
     const all = [...new Set(themes.flat())];
     const extra = Array.from({ length: this.below(3) }, () => this.one(all));
-    this.kinds = [...(themes[seed % themes.length] ?? []), ...extra];
+    this.kinds = kinds ?? [...(themes[seed % themes.length] ?? []), ...extra];
     const others = new Set(["top", "tail", "RC"]);
     const names = Object.keys(declarations).filter((name) => !others.has(name));
     this.root = names.map((name) => this.declaration(name));
@@ -320,6 +323,33 @@ export class EditedDesign extends Random {
     );
     return `reg {field {${f}} f[4];field {${g}} g[\`W];}`;
   }
+  private repeats(name: string) {
+    return {
+      repeated: () => {
+        const own = this.one(["", 'default desc="own";', "default owner=5;", "default sw=r;"]);
+        const [first, second] = [0, 1].map(() => this.one(["{}", "{hw=w;}", "{encode=g;}"]));
+        const field = this.one(["f", "f", "g"]);
+        const inner = this.one([
+          `reg {field ${first} f;field ${second} ${field};} ra;`,
+          `reg {field ${first} f;} f;${own}reg {field ${second} f;} ${field};`,
+          `reg f {field ${first} f;} ra;reg f {field ${second} f;} rb;`,
+          `RB f;reg {field ${second} g;} f;f.g->sw=r;`,
+        ]);
+        return { name, type: "FileA", text: `regfile {${own}${inner}} ${name};` };
+      },
+      named: () => {
+        const other = this.one(["f", "f", "g", "ra"]);
+        return this.one([
+          `enum ${other} {x=1;};`,
+          `struct ${other} {longint a;};`,
+          `reg ${other} {field {} f;};`,
+          `field ${other} {sw=r;};`,
+          `signal {} ${other};`,
+          `reg {field {} f;} ${other};`,
+        ]);
+      },
+    };
+  }
   private statements() {
     const i = this.serial++,
       name = `r${i}`;
@@ -396,6 +426,7 @@ export class EditedDesign extends Random {
       },
       deep: () =>
         `${this.known("FileA").name}.${this.one(["ra", "rb"])}.f->${this.one(["sw=r", "rset"])};`,
+      ...this.repeats(name),
       link: () => `${this.known("RA", "RB", "reg", "FileA").name}->link=${register()};`,
       property: () =>
         `${register()}->${this.one(['desc="late"', "owner=5", "ispresent=P==2", "owner"])};`,

@@ -13,5 +13,6 @@ export { validateGrammar } from "./grammar.js";
 export { readOutline, diagnosticsOf, type Outline } from "./outline.js";
 export { updateOutline } from "./update.js";
 export { documentOf } from "./document.js";
+export { enumsIn } from "./enums.js";
 export { dropNodes, nodesAt, nodesIn, withStatements, shellOf } from "./nodes.js";
 export type { Statement, Statements } from "./statements.js";
