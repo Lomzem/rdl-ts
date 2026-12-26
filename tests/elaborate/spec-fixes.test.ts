@@ -631,11 +631,21 @@ test.each([
     const warned = report.diagnostics.map(({ range }) => text.slice(range?.start, range?.end));
     expect(new Set(warned).size).toBe(1);
   }
-  const mixed = `${declared}property udp {type=longint unsigned[];component=field;};`;
-  expect(codes(`${mixed}${top("reg {field {udp='{1,e::one};} f;} r0;")}`)).toEqual([
-    "property.type",
-  ]);
 });
+test.each(["1,e::one", "e::one,1", "e::one,other::one"])(
+  "an array of numbers cannot have elements of several types: '{%s}",
+  (elements) => {
+    const declared = "enum e {one=1;};enum other {one=1;};struct many {longint unsigned m[];};";
+    for (const [type, value] of [
+      ["longint unsigned[]", `'{${elements}}`],
+      ["many", `many'{m:'{${elements}}}`],
+    ]) {
+      const property = `property udp {type=${type};component=field;};`;
+      const text = `${declared}${property}${top(`reg {field {udp=${value};} f;} r0;`)}`;
+      expect(codes(text)).toEqual(["property.type"]);
+    }
+  },
+);
 test("the references cover all of a type without an instance", () => {
   const inside = `field {reset=1'(e::one);} f[e::one]=1'(e::one);f->reset=P+e::one;default reset=e::one+P;`;
   const text = `${known}reg V #(longint N=1) {field {} f[e::one:0];};

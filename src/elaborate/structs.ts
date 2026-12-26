@@ -123,12 +123,13 @@ function subtype(run: Session, s: Scope, current: string, expected: string, use?
 }
 /** Replaces an enumerator by its number if the type needs a number (6.2.5.3). */
 export function toNumber(run: Session, type: string, v: RdlValue, range?: SourceRange): RdlValue {
-  // The elements of an array have one type, so a number beside an enumerator stays an error.
-  if (
-    v.kind === "array" &&
-    type.endsWith("[]") &&
-    v.elements.every(({ kind }) => kind === "enum")
-  ) {
+  if (v.kind === "array" && type.endsWith("[]")) {
+    const [first] = v.elements;
+    // Elements of several types stay an error, as in systemrdl-compiler.
+    const isOneEnum = v.elements.every(
+      (item) => item.kind === "enum" && first?.kind === "enum" && item.enumName === first.enumName,
+    );
+    if (!isOneEnum) return v;
     const elements = v.elements.map((item) => toNumber(run, type.slice(0, -2), item, range));
     return { ...v, elements };
   }
