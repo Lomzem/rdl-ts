@@ -25,6 +25,7 @@ import {
   type Session,
 } from "./session.js";
 import type { Draft } from "./types.js";
+import { isReferenceable } from "./references.js";
 import { convert, literal, members } from "./structs.js";
 import type { EnumDefinition } from "../map/index.js";
 import type { Scope } from "./scope.js";
@@ -346,8 +347,10 @@ export function checkNames(run: Session, s: Scope, ast: ExpressionNode, typeOnly
     if (!run.spend(s.depth * COST.scope)) return;
     const { kind, name, range, of } = reference;
     if (kind === "property") {
-      if (!builtinProperties[name] && !run.udps.has(name))
-        run.unknown("property.unknown", "property", name, range);
+      if (isReferenceable(run, name)) continue;
+      if (builtinProperties[name])
+        run.report("reference.property", `No referenceable property '${name}'.`, range);
+      else run.unknown("property.unknown", "property", name, range);
       continue;
     }
     if (kind === "member") {

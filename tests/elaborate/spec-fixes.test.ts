@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import assert from "node:assert/strict";
+import { builtinProperties } from "../../src/elaborate/index.js";
 import { compile, type SourceOptions } from "../../src/project/index.js";
 const word = "reg {field {} f;} ctrl;";
 const top = (body = word) => "addrmap top {" + body + "};";
@@ -523,6 +524,7 @@ test.each([
   ["default reset=e::missing;", "expression.name", "e::missing"],
   ["default reset=(true?e::one:e::missing);", "expression.name", "e::missing"],
   ["default next=own->missing;", "property.unknown", "missing"],
+  ["default next=own->desc;", "reference.property", "desc"],
   ["default encode=T;", "expression.name", "T"],
   ["default reset=T::one;", "expression.name", "T"],
   ["default next=later;", "name.before-declaration", "later"],
@@ -556,6 +558,48 @@ test.each([
 });
 test("a parameter of a type without an instance hides an outer signal of its name", () => {
   valid(`field F #(longint s=1) {reset=s;};signal {activehigh;} s;${top()}`);
+});
+/** Fields that together have each property that a reference can name, and a register with interrupts. */
+const targets = `signal {activehigh;} s;reg {
+    field {} m;
+    field {we;swwe;hwset;hwclr;reset=0;} a;a->next=m;a->hwenable=m;a->resetsignal=s;
+    field {} b;b->hwmask=m;
+    field {counter;incrvalue=1;decrvalue=1;incrthreshold;decrthreshold;} c;
+    field {intr;} i;i->enable=m;i->haltenable=m;
+    field {intr;} j;j->mask=m;j->haltmask=m;
+  } x;reg {field {} f;} user;`;
+test.each([...Object.keys(builtinProperties), "halt", "missing"])(
+  "a reference to '%s' needs the same name in used and in unused types",
+  (name) => {
+    const isValid = (wrap: (body: string) => string) => (target: string) =>
+      codes(wrap(`${targets}user.f->next=${target}->${name};`)).length === 0;
+    const all = ["x", "x.a", "x.b", "x.c", "x.i", "x.j"];
+    const used = all.filter(isValid(top)),
+      unused = all.filter(isValid((body) => `regfile Unused {${body}};${top()}`)),
+      asDefault = isValid((body) => top(body.replace("user.f->next", "default next")))("x");
+    expect(unused).toEqual(used.length ? all : []);
+    expect(asDefault).toBe(used.length > 0);
+  },
+);
+test("a register has the outputs of its interrupts, also in a type without an instance", () => {
+  const body = `${targets}default next=x->halt;reg {field {} g;} other;user.f->next=x->intr;`;
+  for (const text of [top(body), `regfile Unused {${body}};${top()}`]) valid(text);
+});
+const steps = "incr decr incrvalue decrvalue incrsaturate decrsaturate saturate";
+test.each([
+  ["counter;", "incr decr incrvalue incrsaturate decrsaturate saturate"],
+  ["counter;incrvalue=4'd3;", "incr decr incrvalue incrsaturate decrsaturate saturate"],
+  ["counter;incrwidth=2;", "incr decr incrsaturate decrsaturate saturate"],
+  ["counter;decrvalue=4'd3;", "incr decr decrvalue incrsaturate decrsaturate saturate"],
+  ["counter;decrsaturate;overflow;", steps],
+  ["", ""],
+])("a reference to a field with '%s' can name '%s'", (body, expected) => {
+  const known = steps.split(" ").filter((name) => {
+    const width = name.endsWith("value") ? 4 : 1;
+    const fields = `field {${body}} c[4];field {} f[${width}];`;
+    return !codes(top(`reg {${fields}f->next=c->${name};} r0;`)).length;
+  });
+  expect(known.join(" ")).toBe(expected);
 });
 test("the references cover all of a type without an instance", () => {
   const inside = `field {reset=1'(e::one);} f[e::one]=1'(e::one);f->reset=P+e::one;default reset=e::one+P;`;
