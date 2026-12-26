@@ -34,7 +34,7 @@ Addresses, sizes, dimensions, and integer property values are of type `bigint`. 
 
 `explicitAddress` of an instance tells whether the source gives its address with `@`, and `explicitStride` whether it gives the stride with `+=`. If not, the layout rules do. `alignment` is the value of its `%=`. All three have the result of macros and parameters. The property `alignment` of an address map or a register file is another thing, because it applies to the instances in that container.
 
-`defaultRegWidth` of an address map, a register file or a memory is the width of a new register at the end of its body, if the register has no `regwidth` of its own.
+`defaultRegWidth` of an address map, a register file or a memory is the width of a new register at the end of its body, if the register has no `regwidth` of its own. It is `undefined` if the default there has no usable value.
 
 `map.enumsFor(field)` lists the enums that `encode` of a field can name, the ones of the innermost body first. The place that counts is the end of the body of the field, or the assignment if another body sets `encode`. `definition` has the name and the members, and `source` is the declaration in the source:
 

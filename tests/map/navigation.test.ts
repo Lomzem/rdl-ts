@@ -211,6 +211,13 @@ test("a default for the width of registers that no register takes gives no messa
   assert(report.status === "valid");
   expect(report.map.find("top")).toMatchObject({ defaultRegWidth: 8 });
 });
+test("a default for the width of registers without a usable value gives no width", () => {
+  const report = compile('addrmap top {reg {field {} f;} a; default regwidth = "wide";};');
+  assert(report.status === "valid");
+  const root = report.map.find("top");
+  assert(root?.kind === "addrmap");
+  expect(root.defaultRegWidth).toBeUndefined();
+});
 /** The enums that a field can name, as the text of each declaration. */
 function enumsAt(text: string, path: string, previous = text) {
   const first = openSource(previous);

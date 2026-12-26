@@ -43,8 +43,11 @@ interface Addressable extends Base {
   readonly explicitStride: boolean;
 }
 interface Container extends Addressable {
-  /** The width of a new register at the end of the body, if the register does not give one. */
-  readonly defaultRegWidth: number;
+  /**
+   * The width of a new register at the end of the body, if the register does not give one. Absent
+   * if the default there has no usable value.
+   */
+  readonly defaultRegWidth?: number;
 }
 export interface AddrmapInstance extends Container {
   readonly kind: "addrmap";

@@ -111,7 +111,7 @@ function bits(run: Session, d: Draft, count: bigint) {
   );
   return 0;
 }
-/** The width that a register at the end of a body gets without one of its own. */
+/** The width that a register at the end of a body gets without one of its own, if it is known. */
 function defaultRegWidth(run: Session, { scope }: Draft) {
   let width = builtinProperties.regwidth?.default;
   for (let s: Scope | undefined = scope; s; s = s.parent) {
@@ -120,8 +120,8 @@ function defaultRegWidth(run: Session, { scope }: Draft) {
     width = run.quietly(() => valueOf(run, known));
     break;
   }
-  const result = width?.kind === "integer" ? Number(width.value) : 0;
-  return Number.isSafeInteger(result) ? result : 0;
+  const result = width?.kind === "integer" ? Number(width.value) : undefined;
+  return Number.isSafeInteger(result) ? result : undefined;
 }
 function valueOf(run: Session, { node, scope }: Default) {
   const { type = "" } = builtinProperties[node.property] ?? {};
