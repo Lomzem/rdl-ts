@@ -61,6 +61,15 @@ export function newline(text: string, pos: number) {
   const near = after < 0 ? text.lastIndexOf("\n", pos - 1) : after;
   return text[near - 1] === "\r" ? "\r\n" : "\n";
 }
+const isBlank = (text: string) => !text.trim();
+/** Whether nothing else is on the lines of a range. */
+function hasOwnLines(text: string, { start, end }: SourceRange) {
+  const feed = text.indexOf("\n", end);
+  return (
+    isBlank(text.slice(text.lastIndexOf("\n", start - 1) + 1, start)) &&
+    isBlank(text.slice(end, feed < 0 ? undefined : feed))
+  );
+}
 /** Joins removals on one line or on lines that follow. The text of a removal is its comments. */
 function joined(text: string, edits: readonly TextEdit[], removals: ReadonlySet<TextEdit>) {
   const result: { edit: TextEdit; isRemoval: boolean }[] = [];
@@ -111,7 +120,9 @@ function trimmed(text: string, edits: readonly TextEdit[], removals: ReadonlySet
     } else if (startsLine) result.push({ ...edit, end });
     else if (endsLine) result.push({ ...edit, start });
     else if (text[start - 1] === "{" && text[end] === "}") result.push({ ...edit, start, end });
-    else result.push(start < edit.start ? { ...edit, end } : edit);
+    else if (text[end] === "}" && end === edit.end) result.push({ ...edit, start });
+    else if (start < edit.start || text[start - 1] === "{") result.push({ ...edit, end });
+    else result.push(edit);
   }
   return result;
 }
@@ -128,6 +139,11 @@ function declaredComponents(documents: Iterable<SourceDocument>) {
     }
   return declared;
 }
+/**
+ * How the comments of a removed text stay: on lines of their own, in the line, or in the line and
+ * after a space.
+ */
+type Retained = "lines" | "inline" | "suffix";
 export class Changes {
   private readonly assigned = new Map<readonly SyntaxNode[], Map<string, AssignmentNode[]>>();
   private components?: ReadonlyMap<string, ReadonlySet<string>>;
@@ -196,8 +212,8 @@ export class Changes {
     const components = this.components.get(property);
     return components?.has("all") === true || components?.has(kind) === true;
   }
-  /** Comments in the range stay on lines of their own, or `inline`, each after a space. */
-  add(range: SourceRange, text: string, retain: boolean | "inline" = false): Outcome {
+  /** Refuses a range with comments, unless they stay in some form. */
+  add(range: SourceRange, text: string, retain?: Retained): Outcome {
     const doc = this.documents.get(range.documentId);
     if (!doc) return failure("missing-document", "Missing document: " + range.documentId);
     if (!doc.writable) return failure("read-only", "Read-only document: " + doc.id);
@@ -209,12 +225,17 @@ export class Changes {
     );
     if (comments.length && !retain)
       return failure("comment-intersection", "Replacement would remove a comment.");
-    const saved = comments.map((c) => {
-      const line = c.text + newline(doc.text, c.range.end);
-      if (retain !== "inline") return line;
-      return " " + (c.text.startsWith("//") ? line : c.text);
-    });
-    this.edits.push({ ...range, text: saved.join("") + text });
+    const indent = indentation(doc.text, range.start);
+    let saved = retain === "suffix" ? " " : "";
+    for (const [i, { text: comment, range: place }] of comments.entries()) {
+      const isLast = i === comments.length - 1,
+        needsLine = retain === "lines" || comment.startsWith("//");
+      saved += comment;
+      if (needsLine) saved += newline(doc.text, place.end);
+      if (needsLine && !(isLast && retain === "lines")) saved += indent;
+      else if (!isLast) saved += " ";
+    }
+    this.edits.push({ ...range, text: (comments.length ? saved : "") + text });
     return ok(undefined);
   }
   assign(parent: SyntaxNode, assignment: Assignment) {
@@ -233,7 +254,8 @@ export class Changes {
     return own + step;
   }
   removeStatement(range: SourceRange): Outcome {
-    const removed = this.add(range, "", true),
+    const text = this.documents.get(range.documentId)?.text ?? "";
+    const removed = this.add(range, "", hasOwnLines(text, range) ? "lines" : "inline"),
       edit = this.edits.at(-1);
     if (removed.ok && edit) this.removals.add(edit);
     return removed;

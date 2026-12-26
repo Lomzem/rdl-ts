@@ -137,6 +137,7 @@ test.each([
   ["F[7:0] /* v */ =/* w */ 8'h1;", "F[7:0] /* v */ /* w */;"],
   ["F[7:0] = 8'h1 // w\r\n;", "F[7:0] // w\r\n;"],
   ["F[7:0] = // w\r\n8'h1;", "F[7:0] // w\r\n;"],
+  ["\n\t\tF[7:0] = // w\n\t\t\t8'h1;", "\n\t\tF[7:0] // w\n\t\t;"],
 ])("the removal of a reset leaves the comments of %j on their line", (before, after) => {
   const text = (field: string) => `reg R { field {} ${field} };`;
   const project = opened(text(before));
@@ -154,6 +155,18 @@ test.each([
   ["{ sw = r; /* w */ }", ["sw"], "{ /* w */ }"],
   ["{ /* w */ sw = r; }", ["sw"], "{ /* w */ }"],
   ["{\n  sw = r;\n}", ["sw"], "{\n}"],
+  ["{sw = r; hw = r;}", ["sw"], "{hw = r;}"],
+  ["{sw = r; hw = r;}", ["hw"], "{sw = r;}"],
+  ["{sw = r; hw = r; we;}", ["hw"], "{sw = r; we;}"],
+  ["{ sw = /* w */ r; hw = r; }", ["sw"], "{ /* w */ hw = r; }"],
+  ["{ sw = r; hw = /* a */ r /* b */; }", ["hw"], "{ sw = r; /* a */ /* b */ }"],
+  ["{ sw = /* a */ r; hw = /* b */ r; }", ["sw", "hw"], "{ /* a */ /* b */ }"],
+  ["{ sw = // w\n r; hw = r; }", ["sw"], "{ // w\n hw = r; }"],
+  [
+    "{\r\n\tsw = /* a */ r; // c\r\n\thw = /* a */ // b\r\n\t\tr;\r\n}",
+    ["hw"],
+    "{\r\n\tsw = /* a */ r; // c\r\n\t/* a */\r\n\t// b\r\n}",
+  ],
 ])("the removal of statements from %j leaves no second space", (before, removed, after) => {
   const project = opened(`field F ${before};`);
   const target = node(project, "F");
@@ -161,6 +174,19 @@ test.each([
     (property) => ({ kind: "removeProperty", target, property }) as const,
   );
   expect(edit(project, commands)).toBe(`field F ${after};`);
+});
+test.each([
+  ["T a, /* w */ b;", ["b"], "T a /* w */;"],
+  ["T a, /* w */ b, c;", ["b"], "T a, /* w */ c;"],
+  ["reg X {field {} f;} /* w */ a;", ["a"], "reg X {field {} f;} /* w */;"],
+  ["\treg {\r\n\t\t/* c1 */\r\n\t\tfield {} f; // c2\r\n\t} a;", ["a"], "\t/* c1 */\r\n\t// c2"],
+])("the removal of instances from %j leaves the comments in place", (before, removed, after) => {
+  const text = (body: string) => `reg T {field {} f;};\naddrmap top {\n${body}\n};`;
+  const project = opened(text(before));
+  const commands = removed.map(
+    (name) => ({ kind: "delete", target: node(project, name) }) as const,
+  );
+  expect(edit(project, commands)).toBe(text(after));
 });
 test("only a field gets a bit range", () => {
   const project = opened("reg R {field {} f;};addrmap top {R a[2];signal {} s;};");
