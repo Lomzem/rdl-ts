@@ -173,8 +173,13 @@ function hasFirstField({ parts }: Plan, { selection }: Earlier) {
   const first = parts.at(-1)?.findIndex((part) => part.hasField) ?? -1;
   return first < 0 || !!selection.live.at(-1)?.includes(first);
 }
-const findingsOf = (self: Part, parts: readonly Part[]) =>
-  [self, ...parts].map(({ findings }) => findings);
+function allParts({ parts, body, self }: Plan) {
+  const all = parts.flat();
+  // Only a split top has a slot for self. Otherwise self owns the whole recovered body.
+  if (!body) all.push(self);
+  return all;
+}
+const findingsOf = (parts: readonly Part[]) => parts.map(({ findings }) => findings);
 /** The items of all statements, in the order of the source. */
 function merge(children: readonly Draft[], parts: readonly Part[]): readonly (Draft | ItemCopy)[] {
   const known = new Map<Part, Draft[]>();
@@ -204,7 +209,7 @@ export function compile(input: ElaborateInput, source: Source, earlier?: Earlier
   const plan = planOf(segments, top, earlier?.selection);
   const { run, roots, selected } = start(input, source, plan, { earlier });
   const { places, self } = run,
-    parts = plan.parts.flat();
+    parts = allParts(plan);
   const movedItems: MovedItems = new Map();
   let items: readonly (Draft | ItemCopy)[] = [],
     context: Context | undefined;
@@ -236,7 +241,7 @@ export function compile(input: ElaborateInput, source: Source, earlier?: Earlier
     run.top?.present &&
     (!earlier || (isEqual(context, earlier.reusable.context) && hasFirstField(plan, earlier)));
   const { expanded } = source,
-    found = reportOf(places, new Causes(source.units), findingsOf(self, parts));
+    found = reportOf(places, new Causes(source.units), findingsOf(parts));
   return {
     enumNames: new EnumNames(places, parts, selected?.range),
     roots: Object.freeze(instances),
@@ -268,7 +273,7 @@ function repeat(input: ElaborateInput, source: Source, indexed: boolean) {
 }
 export function referencesIn(input: ElaborateInput, source: Source) {
   const { run, plan } = repeat(input, source, true);
-  return referencesOf(run.places, findingsOf(run.self, plan.parts.flat()));
+  return referencesOf(run.places, findingsOf(allParts(plan)));
 }
 export function toolPlacesIn(input: ElaborateInput, source: Source, map: RegisterMap) {
   const { run, roots } = repeat(input, source, false);

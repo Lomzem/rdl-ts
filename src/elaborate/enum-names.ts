@@ -15,6 +15,10 @@ import type { Source } from "./source.js";
 import { endOf, identifier, lookup, type Session } from "./session.js";
 import type { Draft } from "./types.js";
 
+function unwrapped(ast: ExpressionNode | undefined) {
+  while (ast?.kind === "parenthesized") ast = ast.expression;
+  return ast;
+}
 /** The member must survive the conversion to a number, including any explicit cast. */
 export function resetMember(
   run: Session,
@@ -22,15 +26,16 @@ export function resetMember(
   ast: ExpressionNode | undefined,
   value: bigint,
 ): ResetMember | undefined {
+  ast = unwrapped(ast);
   if (ast?.kind === "cast") {
     const { target } = ast;
     if (
       target.kind !== "identifier" ||
       target.escaped ||
-      (target.name !== "bit" && target.name !== "longint")
+      !["bit", "longint", "longint unsigned"].includes(target.name)
     )
       return;
-    ast = ast.operand;
+    ast = unwrapped(ast.operand);
   }
   if (ast?.kind !== "select" || ast.operator !== "::" || ast.base.kind !== "identifier") return;
   const {

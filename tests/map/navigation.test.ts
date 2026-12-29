@@ -367,6 +367,34 @@ test("a reset links only a direct member or a lossless bit or longint cast", () 
     undefined,
   ]);
 });
+test.each([
+  ["((\\reg::\\field))", true],
+  ["bit'((\\reg::\\field))", true],
+  ["((longint'(\\reg::\\field)))", true],
+  ["longint unsigned'(\\reg::\\field)", true],
+  ["longint unsigned'(\\reg::big)", false],
+  ["`RESET", true],
+  ["\\bit'(\\reg::\\field)", false],
+  ["\\longint'(\\reg::\\field)", false],
+  ["bit'((longint'(\\reg::\\field)))", false],
+  ["((bit'((\\reg::\\field + 0))))", false],
+] as const)(
+  "the reset %s links to its enum member only for a direct, lossless use",
+  (expression, linked) => {
+    const report = compile(`\`define RESET ((bit'(((\\reg::\\field)))))
+    enum \\reg { \\field=1; big=128'h1_00000000_00000001; };
+    reg R #(longint \\bit=2, longint \\longint=2) { field {} f[2]=${expression}; };
+    addrmap top { R r0; };`);
+    assert(report.status === "valid");
+    const field = report.map.find("top.r0.f"),
+      [declared] = report.enums;
+    assert(field?.kind === "field" && declared);
+    expect(field.reset).toBe(1n);
+    expect(report.map.resetMember(field)).toEqual(
+      linked ? { type: "reg", name: "field", definition: declared.nameRange } : undefined,
+    );
+  },
+);
 test("a local enum keeps the value of the parameter of each instance", () => {
   const report = compile(`reg R #(longint N=0) {
       enum E {v=N;};
@@ -393,6 +421,38 @@ test("a local enum keeps the value of the parameter of each instance", () => {
     );
   }
 });
+test.each(["}", "reg { field { };"])(
+  "an incomplete address map ending in %s keeps its own enums before and after repair",
+  (ending) => {
+    const body = `enum Mode { outer=0; };
+      addrmap top {
+        enum Mode { inner=1; };
+        reg { field { reset=bit'(Mode::inner); } f; } r0;
+        enum Late { other=2; };`;
+    const partial = openSource(body + ending);
+    assert(partial.ok);
+    const before = partial.value.analyze("default");
+    assert(before.ok && before.value.status === "partial");
+    const text = body + "};";
+    const repaired = openSource(text, { previous: partial.value });
+    assert(repaired.ok);
+    const after = repaired.value.analyze("default"),
+      fresh = compile(text);
+    assert(after.ok && after.value.status === "valid" && fresh.status === "valid");
+    const field = fresh.map.find("top.r0.f");
+    assert(field?.kind === "field");
+    const expected = fresh.map.enumsFor(field, "reset");
+    expect(expected).toMatchObject([{ name: "Mode", nameRange: fresh.enums[1]?.nameRange }]);
+    for (const { map } of [before.value, after.value]) {
+      const f = map.find(field.path);
+      assert(f?.kind === "field");
+      expect(map.enumsFor(f, "reset")).toEqual(expected);
+      expect(map.enumsFor(f)).toEqual(expected);
+      expect(map.resetMember(f)).toEqual(fresh.map.resetMember(field));
+      expect(map.find("top")?.enums).toEqual(fresh.map.find("top")?.enums);
+    }
+  },
+);
 test("enum choices and reset links move with declarations even on a reused field", () => {
   const text = (extra: string) => `addrmap top {
     reg {field {} f;} first;

@@ -52,7 +52,7 @@ if (analysis.status === "valid")
       console.log(definition.name, source.range.start); // State 48, then Mode 0
 ```
 
-`map.resetMember(field)` identifies the enum member that supplies the reset, including a default. For `Mode::off` it gives `type` of `Mode`, `name` of `off`, and `definition` at the name of the enum declaration. It also recognizes a `bit` or `longint` cast that preserves the value. It gives `undefined` for other expressions. The number is `field.reset`.
+`map.resetMember(field)` identifies the enum member that supplies the reset, including a default. For `Mode::off` it gives `type` of `Mode`, `name` of `off`, and `definition` at the name of the enum declaration. It ignores parentheses around the reference or cast. It recognizes one `bit`, `longint`, or `longint unsigned` cast if the cast preserves the value. It gives `undefined` for other expressions, including arithmetic and nested casts. The number is `field.reset`.
 
 The map answers both queries without another elaboration. The first read of `analysis.references` still requires one.
 

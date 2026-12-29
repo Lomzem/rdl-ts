@@ -122,7 +122,10 @@ export interface RegisterMap extends MapInput {
    * assignment, the place is the end of the field body.
    */
   enumsFor(field: FieldInstance, property?: EnumProperty): readonly VisibleEnum[] | undefined;
-  /** The member that supplies the reset, including a lossless bit or longint cast. */
+  /**
+   * The direct enum member that supplies the reset. Parentheses and one lossless
+   * `bit`, `longint`, or `longint unsigned` cast preserve the link.
+   */
   resetMember(field: FieldInstance): ResetMember | undefined;
   effectiveProperty(instance: Instance, name: string): PropertyValue | undefined;
 }
