@@ -2,6 +2,7 @@ import { ok } from "../source/index.js";
 import {
   isName,
   tokenizeExpression,
+  unescapeName,
   type AssignmentNode,
   type SyntaxNode,
 } from "../syntax/index.js";
@@ -90,7 +91,7 @@ export function assign(
   const suffix = value === undefined ? "" : " = " + value;
   if (!a) {
     const text = (target ? escaped(target) + "->" : "") + property + suffix + ";";
-    const names = tokenizeExpression(value ?? "").map((token) => token.text);
+    const names = tokenizeExpression(value ?? "").map((token) => unescapeName(token.text));
     changes.assign(node, { property, text, names, own: target === undefined });
     return ok(undefined);
   }

@@ -57,7 +57,7 @@ function publish(input: ElaborateInput, source: Source, compiled: Compiled): Ana
   const map: RegisterMap = adoptMap(
     { complete, roots },
     (range) => places.provenance(range),
-    (field) => names().enums.of(field),
+    (field, property) => names().enums.of(field, property),
   );
   const names = again(source, () => namesIn(input, source, map));
   const hasPlaces = diagnostics.some(({ toolDifference }) => toolDifference);

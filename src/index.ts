@@ -50,6 +50,7 @@ export type {
   EnumDeclaration,
   EnumDefinition,
   EnumMemberValue,
+  EnumProperty,
   EnumTypeValue,
   EnumValue,
   FieldInstance,
