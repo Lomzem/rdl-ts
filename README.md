@@ -36,7 +36,9 @@ Addresses, sizes, dimensions, and integer property values are of type `bigint`. 
 
 `defaultRegWidth` of an address map, a register file or a memory is the width of a new register at the end of its body, if the register has no `regwidth` of its own. It is `undefined` if the default there has no usable value.
 
-`map.enumsFor(field)` lists the enums that `encode` of a field can name, the ones of the innermost body first. The place that counts is the assignment to `encode` in effect, or the end of the body of the field if neither that body nor one around it sets `encode` there. A `default` does not count. `definition` has the name and the members, `source` is the declaration in the source, and `nameRange` is the name in it:
+`map.enumsFor(field)` lists the enums that `encode` can name, innermost body first. Use `map.enumsFor(field, "reset")` for a reset. The list uses the scope of the effective assignment. A dynamic override takes precedence over an instance initializer, which takes precedence over a reset in the field body. If the property has only a default or no assignment, the list uses the end of the field body.
+
+`definition` has the name and the members, `source` is the declaration in the source, and `nameRange` is the name in it:
 
 ```ts
 import { compile } from "@lomzem/rdl";

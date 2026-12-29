@@ -265,6 +265,48 @@ test("a map tells the enums that a field can name", () => {
     inTop.map((line) => line.replace("enum B", "enum C")),
   );
 });
+test("the enums for a reset follow the effective assignment on each instance of a field type", () => {
+  const report = compile(`enum Mode {root;}; enum Hidden {hidden;};
+    field F {enum Early {early;}; reset=Mode::root; enum Mode {local;}; encode=Mode;};
+    default reset=0;
+    field G {encode=Mode; enum Tail {tail;};};
+    reg R {
+      enum Mode {init;}; struct Hidden {boolean s;};
+      F a, b=Mode::init, c=0; G d;
+      enum Here {here;}; c->reset=Here::here; enum Last {last;};
+    };
+    addrmap top {
+      R first[2], second; enum Mode {top;}; second.c->reset=Mode::top; enum Late {late;};
+    };`);
+  assert(report.status === "valid");
+  const { map } = report;
+  function members(path: string, property?: "encode" | "reset") {
+    const field = map.find("top." + path);
+    assert(field?.kind === "field");
+    return map
+      .enumsFor(field, property)
+      ?.flatMap(({ definition }) => definition.members.map((m) => m.name));
+  }
+  expect(members("first.a", "reset")).toEqual(["early", "root", "hidden"]);
+  expect(members("first.b", "reset")).toEqual(["init"]);
+  expect(members("first[1].c", "reset")).toEqual(["init", "here"]);
+  expect(members("second.c", "reset")).toEqual(["top", "hidden"]);
+  expect(members("first.d", "reset")).toEqual(["tail", "root", "hidden"]);
+  expect(members("second.c", "encode")).toEqual(["early", "local", "hidden"]);
+  expect(members("second.c")).toEqual(["early", "local", "hidden"]);
+});
+test("a reset initializer sees earlier declarations in the same macro expansion", () => {
+  const report = compile(`\`define INIT enum Before {first;}; F f=Before::first; enum After {last;};
+    field F {enum Inside {member;};};
+    addrmap top {reg {\`INIT
+    } ctrl;};`);
+  assert(report.status === "valid");
+  const field = report.map.find("top.ctrl.f");
+  assert(field?.kind === "field");
+  expect(report.map.enumsFor(field, "reset")).toMatchObject([
+    { name: "Before", source: { generated: true } },
+  ]);
+});
 test("the enums of a field do not depend on absent instances and on the names of others", () => {
   const text = `addrmap top {
     reg {field {} f;} First, Last; enum A {a;}; enum First {b;};

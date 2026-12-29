@@ -95,6 +95,7 @@ export interface MapInput {
   readonly complete: boolean;
   readonly roots: readonly Instance[];
 }
+export type EnumProperty = "encode" | "reset";
 export interface RegisterMap extends MapInput {
   find(path: string): Instance | undefined;
   at(address: bigint): readonly AddressHit[];
@@ -109,11 +110,11 @@ export interface RegisterMap extends MapInput {
   /** Where the source sets the effective property of an instance of this map. */
   propertySource(instance: Instance, name: string): SourceProvenance | undefined;
   /**
-   * The enums that `encode` of a field of this map can name, the ones of the innermost body first.
-   * They are those at the assignment in effect, or at the end of the body of the field without an
-   * assignment there or in a body around it. A default does not count.
+   * The enums visible at the effective assignment to `property` (default `encode`), innermost
+   * body first. An instance initializer counts as a reset assignment. With only a default or no
+   * assignment, the place is the end of the field body.
    */
-  enumsFor(field: FieldInstance): readonly VisibleEnum[] | undefined;
+  enumsFor(field: FieldInstance, property?: EnumProperty): readonly VisibleEnum[] | undefined;
   effectiveProperty(instance: Instance, name: string): PropertyValue | undefined;
 }
 export interface SymbolReference {

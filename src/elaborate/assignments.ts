@@ -150,6 +150,13 @@ export function assign(
       "Property '" + name + "' cannot be assigned dynamically.",
       node.range,
     );
+  if (
+    run.indexed &&
+    s !== d.scope &&
+    origin !== "default" &&
+    (name === "encode" || name === "reset")
+  )
+    (d.enumOverrides ??= {})[name] = { scope: s, use: node.range };
   if (assignConstant(run, d, s, node, origin)) return;
   // Only a field can have a mask (table 6).
   const type = d.kind !== "field" && rule.type === "boolean|bit" ? "boolean" : rule.type;
@@ -215,7 +222,6 @@ export function dynamic(run: Session, s: Scope, node: AssignmentNode) {
       String(node.target),
       node.targetRange,
     );
-  if (node.property === "encode") target.encodedAt = { scope: s, use: node.range };
   assign(run, target, s, node, "dynamic");
 }
 export function setWidth(run: Session, d: Draft, width: bigint) {

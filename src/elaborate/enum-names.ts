@@ -1,4 +1,4 @@
-import type { EnumDeclaration, Instance, VisibleEnum } from "../map/index.js";
+import type { EnumDeclaration, EnumProperty, Instance, VisibleEnum } from "../map/index.js";
 import { enumsIn } from "../syntax/index.js";
 import { countLeading, freezeNew, provenanceForRange, type SourceRange } from "../source/index.js";
 import type { Places } from "./places.js";
@@ -24,16 +24,10 @@ interface View {
   readonly body: Body;
   readonly count: number;
 }
-/** The assignment that an edit of `encode` changes. It adds one to a field that has only a default. */
-const ownEncode = ({ declaration: { body } }: Draft) =>
-  body.find(
-    (node) =>
-      node.kind === "assignment" && !node.default && !node.dynamic && node.property === "encode",
-  );
 /** Finds the enums that each field can name. Keeps no draft, because these take much memory. */
 export class EnumNames {
   private readonly bodies = new Map<Scope, Body>();
-  private readonly views = new Map<Instance, View>();
+  private readonly views = new Map<Instance, Record<EnumProperty, View>>();
   constructor(
     private readonly places: Places,
     roots: readonly Draft[],
@@ -43,10 +37,10 @@ export class EnumNames {
     this.bodies.clear();
   }
   /** An inner enum comes first. */
-  of(field: Instance): readonly VisibleEnum[] {
+  of(field: Instance, property: EnumProperty): readonly VisibleEnum[] {
     const found: VisibleEnum[] = [],
       seen = new Set<string>();
-    for (let view = this.views.get(field); view; view = view.body.outer)
+    for (let view = this.views.get(field)?.[property]; view; view = view.body.outer)
       for (const { name, known } of view.body.types.slice(0, view.count)) {
         if (known && !seen.has(name)) found.push(known);
         seen.add(name);
@@ -59,11 +53,22 @@ export class EnumNames {
       const instance = instances[i];
       if (!instance) continue;
       if (d.kind === "field") {
-        const { scope, use } = d.encodedAt ?? { scope: d.scope, use: ownEncode(d)?.range };
-        this.views.set(instance, this.viewOf(scope, use));
+        this.views.set(instance, {
+          encode: this.atAssignment(d, "encode"),
+          reset: this.atAssignment(d, "reset"),
+        });
       }
       this.visit(d.children, instance.children);
     }
+  }
+  private atAssignment(d: Draft, property: EnumProperty) {
+    const override = d.enumOverrides?.[property];
+    if (override) return this.viewOf(override.scope, override.use);
+    const own = d.declaration.body.find(
+      (node) =>
+        node.kind === "assignment" && !node.default && !node.dynamic && node.property === property,
+    );
+    return this.viewOf(d.scope, own?.range);
   }
   /** What a place in a body can name, or its end if no place is given. */
   private viewOf(scope: Scope, use?: SourceRange): View {
