@@ -1,4 +1,5 @@
 export * from "./types.js";
+export { unescape as unescapeName } from "./cst.js";
 export type { ExpressionNode, UnaryOperator, BinaryOperator, StructEntry } from "./expr-ast.js";
 export {
   parseDocument,

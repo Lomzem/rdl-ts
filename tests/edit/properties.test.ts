@@ -180,3 +180,30 @@ function prepared(project: Project, command: EditCommand) {
   const candidate = prepare(project, [command]);
   return candidate.ok ? apply(project, candidate.value) : candidate;
 }
+
+test.each([
+  ["reset", "bit'(\\reg::v)"],
+  ["reset", "longint'(\\reg::v)"],
+  ["reset", "\\reg::v"],
+  ["encode", "\\reg"],
+])("a new %s = %s uses the escaped enum in the field body", (property, expression) => {
+  const opened = openSource(`enum \\reg { v = 1; };
+    field F {
+      sw = rw;
+      enum \\reg { v = 1; };
+    };
+    reg R { F f[2]; };
+    addrmap top { R r0; };`);
+  assert(opened.ok);
+  const target = opened.value.documents[0]?.nodes[1];
+  assert(target?.kind === "component");
+  const next = prepared(opened.value, { kind: "setProperty", target, property, expression });
+  assert(next.ok);
+  const after = next.value.analyze("default");
+  assert(after.ok && after.value.status === "valid");
+  const local = after.value.enums[1];
+  assert(local);
+  expect(after.value.references.find((ref) => ref.name === "reg")?.definition).toEqual(
+    local.nameRange,
+  );
+});
