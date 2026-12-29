@@ -2,7 +2,7 @@ import { deepFreeze, none } from "../source/index.js";
 import { adoptMap, type Analysis, type RegisterMap } from "../map/index.js";
 import {
   compile,
-  namesIn,
+  referencesIn,
   segmentsOf,
   toolPlacesIn,
   type Compiled,
@@ -36,7 +36,7 @@ const again = <T>(source: Source, compute: () => T) =>
   });
 /** Apart from `elaborate`, because the result would keep every variable of one function in memory. */
 function publish(input: ElaborateInput, source: Source, compiled: Compiled): Analysis {
-  const { roots, places, diagnostics, gaps, selected } = compiled,
+  const { roots, places, enumNames, diagnostics, gaps, selected } = compiled,
     { top } = input.configuration;
   const topSelection =
     selected && top
@@ -57,9 +57,9 @@ function publish(input: ElaborateInput, source: Source, compiled: Compiled): Ana
   const map: RegisterMap = adoptMap(
     { complete, roots },
     (range) => places.provenance(range),
-    (field, property) => names().enums.of(field, property),
+    (field, property) => enumNames.of(field, property),
   );
-  const names = again(source, () => namesIn(input, source, map));
+  const references = again(source, () => referencesIn(input, source));
   const hasPlaces = diagnostics.some(({ toolDifference }) => toolDifference);
   const toolPlaces = again(source, () => (hasPlaces ? toolPlacesIn(input, source, map) : none));
   const common = { map, ...report };
@@ -68,7 +68,7 @@ function publish(input: ElaborateInput, source: Source, compiled: Compiled): Ana
       ...common,
       status: "valid",
       get references() {
-        return names().references;
+        return references();
       },
       get toolPlaces() {
         return toolPlaces();
@@ -82,7 +82,7 @@ function publish(input: ElaborateInput, source: Source, compiled: Compiled): Ana
     status: "partial",
     gaps,
     get references() {
-      return names().references;
+      return references();
     },
     get toolPlaces() {
       return toolPlaces();

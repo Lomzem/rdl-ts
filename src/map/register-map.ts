@@ -9,7 +9,7 @@ import type {
 } from "./types.js";
 import { elementOf, hitsAt } from "./elements.js";
 import { locator, stepOf } from "./locate.js";
-import { Assigned, Properties } from "./places.js";
+import { Assigned, MemberReset, Properties } from "./places.js";
 
 function* walk(nodes: readonly Instance[]): Generator<Instance> {
   for (const node of nodes) {
@@ -30,6 +30,7 @@ export function adoptMap(
   enumsFor?: (declared: Instance, property: EnumProperty) => readonly VisibleEnum[],
 ): RegisterMap {
   const { roots } = input;
+  const definitions = new WeakMap<SourceRange, SourceRange>();
   const elements = new WeakMap<Instance, Map<string, Instance>>();
   function element(node: Instance, indices: readonly bigint[]) {
     if (!indices.length) return node;
@@ -97,6 +98,16 @@ export function adoptMap(
     enumsFor(field, property = "encode") {
       const found = locate(field);
       return found && enumsFor?.(found.declared, property);
+    },
+    resetMember(field) {
+      const member = MemberReset.of(locate(field)?.declared.properties.reset);
+      if (!member || !provenance) return;
+      let definition = definitions.get(member.definition);
+      if (!definition) {
+        definition = provenance(member.definition).range;
+        definitions.set(member.definition, definition);
+      }
+      return Object.freeze({ type: member.type, name: member.name, definition });
     },
     effectiveProperty(instance, name) {
       if (Object.hasOwn(instance.properties, name) && locate(instance))

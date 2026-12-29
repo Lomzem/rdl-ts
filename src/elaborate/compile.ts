@@ -32,6 +32,7 @@ export interface Reusable extends Attributed {
   readonly spent: Spent;
 }
 export interface Compiled {
+  readonly enumNames: EnumNames;
   readonly roots: readonly Instance[];
   readonly places: Places;
   readonly diagnostics: readonly Diagnostic[];
@@ -237,6 +238,7 @@ export function compile(input: ElaborateInput, source: Source, earlier?: Earlier
   const { expanded } = source,
     found = reportOf(places, new Causes(source.units), findingsOf(self, parts));
   return {
+    enumNames: new EnumNames(places, parts, selected?.range),
     roots: Object.freeze(instances),
     places,
     diagnostics: deepFreeze([...expanded.diagnostics, ...found.diagnostics]),
@@ -264,11 +266,9 @@ function repeat(input: ElaborateInput, source: Source, indexed: boolean) {
   finish(run, roots);
   return { run, plan, roots };
 }
-/** What each name of a source stands for, and which enums the fields of its map can name. */
-export function namesIn(input: ElaborateInput, source: Source, map: RegisterMap) {
-  const { run, plan, roots } = repeat(input, source, true);
-  const references = referencesOf(run.places, findingsOf(run.self, plan.parts.flat()));
-  return { references, enums: new EnumNames(run.places, roots, map.roots) };
+export function referencesIn(input: ElaborateInput, source: Source) {
+  const { run, plan } = repeat(input, source, true);
+  return referencesOf(run.places, findingsOf(run.self, plan.parts.flat()));
 }
 export function toolPlacesIn(input: ElaborateInput, source: Source, map: RegisterMap) {
   const { run, roots } = repeat(input, source, false);

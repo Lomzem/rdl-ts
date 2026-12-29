@@ -5,6 +5,7 @@ import type { Item } from "./allocation.js";
 import type { ItemCopy, KeptItem, Part } from "./parts.js";
 import type { Draft } from "./types.js";
 import type { Default, Scope } from "./scope.js";
+import { keepViews } from "./enum-names.js";
 import { evaluate } from "./expressions.js";
 import { builtinProperties } from "./properties.js";
 import { convert } from "./structs.js";
@@ -145,6 +146,7 @@ function instance(
       "A present component cannot have only absent children.",
       d.declaration.range,
     );
+  if (d.kind === "field") keepViews(run, d);
   const common = {
     name: d.name,
     path: d.path,

@@ -2,6 +2,7 @@ import type { ComponentNode, SyntaxNode } from "../syntax/index.js";
 import type { EnumDefinition, Instance } from "../map/index.js";
 import type { ExpressionNode } from "../syntax/index.js";
 import { Findings } from "./findings.js";
+import type { DeclaredType } from "./scope.js";
 import type { Item } from "./allocation.js";
 
 /** An instance of the top after its analysis. */
@@ -73,6 +74,7 @@ export class Part {
   writes?: Set<string>;
   /** The types of other statements that have an instance because of it. */
   uses?: Set<string>;
+  types?: DeclaredType[];
   enums?: EnumDefinition[];
   items: readonly KeptItem[] = [];
   /** The number of address overlaps that it reports. */

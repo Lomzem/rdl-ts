@@ -167,7 +167,7 @@ export class Session {
     readonly input: ElaborateInput,
     readonly places: Places,
     /** Whether to keep the references, which take more memory than the map. */
-    readonly indexed: boolean,
+    private readonly indexed: boolean,
     private readonly levels: readonly Level[],
     /** What belongs to no statement but the top. */
     readonly self: Part,

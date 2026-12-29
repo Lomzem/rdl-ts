@@ -24,6 +24,13 @@ export interface EnumDeclaration {
 export interface VisibleEnum extends EnumDeclaration {
   readonly definition: EnumDefinition;
 }
+/** A direct reference to an enum member in the effective reset. */
+export interface ResetMember {
+  readonly type: string;
+  readonly name: string;
+  /** The name of the enum declaration, as in SymbolReference.definition. */
+  readonly definition: SourceRange;
+}
 interface Base {
   readonly name: string;
   readonly path: string;
@@ -115,6 +122,8 @@ export interface RegisterMap extends MapInput {
    * assignment, the place is the end of the field body.
    */
   enumsFor(field: FieldInstance, property?: EnumProperty): readonly VisibleEnum[] | undefined;
+  /** The member that supplies the reset, including a lossless bit or longint cast. */
+  resetMember(field: FieldInstance): ResetMember | undefined;
   effectiveProperty(instance: Instance, name: string): PropertyValue | undefined;
 }
 export interface SymbolReference {

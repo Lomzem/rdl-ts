@@ -41,6 +41,12 @@ function contentOf(analysis: Analysis) {
       if (property?.state === "known" && property.origin === "builtin") continue;
       if (property?.state !== "unset") places.push(map.propertySource(instance, name));
     }
+    if (instance.kind === "field")
+      places.push(
+        map.enumsFor(instance),
+        map.enumsFor(instance, "reset"),
+        map.resetMember(instance),
+      );
     return places;
   });
   const gaps = status === "partial" ? analysis.gaps : [];

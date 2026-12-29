@@ -1,8 +1,19 @@
 import type { AssignmentNode, ComponentNode, InstanceNode } from "../syntax/index.js";
 import type { EnumDefinition, RdlValue } from "../map/index.js";
 import type { Binding, Draft } from "./types.js";
+import type { SourceRange } from "../source/index.js";
+import type { Part } from "./parts.js";
 
+/** What a lookup after elaboration needs, without the syntax tree or its scope. */
+export interface DeclaredType {
+  readonly name: string;
+  readonly range: SourceRange;
+  readonly nameRange?: SourceRange;
+  readonly atTop: boolean;
+  definition?: EnumDefinition;
+}
 interface Name {
+  enumeration?: DeclaredType;
   type?: Binding;
   anonymous?: Binding;
   instance?: InstanceNode;
@@ -11,6 +22,7 @@ interface Name {
   draft?: Draft;
 }
 interface Tables {
+  types?: DeclaredType[];
   names?: Map<string, Name>;
   parameters?: Map<string, RdlValue | undefined>;
   enums?: Map<string, EnumDefinition>;
@@ -46,9 +58,8 @@ export class Scope {
   name(name: string): Readonly<Name> | undefined {
     return this.tables?.names?.get(name);
   }
-  /** The types with a name of their own, in no useful order. */
-  *types(): Generator<readonly [string, Binding["node"]]> {
-    for (const [name, { type }] of this.tables?.names ?? none) if (type) yield [name, type.node];
+  get types(): readonly DeclaredType[] | undefined {
+    return this.tables?.types;
   }
   /** A parameter without a value is known by name only, as in a component without an instance. */
   get parameters(): ReadonlyMap<string, RdlValue | undefined> {
@@ -58,11 +69,22 @@ export class Scope {
     return this.tables?.enums ?? none;
   }
   /** Like `declareInstance`, returns false and changes nothing if the name is taken. */
-  declareType(name: string, node: Binding["node"], anonymous: boolean) {
+  declareType(name: string, node: Binding["node"], anonymous: boolean, shared?: Part) {
     const entry = this.entry(name);
     const slot = anonymous ? "anonymous" : "type";
     if (entry[slot]) return false;
     entry[slot] = { node, scope: this.withCurrentDefaults() };
+    if (!anonymous) {
+      const type = {
+        name,
+        range: node.range,
+        nameRange: node.nameRange,
+        atTop: !!shared && !!this.owner,
+      };
+      const body = shared ?? this.shared();
+      (body.types ??= []).push(type);
+      if (node.kind === "enum") entry.enumeration = type;
+    }
     return true;
   }
   declareInstance(node: InstanceNode, inline?: ComponentNode) {
@@ -87,6 +109,8 @@ export class Scope {
     parameters.set(name, value);
   }
   setEnum(definition: EnumDefinition) {
+    const type = this.name(definition.name)?.enumeration;
+    if (type) type.definition = definition;
     (this.shared().enums ??= new Map()).set(definition.name, definition);
   }
   /** Returns false if the body already has such a default. */

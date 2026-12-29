@@ -1,6 +1,6 @@
 import type { SourceRange } from "../source/index.js";
 import type { RdlValue } from "../values/index.js";
-import type { Instance, PropertyOrigin, PropertyValue } from "./types.js";
+import type { Instance, PropertyOrigin, PropertyValue, ResetMember } from "./types.js";
 
 /*
  * Several maps can share one instance, and its text can be at another place in each source. So the
@@ -23,6 +23,19 @@ export class Assigned {
   }
 }
 Object.freeze(Assigned.prototype);
+
+/** Only a direct enum reset needs a second place, the declaration of its type. */
+export class MemberReset extends Assigned {
+  readonly #member: ResetMember;
+  constructor(value: RdlValue, origin: PropertyOrigin, range: SourceRange, member: ResetMember) {
+    super(value, origin, range);
+    this.#member = member;
+  }
+  static of(property: PropertyValue | undefined) {
+    return property && #member in property ? property.#member : undefined;
+  }
+}
+Object.freeze(MemberReset.prototype);
 
 /** The properties of an instance, which know the statement and the component of the instance. */
 export class Properties {

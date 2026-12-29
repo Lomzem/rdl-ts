@@ -7,6 +7,7 @@ import {
 } from "../source/index.js";
 import {
   Assigned,
+  MemberReset,
   Properties,
   type PropertyOrigin,
   type PropertyValue,
@@ -14,6 +15,7 @@ import {
 } from "../map/index.js";
 import type { AssignmentNode, ExpressionNode } from "../syntax/index.js";
 import { integerValue, reservedEnumValue, smallDecimal } from "../values/index.js";
+import { resetMember, viewOf } from "./enum-names.js";
 import { FieldProperties, unset } from "./field-properties.js";
 import { builtinProperties } from "./properties.js";
 import { builtin, COST, enabled, identifier, value, type Session } from "./session.js";
@@ -150,13 +152,10 @@ export function assign(
       "Property '" + name + "' cannot be assigned dynamically.",
       node.range,
     );
-  if (
-    run.indexed &&
-    s !== d.scope &&
-    origin !== "default" &&
-    (name === "encode" || name === "reset")
-  )
-    (d.enumOverrides ??= {})[name] = { scope: s, use: node.range };
+  if (s !== d.scope && origin !== "default") {
+    if (name === "encode") d.encodeView = viewOf(run, s, node.range);
+    if (name === "reset") d.resetView = viewOf(run, s, node.range);
+  }
   if (assignConstant(run, d, s, node, origin)) return;
   // Only a field can have a mask (table 6).
   const type = d.kind !== "field" && rule.type === "boolean|bit" ? "boolean" : rule.type;
@@ -178,8 +177,17 @@ export function assign(
       run.report("interrupt.modifier", "Interrupt modifiers require intr=true.", node.range);
     else if (node.modifier !== "nonsticky") d.interruptType = node.modifier;
   }
-  if (v) setAssigned(d, node, new Assigned(v, origin, node.range));
-  else if (node.expression)
+  if (v) {
+    const member =
+      name === "reset" &&
+      v.kind === "integer" &&
+      resetMember(run, s, node.expression?.ast, v.value);
+    setAssigned(
+      d,
+      node,
+      member ? new MemberReset(v, origin, node.range, member) : new Assigned(v, origin, node.range),
+    );
+  } else if (node.expression)
     setProperty(d, name, { state: "unavailable", reason: "Invalid property expression." });
   else setProperty(d, name, { state: "unset" });
 }

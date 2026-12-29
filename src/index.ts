@@ -66,6 +66,7 @@ export type {
   RegfileInstance,
   RegInstance,
   RegisterMap,
+  ResetMember,
   SignalInstance,
   StringValue,
   StructValue,
