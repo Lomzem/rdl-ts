@@ -1,4 +1,5 @@
-import { Properties, type PropertyValue } from "../map/index.js";
+import { Properties, type EnumProperty, type PropertyValue } from "../map/index.js";
+import type { View } from "./enum-names.js";
 import type { SourceRange } from "../source/index.js";
 
 export const unset: PropertyValue = Object.freeze({ state: "unset" });
@@ -8,6 +9,18 @@ export const unset: PropertyValue = Object.freeze({ state: "unset" });
  * prototype of the copy.
  */
 export class FieldProperties extends Properties {
+  #encode?: View;
+  #reset?: View;
+  static setViews(properties: Record<string, PropertyValue>, encode: View, reset: View) {
+    if (#encode in properties) {
+      properties.#encode = encode;
+      properties.#reset = reset;
+    }
+  }
+  static viewOf(properties: Readonly<Record<string, PropertyValue>>, property: EnumProperty) {
+    if (#encode in properties)
+      return property === "encode" ? properties.#encode : properties.#reset;
+  }
   constructor(
     v: Readonly<Record<string, PropertyValue>>,
     name: PropertyValue,

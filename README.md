@@ -52,7 +52,9 @@ if (analysis.status === "valid")
       console.log(definition.name, source.range.start); // State 48, then Mode 0
 ```
 
-The first call for a map takes about as long as an analysis without `previous`, and so does the first read of `references`. Both together take that time only once.
+`map.resetMember(field)` identifies the enum member that supplies the reset, including a default. For `Mode::off` it gives `type` of `Mode`, `name` of `off`, and `definition` at the name of the enum declaration. It ignores parentheses around the reference or cast. It recognizes one `bit`, `longint`, or `longint unsigned` cast if the cast preserves the value. It gives `undefined` for other expressions, including arithmetic and nested casts. The number is `field.reset`.
+
+The map answers both queries without another elaboration. The first read of `analysis.references` still requires one.
 
 `analysis.enums` lists every enum of the source with its `name`, `nameRange` and `source`, also in types without an instance and in a failed analysis. It takes much less time than `references`, so use it to find out whether a source has enums at all. The `nameRange` of an enum is the `definition` of each reference to it. Text that the preprocessor leaves out does not count.
 
@@ -60,7 +62,7 @@ The `range` of a diagnostic gives offsets in the text. After `open` or `openSour
 
 `RegisterMap.walk()`, `registers()`, and `fields()` iterate over declarations without expanding arrays. Use `find(path)` for an indexed element and `at(address)` for all address hits. Use `parentOf(instance)` and `effectiveProperty(instance, name)` to inspect an instance. `source(instance)`, `definition(instance)`, and `propertySource(instance, name)` give its places in the source. A map returns `undefined` for an instance of another map.
 
-`structuredClone` can copy `map.roots`, for example to send them from a Worker, and `createMap({ complete, roots })` makes a map of the copy. The copy has no places in the source, so `source`, `definition`, `propertySource` and `enumsFor` give `undefined` for it. Ask the original map for them.
+`structuredClone` can copy `map.roots`, for example to send them from a Worker, and `createMap({ complete, roots })` makes a map of the copy. The copy has no places in the source, so `source`, `definition`, `propertySource`, `resetMember` and `enumsFor` give `undefined` for it. Ask the original map for them.
 
 A warning with a code that ends in `.tool-dependent` shows where another tool can give another result. For example, the name of an anonymous component, which is a type in SystemRDL 2.0 (5.1.1), counts only if no type has that name of its own. The codes are:
 

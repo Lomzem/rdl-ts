@@ -307,6 +307,185 @@ test("a reset initializer sees earlier declarations in the same macro expansion"
     { name: "Before", source: { generated: true } },
   ]);
 });
+test("a reset names its effective enum even when a new assignment would hide it", () => {
+  const report = compile(`enum Mode {same=1;};
+    default reset=Mode::same;
+    field F {enum Mode {same=1;};};
+    reg R {
+      enum Mode {same=1;}; F a, b=bit'(Mode::same), c=Mode::same;
+      field {enum Mode {same=1;}; reset=longint'(Mode::same);} d;
+    };
+    addrmap top {enum Mode {same=1;}; R r0[2]; r0.c->reset=Mode::same;};`);
+  assert(report.status === "valid");
+  const { map, enums } = report;
+  for (const [name, index] of [
+    ["a", 0],
+    ["b", 2],
+    ["c", 4],
+    ["d", 3],
+  ] as const) {
+    const field = map.find("top.r0[1]." + name);
+    assert(field?.kind === "field");
+    const member = map.resetMember(field);
+    const declared = enums[index];
+    assert(declared);
+    expect(member).toEqual({ type: "Mode", name: "same", definition: declared.nameRange });
+    expect(Object.isFrozen(member) && Object.isFrozen(member?.definition)).toBe(true);
+    const use = map.propertySource(field, "reset")?.range;
+    assert(use);
+    const ref = report.references.find(
+      (r) => r.name === "Mode" && r.range.start >= use.start && r.range.end <= use.end,
+    );
+    expect(member?.definition).toEqual(ref?.definition);
+    if (name === "a")
+      expect(map.enumsFor(field, "reset")?.[0]?.nameRange).toEqual(enums[1]?.nameRange);
+  }
+});
+test("a reset links only a direct member or a lossless bit or longint cast", () => {
+  const report = compile(`enum E {big=128'h1_00000000_00000001; one=1;};
+    addrmap top {reg {
+      regwidth=256;
+      field {} a[128]=bit'(E::big);
+      field {} b[2]=longint'(E::big);
+      field {} c[2]=1;
+      field {} d[2]=E::one+0;
+      field {} e[2]=2'(E::one);
+      field {} f[2]=bit'(E::one+0);
+      field {} g[2];
+    } r0;};`);
+  assert(report.status === "valid");
+  const { map } = report;
+  const fields = [...map.fields()];
+  expect(fields.map((f) => f.reset)).toEqual([(1n << 64n) + 1n, 1n, 1n, 1n, 1n, 1n, undefined]);
+  expect(fields.map((f) => map.resetMember(f)?.name)).toEqual([
+    "big",
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+  ]);
+});
+test.each([
+  ["((\\reg::\\field))", true],
+  ["bit'((\\reg::\\field))", true],
+  ["((longint'(\\reg::\\field)))", true],
+  ["longint unsigned'(\\reg::\\field)", true],
+  ["longint unsigned'(\\reg::big)", false],
+  ["`RESET", true],
+  ["\\bit'(\\reg::\\field)", false],
+  ["\\longint'(\\reg::\\field)", false],
+  ["bit'((longint'(\\reg::\\field)))", false],
+  ["((bit'((\\reg::\\field + 0))))", false],
+] as const)(
+  "the reset %s links to its enum member only for a direct, lossless use",
+  (expression, linked) => {
+    const report = compile(`\`define RESET ((bit'(((\\reg::\\field)))))
+    enum \\reg { \\field=1; big=128'h1_00000000_00000001; };
+    reg R #(longint \\bit=2, longint \\longint=2) { field {} f[2]=${expression}; };
+    addrmap top { R r0; };`);
+    assert(report.status === "valid");
+    const field = report.map.find("top.r0.f"),
+      [declared] = report.enums;
+    assert(field?.kind === "field" && declared);
+    expect(field.reset).toBe(1n);
+    expect(report.map.resetMember(field)).toEqual(
+      linked ? { type: "reg", name: "field", definition: declared.nameRange } : undefined,
+    );
+  },
+);
+test("a local enum keeps the value of the parameter of each instance", () => {
+  const report = compile(`reg R #(longint N=0) {
+      enum E {v=N;};
+      field {reset=bit'(E::v);} f[4];
+    };
+    addrmap top {R #(.N(1)) a; R #(.N(3)) b; R #(.N(2)) c; c.f->reset=2;};`);
+  assert(report.status === "valid");
+  const { map } = report;
+  const [reference] = report.references.filter((r) => r.name === "E");
+  assert(reference);
+  for (const [name, expected] of [
+    ["a", 1n],
+    ["b", 3n],
+    ["c", 2n],
+  ] as const) {
+    const field = map.find("top." + name + ".f");
+    assert(field?.kind === "field");
+    expect(field.reset).toBe(expected);
+    expect(map.enumsFor(field, "reset")?.[0]?.definition.members[0]?.value).toBe(
+      name === "c" ? undefined : expected,
+    );
+    expect(map.resetMember(field)?.definition).toEqual(
+      name === "c" ? undefined : reference.definition,
+    );
+  }
+});
+test.each(["}", "reg { field { };"])(
+  "an incomplete address map ending in %s keeps its own enums before and after repair",
+  (ending) => {
+    const body = `enum Mode { outer=0; };
+      addrmap top {
+        enum Mode { inner=1; };
+        reg { field { reset=bit'(Mode::inner); } f; } r0;
+        enum Late { other=2; };`;
+    const partial = openSource(body + ending);
+    assert(partial.ok);
+    const before = partial.value.analyze("default");
+    assert(before.ok && before.value.status === "partial");
+    const text = body + "};";
+    const repaired = openSource(text, { previous: partial.value });
+    assert(repaired.ok);
+    const after = repaired.value.analyze("default"),
+      fresh = compile(text);
+    assert(after.ok && after.value.status === "valid" && fresh.status === "valid");
+    const field = fresh.map.find("top.r0.f");
+    assert(field?.kind === "field");
+    const expected = fresh.map.enumsFor(field, "reset");
+    expect(expected).toMatchObject([{ name: "Mode", nameRange: fresh.enums[1]?.nameRange }]);
+    for (const { map } of [before.value, after.value]) {
+      const f = map.find(field.path);
+      assert(f?.kind === "field");
+      expect(map.enumsFor(f, "reset")).toEqual(expected);
+      expect(map.enumsFor(f)).toEqual(expected);
+      expect(map.resetMember(f)).toEqual(fresh.map.resetMember(field));
+      expect(map.find("top")?.enums).toEqual(fresh.map.find("top")?.enums);
+    }
+  },
+);
+test("enum choices and reset links move with declarations even on a reused field", () => {
+  const text = (extra: string) => `addrmap top {
+    reg {field {} f;} first;
+    ${extra}
+    enum Mode {on=1;};
+    reg {field {reset=Mode::on;} f;} second;
+  };`;
+  const first = openSource(text(""));
+  assert(first.ok);
+  const before = first.value.analyze("default");
+  assert(before.ok && before.value.status === "valid");
+  const original = before.value.map;
+  const field = original.find("top.second.f");
+  assert(field?.kind === "field");
+  const changed = text("enum Added {other=0;};");
+  const update = openSource(changed, { previous: first.value });
+  assert(update.ok);
+  const next = update.value.analyze("default"),
+    fresh = compile(changed);
+  assert(next.ok && next.value.status === "valid" && fresh.status === "valid");
+  const current = next.value.map,
+    other = fresh.map.find(field.path);
+  assert(other?.kind === "field");
+  expect(current.find(field.path)).toBe(field);
+  expect(current.resetMember(field)).toEqual(fresh.map.resetMember(other));
+  expect(current.resetMember(field)?.definition).toEqual(fresh.enums[1]?.nameRange);
+  expect(original.resetMember(field)?.definition).toEqual(before.value.enums[0]?.nameRange);
+  for (const property of ["reset", "encode"] as const) {
+    expect(current.enumsFor(field, property)).toEqual(fresh.map.enumsFor(other, property));
+    expect(current.enumsFor(field, property)?.map((e) => e.name)).toEqual(["Added", "Mode"]);
+    expect(original.enumsFor(field, property)?.map((e) => e.name)).toEqual(["Mode"]);
+  }
+});
 test("the enums of a field do not depend on absent instances and on the names of others", () => {
   const text = `addrmap top {
     reg {field {} f;} First, Last; enum A {a;}; enum First {b;};
@@ -357,13 +536,16 @@ test("the enums of an analysis are those of the whole source", () => {
   expect(compile("addrmap top {reg {field {} f;} a;};").enums).toEqual([]);
 });
 test("a map without a source knows no enums for a field", () => {
-  const report = compile("enum E {a;}; addrmap top {reg {field {} f;} a;};");
+  const report = compile("enum E {a;}; addrmap top {reg {field {} f=E::a;} a;};");
   assert(report.status === "valid");
   const { roots } = report.map,
     field = report.map.find("top.a.f");
   const copy = createMap({ complete: true, roots: structuredClone(roots) }),
     copied = copy.find("top.a.f");
   assert(field?.kind === "field" && copied?.kind === "field");
+  expect(copy.resetMember(copied)).toBeUndefined();
+  expect(report.map.resetMember(copied)).toBeUndefined();
+  expect(report.map.resetMember(field)?.name).toBe("a");
   expect(copy.enumsFor(copied)).toBeUndefined();
   expect(report.map.enumsFor(copied)).toBeUndefined();
   expect(report.map.enumsFor(field)).toHaveLength(1);

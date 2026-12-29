@@ -8,7 +8,8 @@ import type {
   InstanceNode,
   ExpressionNode,
 } from "../syntax/index.js";
-import type { EnumProperty, PropertyValue, FieldInstance } from "../map/index.js";
+import type { PropertyValue, FieldInstance } from "../map/index.js";
+import type { View } from "./enum-names.js";
 import type { Scope } from "./scope.js";
 import type { Item, Placement } from "./allocation.js";
 import type { Part } from "./parts.js";
@@ -85,10 +86,10 @@ export interface Draft extends Item {
   nonsticky?: boolean;
   /** The one of `sticky` and `stickybit` that the source sets for `systemrdl-compiler`. */
   otherStickiness?: string;
+  outerView?: View;
   /** Initializers and dynamic assignments use a scope outside the field body. */
-  enumOverrides?: Partial<
-    Record<EnumProperty, { readonly scope: Scope; readonly use: SourceRange }>
-  >;
+  encodeView?: View;
+  resetView?: View;
   /** The assignments to properties with rivals, in the order in which they take effect. */
   writes?: Write[];
   dimensions: readonly bigint[];

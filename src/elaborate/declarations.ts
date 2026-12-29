@@ -92,7 +92,7 @@ export function register(run: Session, s: Scope, nodes: readonly SyntaxNode[]) {
     if (node.kind === "component" || node.kind === "struct" || node.kind === "enum") {
       const name = node.kind === "component" ? typeName(node) : node.name;
       const anonymous = node.kind === "component" && node.anonymous;
-      if (name && !s.declareType(name, node, anonymous))
+      if (name && !s.declareType(name, node, anonymous, run.isShared(s) ? run.part : undefined))
         run.report("name.duplicate", "Duplicate declaration '" + name + "'.", identifier(node));
     }
     if (node.kind === "component")
